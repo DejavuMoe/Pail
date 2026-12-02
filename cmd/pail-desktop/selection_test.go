@@ -583,7 +583,7 @@ func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 		if got := fill(); !near(got, k.Selection, 3) {
 			t.Errorf("%s: chosen row fill %v with the focus, want Selection %v", theme, got, k.Selection)
 		}
-		h.tt.Key(ui.Ctrl, ui.KeyF)
+		h.tt.Key(ui.Cmd, ui.KeyF) // the search box: Ctrl+F, ⌘F on macOS
 		h.settle()
 		if got := fill(); !near(got, k.SurfacePressed, 3) {
 			t.Errorf("%s: chosen row fill %v without the focus, want SurfacePressed %v", theme, got, k.SurfacePressed)
