@@ -760,3 +760,49 @@ func TestFxListMultipartUploadsEncodingTypeURL(t *testing.T) {
 		t.Fatalf("plain listing = %+v, %v", plain, err)
 	}
 }
+
+// The server checks Content-MD5 as S3 does and, as Tencent Cloud COS does,
+// refuses a request that needs one and lacks it.
+func TestContentMD5IsCheckedAndRequired(t *testing.T) {
+	srv, _, _ := setup(t)
+	srv.CreateBucket("md5-bucket", false)
+	send := func(method, query, body, md5 string) int {
+		t.Helper()
+		req, err := http.NewRequest(method, srv.URL+"/md5-bucket"+query, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "AWS4-HMAC-SHA256 test")
+		if md5 != "" {
+			req.Header.Set("Content-MD5", md5)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode >= 300 {
+			t.Logf("%s %s: %s", method, query, b)
+		}
+		return resp.StatusCode
+	}
+	const tagging = `<Tagging><TagSet><Tag><Key>k</Key><Value>v</Value></Tag></TagSet></Tagging>`
+	const taggingMD5 = "EbdZDxVT2OADmYhaGBi6mA==" // base64(md5(tagging))
+	for _, c := range []struct {
+		method, query, body, md5 string
+		want                     int
+	}{
+		{http.MethodPut, "?tagging", tagging, "", 400},
+		{http.MethodPut, "?tagging", tagging, "AAAAAAAAAAAAAAAAAAAAAA==", 400},
+		{http.MethodPut, "?tagging", tagging, "not base64", 400},
+		{http.MethodPut, "?tagging", tagging, taggingMD5, 204},
+		{http.MethodPost, "?delete", `<Delete><Object><Key>gone</Key></Object></Delete>`, "", 400},
+		{http.MethodPut, "?acl", "", "", 200}, // a canned ACL has no body to sum
+		{http.MethodPut, "/object.txt", "data", "", 200},
+	} {
+		if got := send(c.method, c.query, c.body, c.md5); got != c.want {
+			t.Errorf("%s %s with Content-MD5 %q: status %d, want %d", c.method, c.query, c.md5, got, c.want)
+		}
+	}
+}

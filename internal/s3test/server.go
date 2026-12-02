@@ -619,6 +619,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.body = body
+	if rs := c.checkContentMD5(); rs != nil {
+		s.writeResp(w, r, id, rs)
+		return
+	}
 
 	path := strings.TrimPrefix(r.URL.Path, "/")
 	bname, key, _ := strings.Cut(path, "/")
@@ -628,6 +632,43 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	rs := c.dispatch(bname)
 	s.mu.Unlock()
 	s.writeResp(w, r, id, rs)
+}
+
+// md5Subresources are the subresources of the requests that S3 has always
+// required Content-MD5 on (httpChecksumRequired in its model): POST ?delete and
+// PUT of the rest. Services that follow that API, such as Tencent Cloud COS,
+// refuse those requests without it, and so does this server.
+var md5Subresources = map[string]string{
+	"delete": http.MethodPost, "acl": http.MethodPut, "cors": http.MethodPut,
+	"encryption": http.MethodPut, "lifecycle": http.MethodPut, "logging": http.MethodPut,
+	"ownershipControls": http.MethodPut, "policy": http.MethodPut, "replication": http.MethodPut,
+	"requestPayment": http.MethodPut, "tagging": http.MethodPut, "versioning": http.MethodPut,
+	"website": http.MethodPut, "publicAccessBlock": http.MethodPut, "object-lock": http.MethodPut,
+	"retention": http.MethodPut, "legal-hold": http.MethodPut,
+}
+
+// checkContentMD5 checks a Content-MD5 against the body, as S3 does, and
+// refuses a request with a body that needs one and lacks it, with COS's error.
+func (c *call) checkContentMD5() *resp {
+	if v := c.r.Header.Get("Content-MD5"); v != "" {
+		sum, err := base64.StdEncoding.DecodeString(v)
+		if err != nil || len(sum) != md5.Size {
+			return c.fail(400, "InvalidDigest", "The Content-MD5 you specified was invalid.")
+		}
+		if got := md5.Sum(c.body); !bytes.Equal(sum, got[:]) {
+			return c.fail(400, "BadDigest", "The Content-MD5 you specified did not match what we received.")
+		}
+		return nil
+	}
+	if len(c.body) == 0 {
+		return nil
+	}
+	for name, method := range md5Subresources {
+		if c.q.Has(name) && c.r.Method == method {
+			return c.fail(400, "InvalidRequest", "Missing required header for this request: Content-MD5")
+		}
+	}
+	return nil
 }
 
 func (c *call) checkPresignExpiry() *resp {
