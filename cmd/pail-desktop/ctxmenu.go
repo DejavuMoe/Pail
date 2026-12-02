@@ -287,8 +287,8 @@ type menuState struct {
 	owner string // the menu button it belongs to, "" for a context menu
 	name  string
 	// point is set for a context menu, which opens at (x, y); a button's menu
-	// opens below anchor, which the button sets in every frame it is built
-	// (anchorSeen): a button that goes closes its menu.
+	// opens below anchor (where it was last laid out), which the button sets in
+	// every frame it is built (anchorSeen): a button that goes closes its menu.
 	point      bool
 	x, y       float32
 	anchor     ui.Element
@@ -461,12 +461,25 @@ func (a *app) menuLayer(c *ui.Context) {
 // it opened from. The root keeps the keyboard focus for all of them.
 func (a *app) menuPanels(c *ui.Context, winH float32) {
 	m := &a.popup
-	target, at, self := m.anchor, ui.AnchorBottomStart, ui.AnchorTopStart
+	var target ui.Element
+	at, self := ui.AnchorBottomStart, ui.AnchorTopStart
 	if m.point {
 		// A context menu hangs from the point clicked: mygo flips it to the
 		// other side of the point where it would leave the window.
 		target = ui.Box(c.Key("menu-point")).Absolute().Left(m.x).Top(m.y)
 		at, self = ui.AnchorTopLeft, ui.AnchorTopLeft
+	} else {
+		// A button's menu hangs from a box in this layer over the button, as
+		// the button was last laid out, not from the button: mygo (v0.11)
+		// puts an attached panel in the focus scope of what it is attached
+		// to, and the button is behind this modal layer, which takes the
+		// focus from anything behind it.
+		r := m.anchor.Bounds()
+		if r.W <= 0 || r.H <= 0 {
+			c.AnimationFrame() // the button was not laid out yet
+			return
+		}
+		target = ui.Box(c.Key("menu-anchor")).Absolute().Left(r.X).Top(r.Y).Width(r.W).Height(r.H)
 	}
 	var (
 		rows   [][]ui.Element
