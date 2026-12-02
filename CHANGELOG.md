@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.7.5] - 2026-12-03
+
+### Changed
+
+- A disabled button shows its tooltip when you point at it.
+
+### Fixed
+
+- On Tencent Cloud COS, deleting objects failed with "Missing required header for this request: Content-MD5", in the app and in `pail`, even for one file. Emptying a bucket, deleting versions, sync runs that delete remote objects, changing the tags or ACL of an object, and saving any bucket setting except transfer acceleration failed the same way. These requests now carry the Content-MD5 header that COS asks for.
+
 ## [0.7.4] - 2026-11-27
 
 ### Added
