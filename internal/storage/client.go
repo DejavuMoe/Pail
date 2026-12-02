@@ -251,7 +251,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.Endpoint, "/"))
 		}
-		o.APIOptions = append(o.APIOptions, leaveAcceptEncodingUnsigned, addTransferMark)
+		o.APIOptions = append(o.APIOptions, leaveAcceptEncodingUnsigned, addTransferMark, addContentMD5)
 		if cfg.RequesterPays {
 			o.APIOptions = append(o.APIOptions, smithyhttp.AddHeaderValue("x-amz-request-payer", "requester"))
 		}
