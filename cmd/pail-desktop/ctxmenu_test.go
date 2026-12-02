@@ -525,6 +525,40 @@ func TestMenusStayInsideTheSmallestWindow(t *testing.T) {
 	}
 }
 
+// A button's menu hangs below its button, lined up with one of its edges, and
+// opened by a click it takes the keys: mygo (v0.11) puts a panel attached to
+// the button in the button's focus scope, behind the menu's modal layer, which
+// then took the focus from it.
+func TestButtonMenuHangsBelowItsButtonAndTakesKeys(t *testing.T) {
+	h := newHarness(t, "light")
+	b, ok := h.tt.Find(locales.ChromeMore())
+	if !ok {
+		t.Fatal("no \"⋯\" button")
+	}
+	if err := h.tt.Click(locales.ChromeMore()); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	h.tt.Frame()
+	if !h.a.popup.open {
+		t.Fatal("the \"⋯\" menu did not open")
+	}
+	r := h.menuRect(0)
+	if gap := r.Y - (b.Y + b.H); gap < 2 || gap > 8 {
+		t.Errorf("the menu (%+v) is %v below its button (%+v), want 4", r, gap, b)
+	}
+	near := func(p, q float32) bool { return p-q < 1 && q-p < 1 }
+	if !near(r.X, b.X) && !near(r.X+r.W, b.X+b.W) {
+		t.Errorf("the menu (%+v) lines up with neither edge of its button (%+v)", r, b)
+	}
+	h.tt.Key(0, ui.KeyDown)
+	h.tt.Frame()
+	if h.a.popup.levels[0].cur < 0 {
+		t.Error("Down highlighted no item of a menu opened by a click")
+	}
+	h.closeMenu()
+}
+
 // The Theme and Language submenus of the "⋯" menu choose one of a group:
 // their items are radio items, the current one checked, as the native menu
 // bar's Language menu has them.

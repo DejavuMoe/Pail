@@ -12,12 +12,15 @@ import (
 // Accent is that token; the rest of the frame keeps the real Accent.
 func toolTable(c *ui.Context, st *ui.ListState, cols []ui.TableColumn, n int, cell func(row, col int)) ui.Element {
 	defer tableTheme(c)()
+	st.KeepAccent = true
 	return ui.Table(c, st, cols, n, cell)
 }
 
 // tableTheme makes the theme under which table rows are built: the Selection
 // token as Accent, 8 spacing units (30px) per row, table font size. Call the
-// returned func to restore the frame's real theme.
+// returned func to restore the frame's real theme. Each table's ListState sets
+// KeepAccent: without it mygo (from v0.11) shows the chosen rows of a table
+// that lacks the keyboard focus in gray (SurfacePressed), not in Selection.
 func tableTheme(c *ui.Context) (restore func()) { return tableThemeEdges(c, true) }
 
 // tableThemeEdges is tableTheme that can leave the column edges out: mygo draws

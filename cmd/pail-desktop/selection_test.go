@@ -558,3 +558,29 @@ func BenchmarkSelectionSig(b *testing.B) {
 		_ = a.selectionSig()
 	}
 }
+
+// The chosen rows keep the Selection fill while the keyboard focus is
+// elsewhere (the search box here), in both themes: mygo (from v0.11) turns a
+// table's chosen rows gray once the table loses the focus, unless its
+// ListState keeps the accent.
+func TestChosenRowsKeepSelectionWithoutTheFocus(t *testing.T) {
+	for _, theme := range []string{"light", "dark"} {
+		h := newHarness(t, theme)
+		h.mustClick("acme-assets")
+		h.mustClick("manifest.json")
+		h.tt.Key(ui.Shift, ui.KeyDown)
+		h.settle()
+		h.expectChosen("README.txt", "manifest.json")
+		h.tt.Key(ui.Ctrl, ui.KeyF)
+		h.settle()
+		r, ok := h.tt.Find("README.txt")
+		if !ok {
+			t.Fatalf("%s: no README.txt row", theme)
+		}
+		want := tokensFor(theme == "dark").Selection
+		// The middle of the row, between its texts.
+		if got := px(h.tt.Image(), r.X+r.W/2, r.Y+r.H/2); !near(got, want, 3) {
+			t.Errorf("%s: chosen row fill %v without the focus, want Selection %v", theme, got, want)
+		}
+	}
+}

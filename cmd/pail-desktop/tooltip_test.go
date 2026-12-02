@@ -102,8 +102,8 @@ func (h *harness) hoverHelp(help string) {
 	h.tt.Frame()
 }
 
-// A disabled toggle still says why it is off when the pointer rests on it:
-// mygo gives a disabled element no tip, so the reason would never show.
+// A disabled toggle still says why it is off when the pointer rests on it,
+// with the tip of the disabled button itself (mygo shows it from v0.11).
 func TestDisabledToggleShowsWhyItIsOff(t *testing.T) {
 	h := newHarness(t, "light")
 	h.settle()
@@ -114,5 +114,24 @@ func TestDisabledToggleShowsWhyItIsOff(t *testing.T) {
 	h.hover(locales.PathbarShowDeleted())
 	if !h.tipShown(locales.PathbarNoVersionsTip()) && !h.tt.HasText(locales.PathbarNoVersionsTip()) {
 		t.Errorf("no tip says why %q is off; have %q", locales.PathbarShowDeleted(), h.tt.Texts())
+	}
+}
+
+// A disabled toolbar button names itself when the pointer rests on it, as an
+// enabled one does (mygo shows a disabled element's tip from v0.11): Rename
+// with two rows chosen.
+func TestDisabledToolbarButtonShowsItsTip(t *testing.T) {
+	h := newHarness(t, "light")
+	h.mustClick("acme-assets")
+	h.mustClick("manifest.json")
+	h.tt.Key(ui.Shift, ui.KeyDown)
+	h.settle()
+	rename := h.a.cmd("rename")
+	if h.a.enabled(rename) {
+		t.Fatal("Rename is enabled with two rows chosen")
+	}
+	h.hover(rename.text())
+	if !h.tt.HasText(rename.tooltip()) {
+		t.Errorf("no tip %q on the disabled Rename button; have %q", rename.tooltip(), h.tt.Texts())
 	}
 }

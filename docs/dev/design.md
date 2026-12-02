@@ -26,14 +26,14 @@
 | 检查器标签、传输筛选 | 无 | 2px `Accent` 下划线；当前项用 `Text`、字重 500，其余用 `TextMuted` |
 | 开关 | 关闭时轨道 `ControlOff`，开启时 `Accent` | 白色圆钮，位置随状态变化（滑过去，见"动效"） |
 | 复选框 | 未选时 `Surface` 底、1.5px `BorderStrong` 边框；选中与部分选中时 `Accent` 填充 | 选中是 `AccentText` 对勾，部分选中是 `AccentText` 横线 |
-| 表格选中行 | `Selection` | 对象表行首的复选框勾选；若有焦点行，焦点行另加 1px `Focus` 内描边 |
+| 表格选中行 | `Selection` | 对象表行首的复选框勾选；若有焦点行，焦点行另加 1px `Focus` 内描边。表格没有键盘焦点时也保持 `Selection`（`ListState.KeepAccent`；mygo 0.11 默认改成灰色 `SurfacePressed`） |
 | 命令面板、下拉选项、菜单的"当前值"（当前主题、语言、账户、已打开的存储桶、选择框当前项） | 无填充 | `Accent` 对勾（不加粗：每组都有一个当前值，加粗会让列表到处是粗体） |
 | 命令面板、下拉选项、菜单的"高亮"（键盘光标或鼠标悬停） | `ActiveFill` | 无：高亮是临时的指向，不是状态；它与"当前值"是两件事，同一行可以同时有两者 |
 | 打开着菜单的按钮（上传、账户切换器、`⋯`） | `SurfacePressed` | 菜单本身挂在按钮下方 |
 
 分段控件与同列的输入框、选择框一样高：轨道高 `controlH`（28，含 1px 边框与 2px 内边距），圆角 `RadiusControl`；段高 22，圆角 `RadiusControl` − 内边距（4）。尺寸常量在 `form.go`（`segmentH`、`segmentRadii`），视图里不写裸数字。
 
-悬停只改填充（`SurfaceHover`），不能与选中状态混淆。禁用状态用透明度 0.4，同时不响应悬停；说明为何禁用的 Tooltip 仍然显示（mygo 不给禁用元素显示 Tooltip，所以由外层元素承载，见 `ghostToggle`）。浮层列表里键盘光标与鼠标悬停是同一种外观（见"浮层"）。
+悬停只改填充（`SurfaceHover`），不能与选中状态混淆。禁用状态用透明度 0.4，同时不响应悬停；说明为何禁用的 Tooltip 仍然显示（mygo 0.11 起禁用元素显示自己的 `Tooltip`，见 `ghostToggle`）。浮层列表里键盘光标与鼠标悬停是同一种外观（见"浮层"）。
 
 ## 对比度（`cmd/pail-desktop/theme_test.go` 强制检查）
 
