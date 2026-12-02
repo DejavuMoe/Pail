@@ -48,7 +48,10 @@ func (a *app) pathBar(c *ui.Context) {
 						tip += " · " + prefixAt(0)
 					}
 				}
-				seg := ui.ButtonBase(c.Key(i)).Label(shown).Height(24).Padding(0, 6).Radius(RadiusControl).Center().Shrink(1).MinWidth(0).Tooltip(tip)
+				seg := ui.ButtonBase(c.Key(i)).Label(shown).Height(24).Padding(0, 6).Radius(RadiusControl).Center().Shrink(1).MinWidth(0)
+				if tip != shown || seg.Truncated() {
+					seg.Tooltip(tip) // an alias names the bucket; a cut name shows whole
+				}
 				if i == last {
 					seg = seg.Bind(&a.crumbH)
 				}

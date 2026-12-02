@@ -82,7 +82,7 @@ func editRow(c *ui.Context, e *inlineEdit, s editSpec) (string, bool) {
 			// not Grow: that also sets a 0 basis, which freezes a single-line text
 			// (whose min-content is 0) at no width, leaving only an ellipsis.
 			ui.Row(c).Gap(2).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				l := ui.Text(c, s.label).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(1).MinWidth(0).Tooltip(s.label)
+				l := tipIfCut(ui.Text(c, s.label).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(1).MinWidth(0), s.label)
 				if s.labelMono {
 					mono(l)
 				}

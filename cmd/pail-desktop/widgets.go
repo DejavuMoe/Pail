@@ -338,3 +338,13 @@ func searchBoxFit(c *ui.Context, value *string, h *ui.Handle, label, placeholder
 	})
 	return in
 }
+
+// tipIfCut gives el the tooltip s, its whole text, only when the previous
+// frame cut el's text (or text inside it) with an ellipsis (mygo Truncated):
+// a name that fits needs no tip repeating it.
+func tipIfCut(el ui.Element, s string) ui.Element {
+	if el.Truncated() {
+		el.Tooltip(s)
+	}
+	return el
+}

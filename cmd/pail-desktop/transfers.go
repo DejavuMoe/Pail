@@ -306,7 +306,7 @@ func (a *app) taskRow(c *ui.Context, t Task, member bool) {
 	}
 	row.Children(func() {
 		ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(k.TextMuted).Shrink(0).Tooltip(direction)
-		ui.Row(c).Grow(1).Basis(0).MinWidth(120).Gap(8).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+		tipIfCut(ui.Row(c).Grow(1).Basis(0).MinWidth(120).Gap(8).AlignItems(ui.Center), tip).Children(func() {
 			ui.Text(c, t.Title).FontSize(sizeBody).TextColor(k.Text).SingleLine().Shrink(0).MaxWidthPercent(70)
 			if t.Detail != "" {
 				ui.Text(c, t.Detail).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().MinWidth(0)
@@ -379,7 +379,7 @@ func (a *app) taskRow(c *ui.Context, t Task, member bool) {
 			case label == "":
 				label = locales.TransfersFailed()
 			}
-			ui.Row(c).Width(colProgress + colBytes + colSpeed + 2*rowGap).Shrink(0).Gap(6).AlignItems(ui.Center).Tooltip(label).Children(func() {
+			tipIfCut(ui.Row(c).Width(colProgress+colBytes+colSpeed+2*rowGap).Shrink(0).Gap(6).AlignItems(ui.Center), label).Children(func() {
 				ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(col).Shrink(0)
 				ui.Text(c, label).FontSize(sizeSecondary).TextColor(col).SingleLine().MinWidth(0)
 			})
@@ -439,7 +439,7 @@ func (a *app) groupRow(c *ui.Context, g core.GroupProgress) {
 	}
 	row.Children(func() {
 		ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(k.TextMuted).Shrink(0).Tooltip(direction)
-		ui.Row(c).Grow(1).Basis(0).MinWidth(120).Gap(8).AlignItems(ui.Center).Tooltip(tip).Children(func() {
+		tipIfCut(ui.Row(c).Grow(1).Basis(0).MinWidth(120).Gap(8).AlignItems(ui.Center), tip).Children(func() {
 			ui.Text(c, title).FontSize(sizeBody).FontWeight(500).TextColor(k.Text).SingleLine().Shrink(0).MaxWidthPercent(70)
 			if g.Detail != "" {
 				ui.Text(c, g.Detail).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().MinWidth(0)

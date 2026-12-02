@@ -592,7 +592,7 @@ func (a *app) syncRow(c *ui.Context, key string, on bool, j core.SyncJob, click 
 			if j.LocalDir == "" {
 				line = remoteText(j.Remote)
 			}
-			ui.Text(c, line).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Tooltip(line)
+			tipIfCut(ui.Text(c, line).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine(), line)
 		})
 	})
 	if row.Clicked() {
@@ -777,7 +777,7 @@ func (a *app) syncPreviewPane(c *ui.Context) {
 				}
 				ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(col)
 			case 1:
-				mono(ui.Text(c, act.Path).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart().Grow(1).MinWidth(0).Tooltip(act.Path))
+				mono(tipIfCut(ui.Text(c, act.Path).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart().Grow(1).MinWidth(0), act.Path))
 			case 2:
 				secondaryCell(c, syncReason(act.Reason), true, ui.Start)
 			case 3:

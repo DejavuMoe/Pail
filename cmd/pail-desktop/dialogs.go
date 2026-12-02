@@ -130,7 +130,7 @@ func fieldRowC(c *ui.Context, label, value string, monospace, danger bool) {
 		if danger {
 			col = k.Danger
 		}
-		v := ui.Text(c, value).FontSize(sizeBody).TextColor(col).Grow(1).MinWidth(0).SingleLine()
+		v := tipIfCut(ui.Text(c, value).FontSize(sizeBody).TextColor(col).Grow(1).MinWidth(0).SingleLine(), value)
 		if monospace {
 			mono(v.FontSize(sizeSecondary))
 		}
@@ -159,7 +159,7 @@ func (a *app) deleteDialog(c *ui.Context) {
 					ui.Text(c, locales.DialogsMore(groupInt(len(d.keys)-5))).FontSize(sizeSecondary).TextColor(k.TextMuted)
 					break
 				}
-				mono(ui.Text(c, key).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart().Tooltip(key))
+				mono(tipIfCut(ui.Text(c, key).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart(), key))
 			}
 		})
 		ui.Column(c).Gap(2).Children(func() {

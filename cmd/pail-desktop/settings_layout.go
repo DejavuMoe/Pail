@@ -204,7 +204,7 @@ func (a *app) settingsRowHelp(c *ui.Context, label, help, err string, control fu
 	row.Children(func() {
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).Gap(2).MinHeight(helpHitSize).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine().Shrink(1).MinWidth(0).Tooltip(label)
+				tipIfCut(ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine().Shrink(1).MinWidth(0), label)
 				if help != "" {
 					// The "?" of every row at once is noise: it shows on the row
 					// under the pointer or with the keyboard on it, and keeps its
