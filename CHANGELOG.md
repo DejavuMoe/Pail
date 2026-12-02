@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- When the keyboard focus leaves a table, its selected rows turn gray, so the blue fill shows which table takes your keys. The rows stay selected and their check boxes stay checked.
+- A name, key or path shown with an ellipsis shows in full in its tooltip. One that fits has no tooltip repeating it. Object names in the file list had no tooltip before.
+
 ## [0.7.5] - 2026-12-03
 
 ### Changed

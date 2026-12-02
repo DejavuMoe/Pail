@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -133,5 +134,39 @@ func TestDisabledToolbarButtonShowsItsTip(t *testing.T) {
 	h.hover(rename.text())
 	if !h.tt.HasText(rename.tooltip()) {
 		t.Errorf("no tip %q on the disabled Rename button; have %q", rename.tooltip(), h.tt.Texts())
+	}
+}
+
+// A name the table cuts with an ellipsis shows whole in its tooltip; a name
+// that fits has none repeating it (mygo Truncated, from v0.11).
+func TestCutNameShowsWholeInItsTip(t *testing.T) {
+	h := newHarness(t, "light")
+	long := "a-very-long-object-name-that-the-name-column-cannot-show-in-full-at-this-width-" + strings.Repeat("x", 60) + ".txt"
+	h.env.Srv.PutObject("acme-assets", long, []byte("x"), "", nil)
+	h.a.reload()
+	h.settle()
+	// tips counts the name's texts once the pointer has rested on its cell, less
+	// those before: the row's own label and text are there either way.
+	tips := func(name string) int {
+		h.tt.Move(0, 0)
+		h.tt.Frame()
+		h.tt.Advance(800 * time.Millisecond)
+		h.tt.Frame()
+		before := count(h.tt.Texts(), name)
+		r, ok := h.a.rowRects[name]
+		if !ok {
+			t.Fatalf("no name cell for %q", name)
+		}
+		h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		h.tt.Frame()
+		h.tt.Advance(800 * time.Millisecond)
+		h.tt.Frame()
+		return count(h.tt.Texts(), name) - before
+	}
+	if n := tips(long); n != 1 {
+		t.Errorf("the cut name shows %d tips, want 1; have %q", n, h.tt.Texts())
+	}
+	if n := tips("README.txt"); n != 0 {
+		t.Errorf("a name that fits shows %d tips, want 0", n)
 	}
 }

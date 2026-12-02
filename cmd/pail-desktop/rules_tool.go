@@ -683,6 +683,6 @@ func (a *app) rulesTestStrip(c *ui.Context) {
 			col = k.Danger
 		}
 		ui.Text(c, locales.RulesDraftResult()).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(0)
-		ui.Text(c, res).FontSize(sizeSecondary).TextColor(col).SingleLine().Shrink(1).MinWidth(0).Tooltip(res)
+		tipIfCut(ui.Text(c, res).FontSize(sizeSecondary).TextColor(col).SingleLine().Shrink(1).MinWidth(0), res)
 	})
 }

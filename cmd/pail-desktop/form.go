@@ -16,7 +16,7 @@ func fieldLabel(c *ui.Context, s string) ui.Element {
 	// Labels are essential text: TextMuted (5.6:1), weight 500, so a field's
 	// label never reads like its placeholder.
 	// The tooltip shows the whole caption when a narrow column cuts it.
-	return ui.Text(c, s).FontSize(sizeSecondary).FontWeight(500).TextColor(tk(c).TextMuted).SingleLine().Tooltip(s)
+	return tipIfCut(ui.Text(c, s).FontSize(sizeSecondary).FontWeight(500).TextColor(tk(c).TextMuted).SingleLine(), s)
 }
 
 // inputOpts tune inputBox.

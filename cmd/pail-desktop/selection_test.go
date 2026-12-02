@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"testing"
 	"time"
@@ -559,11 +560,11 @@ func BenchmarkSelectionSig(b *testing.B) {
 	}
 }
 
-// The chosen rows keep the Selection fill while the keyboard focus is
-// elsewhere (the search box here), in both themes: mygo (from v0.11) turns a
-// table's chosen rows gray once the table loses the focus, unless its
-// ListState keeps the accent.
-func TestChosenRowsKeepSelectionWithoutTheFocus(t *testing.T) {
+// The chosen rows show Selection while the table has the keyboard focus, and
+// SurfacePressed (mygo's own, from v0.11) once the focus is elsewhere (the
+// search box here), in both themes: the fill tells where the keys go, and the
+// checked boxes still tell what is chosen.
+func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		h := newHarness(t, theme)
 		h.mustClick("acme-assets")
@@ -571,16 +572,22 @@ func TestChosenRowsKeepSelectionWithoutTheFocus(t *testing.T) {
 		h.tt.Key(ui.Shift, ui.KeyDown)
 		h.settle()
 		h.expectChosen("README.txt", "manifest.json")
+		k := tokensFor(theme == "dark")
+		fill := func() color.Color {
+			r, ok := h.tt.Find("README.txt")
+			if !ok {
+				t.Fatalf("%s: no README.txt row", theme)
+			}
+			return px(h.tt.Image(), r.X+r.W/2, r.Y+r.H/2) // between its texts
+		}
+		if got := fill(); !near(got, k.Selection, 3) {
+			t.Errorf("%s: chosen row fill %v with the focus, want Selection %v", theme, got, k.Selection)
+		}
 		h.tt.Key(ui.Ctrl, ui.KeyF)
 		h.settle()
-		r, ok := h.tt.Find("README.txt")
-		if !ok {
-			t.Fatalf("%s: no README.txt row", theme)
+		if got := fill(); !near(got, k.SurfacePressed, 3) {
+			t.Errorf("%s: chosen row fill %v without the focus, want SurfacePressed %v", theme, got, k.SurfacePressed)
 		}
-		want := tokensFor(theme == "dark").Selection
-		// The middle of the row, between its texts.
-		if got := px(h.tt.Image(), r.X+r.W/2, r.Y+r.H/2); !near(got, want, 3) {
-			t.Errorf("%s: chosen row fill %v without the focus, want Selection %v", theme, got, want)
-		}
+		h.expectChosen("README.txt", "manifest.json")
 	}
 }

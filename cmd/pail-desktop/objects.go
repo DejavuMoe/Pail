@@ -164,7 +164,7 @@ func (a *app) table(c *ui.Context) {
 				if faded {
 					col = k.TextSubtle
 				}
-				ui.Text(c, e.Name).FontSize(sizeBody).TextColor(col).SingleLine().Grow(1).MinWidth(0)
+				tipIfCut(ui.Text(c, e.Name).FontSize(sizeBody).TextColor(col).SingleLine().Grow(1).MinWidth(0), e.Name)
 				if deleted {
 					badge(c, locales.ObjectsDeleted())
 				}
@@ -191,7 +191,6 @@ func (a *app) table(c *ui.Context) {
 	// select-all box: mygo's headers show their title alone.
 	var tbl ui.Element
 	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-		a.list.KeepAccent = true // see tableTheme
 		tbl = ui.Table(c, &a.list, cols, len(rows), cell).Grow(1).MinHeight(0).Label(locales.ObjectsTable())
 		a.sel.sync() // the table's keys, clicks and Ctrl+A change the choice in mygo
 		a.selectAllBox(c, chosen)

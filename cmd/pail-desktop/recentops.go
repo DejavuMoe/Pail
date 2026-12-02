@@ -215,7 +215,7 @@ func (a *app) opRow(c *ui.Context, e opEntry, withAccount bool, now time.Time) {
 		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, e.name()).FontSize(sizeBody).TextColor(k.Text).SingleLine()
 			if detail != "" {
-				ui.Text(c, detail).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Tooltip(detail)
+				tipIfCut(ui.Text(c, detail).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine(), detail)
 			}
 		})
 		ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {

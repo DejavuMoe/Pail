@@ -226,6 +226,8 @@ func valueButton(c *ui.Context, key, text string, subtle, monospace, editable bo
 	b := ui.ButtonBase(c.Key(key)).Label(label).Height(24).Padding(0, 6).Margin(0, 0, 0, -6).Radius(RadiusControl).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Disabled(!editable)
 	if tip != "" && editable {
 		b.Tooltip(tip)
+	} else if !editable {
+		tipIfCut(b, text)
 	}
 	if editable && b.Hovered() {
 		b.Background(k.SurfaceHover)
