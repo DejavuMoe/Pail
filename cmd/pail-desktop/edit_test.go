@@ -179,6 +179,13 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 
 	h.mustClick("Edit Cache-Control")
 	h.typeAndEnter("no-cache")
+	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.rebuildRows()
+	h.settle()
+	h.expectChosen("README.txt", "manifest.json")
+	if p := &h.a.mg.props; !p.dirty() || p.hdrVal[hdrCacheControl] != "no-cache" {
+		t.Fatal("sorting the same selected objects discarded their unsaved header")
+	}
 	// Several objects are rewritten: the button says how many, and pressing
 	// it is the decision (no second question).
 	h.mustNotHave("Save")
@@ -218,6 +225,45 @@ func TestMultiSelectClearsAMixedField(t *testing.T) {
 	pt, msg := h.a.mg.props.patch()
 	if msg != "" || len(pt.DelHeaders) != 1 || pt.DelHeaders[0] != "Content-Type" {
 		t.Fatalf("patch = %+v %q", pt, msg)
+	}
+}
+
+func TestMultiSelectIgnoresAnEarlierLoadOfTheSameSelection(t *testing.T) {
+	env, err := newDemoEnv(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	posted := make(chan func(), 1)
+	a := &app{svc: env.Svc, ctx: context.Background(), post: func(f func()) { posted <- f }}
+	a.scope = Scope{AccountID: env.Account.ID, Bucket: bkt}
+	a.raw = []Entry{{Key: "manifest.json"}, {Key: "README.txt"}, {Key: "report.pdf"}}
+	a.rebuildRows()
+	load := func(other string) func() {
+		t.Helper()
+		a.sel.Clear()
+		a.sel.Add("manifest.json")
+		a.sel.Add(other)
+		a.ensureProps()
+		select {
+		case apply := <-posted:
+			return apply
+		case <-time.After(5 * time.Second):
+			t.Fatal("header results did not arrive")
+			return nil
+		}
+	}
+	old := load("README.txt")
+	load("report.pdf")()
+	load("README.txt")()
+	p := &a.mg.props
+	if !p.ready || !p.multi || p.count != 2 || p.readOnly != "" {
+		t.Fatalf("the new load did not fill the form: %+v", p)
+	}
+	p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-cache"
+	old()
+	if !p.hdrSet[hdrCacheControl] || p.hdrVal[hdrCacheControl] != "no-cache" {
+		t.Fatal("the earlier load overwrote a draft for the current selection")
 	}
 }
 

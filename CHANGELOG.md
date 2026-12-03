@@ -10,6 +10,11 @@ All notable changes to this project are documented in this file. The format foll
 
 - When the keyboard focus leaves a table, its selected rows turn gray, so the blue fill shows which table takes your keys. The rows stay selected and their check boxes stay checked.
 - A name, key or path shown with an ellipsis shows in full in its tooltip. One that fits has no tooltip repeating it. Object names in the file list had no tooltip before.
+- Sorting a large folder takes less time, and clearing a filter brings back the loaded rows faster.
+
+### Fixed
+
+- Sorting the object table or receiving an earlier response for the same selection could discard unsaved header changes. The Headers tab now keeps those edits.
 
 ## [0.7.5] - 2026-12-03
 

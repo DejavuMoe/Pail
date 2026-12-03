@@ -15,6 +15,11 @@ type viewCache struct {
 	keysN             int
 	keysOK            bool
 
+	// selectionSig
+	sig             string
+	sigSel, sigRows uint64
+	sigScope        Scope
+
 	// folderSummary
 	sumRaw               uint64
 	sumN                 int
