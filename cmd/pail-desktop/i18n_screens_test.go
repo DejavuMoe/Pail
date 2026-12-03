@@ -808,10 +808,7 @@ func TestI18NSettings(t *testing.T) {
 	h.setLocale("en")
 
 	// ---- help icons --------------------------------------------------------------------
-	h.a.openAccountForm(false)
-	h.a.af.provider = 1
-	h.a.af.advanced = true
-	h.settle()
+	h.openAdvancedAccountForm()
 	h.hoverHelp("Addresses objects as endpoint/bucket/object. MinIO and most self-hosted gateways need this on; keep it off for AWS.")
 	h.hoverHelp("Optional. The address your CDN serves objects from. A base URL such as https://cdn.example.com gives links like base/bucket/key. For a custom link, write a template with {bucket} and {key}; a template that uses {bucket} needs {key} as well.")
 	// The TLS row is below the dialog's fold, so its icon cannot be hovered:
@@ -970,14 +967,8 @@ func TestI18NTools(t *testing.T) {
 
 	t.Run("cloudfront", func(t *testing.T) {
 		h := newHarness(t, "light")
-		fake := &fakeCF{}
-		h.a.tl.cf.api = fake
-		h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-		h.a.accountID = "aws1"
-		h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-		h.openToolView("cloudfront")
+		h.openCloudFront()
 		cf := &h.a.tl.cf
-		h.waitFor("distributions", func() bool { return len(cf.invs) == 1 })
 		h.settle()
 		h.mustBeTranslated("cloudfront")
 

@@ -83,24 +83,13 @@ func (a *app) setTrayShown(on bool) {
 	})
 }
 
-// trayStatus is the transfers' state as the icon says it: how many run and,
-// when it is known, how far they are (the taskbar's progress, so the two
-// agree).
-func trayStatus(ts []Task, gs []core.GroupProgress) string {
-	var n int
-	for _, t := range ts {
-		if t.Status == core.StatusQueued || t.Status == core.StatusRunning {
-			if t.Kind == core.KindUpload || t.Kind == core.KindDownload {
-				n++
-			}
-		}
-	}
-	return trayStatusOf(n, taskbarProgress(ts, gs))
-}
+// trayStatus is the transfers' state as the icon says it: how many files are
+// queued or running (the status bar's up and down counts together; KindOther
+// tasks are no transfers and are not counted) and, when it is known, how far
+// they are (the taskbar's progress, so the two agree).
+func (a *app) trayStatus() string { return trayStatusOf(a.tv.up+a.tv.down, a.tv.progress) }
 
-// trayStatusOf words n queued or running files (the status bar's up and down
-// counts together; KindOther tasks are no transfers and are not counted) and
-// their progress.
+// trayStatusOf words n transfers and their progress.
 func trayStatusOf(n int, p mygo.ProgressBar) string {
 	if n == 0 {
 		return locales.TrayIdle()
@@ -119,7 +108,7 @@ func (a *app) syncTray() {
 		return
 	}
 	enabled := a.enabled(a.cmd("upload.files"))
-	if s := trayStatusOf(a.tv.up+a.tv.down, a.tv.progress); s != a.tray.status || enabled != a.tray.uploadEnabled {
+	if s := a.trayStatus(); s != a.tray.status || enabled != a.tray.uploadEnabled {
 		a.tray.status, a.tray.uploadEnabled = s, enabled
 		a.tray.refresh(s)
 	}
@@ -207,7 +196,7 @@ func (t *trayIcon) buildMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{ID: "tray.open", Label: locales.TrayOpen(), Click: func(*mygo.MenuItem, *mygo.Window) { t.open() }},
 		mygo.Separator(),
-		{ID: "tray.status", Label: trayStatusOf(a.tv.up+a.tv.down, a.tv.progress), Disabled: true},
+		{ID: "tray.status", Label: a.trayStatus(), Disabled: true},
 		{ID: "tray.transfers", Label: locales.TrayShowTransfers(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			a.transfersOpen = true
 			t.open()

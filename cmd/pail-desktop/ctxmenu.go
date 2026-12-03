@@ -42,7 +42,6 @@ type menuItem struct {
 	label     string
 	icon      string // Lucide name, "" for none
 	shortcut  *chord
-	checkable bool // Checked or Radio was called: it shows a check when on
 	radio     bool // Radio was called: a menuitemradio, one choice of a group
 	checked   bool
 	disabled  bool
@@ -100,15 +99,11 @@ func (m *menuBuilder) Command(a *app, id, from string) *menuItem {
 // system's menus show none).
 func (it *menuItem) Icon(name string) *menuItem { it.icon = name; return it }
 
-// Checked shows a check when on: the current value of a choice.
-func (it *menuItem) Checked(on bool) *menuItem { it.checkable, it.checked = true, on; return it }
-
-// Radio shows a check when on, as Checked does, for the item that is the
-// current one of a group of which one is chosen (a theme, a language, an
-// account): assistive technology hears a radio item, as in the native menu
-// bar's Language menu.
+// Radio shows a check when on, for the item that is the current one of a
+// group of which one is chosen (a theme, a language, an account): assistive
+// technology hears a radio item, as in the native menu bar's Language menu.
 func (it *menuItem) Radio(on bool) *menuItem {
-	it.checkable, it.radio, it.checked = true, true, on
+	it.radio, it.checked = true, on
 	return it
 }
 
@@ -146,11 +141,8 @@ func nativeItems(nm *ui.Menu, items []*menuItem) {
 			nm.Submenu(it.label, func(sm *ui.Menu) { nativeItems(sm, it.sub) }).Disabled(it.disabled)
 		default:
 			ni := nm.Item(it.label).Disabled(it.disabled)
-			switch {
-			case it.radio:
+			if it.radio {
 				ni.Radio(it.checked)
-			case it.checkable:
-				ni.Checked(it.checked)
 			}
 			if it.shortcut != nil {
 				ni.Shortcut(it.shortcut.Mods, it.shortcut.Key)
@@ -658,12 +650,9 @@ func (a *app) menuRow(c *ui.Context, li, i int, slot, moved bool) ui.Element {
 	lv := m.levels[li]
 	it := lv.items[i]
 	row := ui.Row(c.Key("menu-item:" + strconv.Itoa(i))).Label(it.label)
-	switch {
-	case it.radio:
+	if it.radio {
 		row.Role(ui.RoleMenuItemRadio).Checked(it.checked)
-	case it.checkable:
-		row.Role(ui.RoleMenuItemCheckBox).Checked(it.checked)
-	default:
+	} else {
 		row.Role(ui.RoleMenuItem)
 	}
 	if it.submenu {

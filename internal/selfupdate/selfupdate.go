@@ -172,7 +172,3 @@ func installTarget() (string, error) {
 	}
 	return filepath.Dir(exe), nil
 }
-
-// InstallDir is where the running program is installed: the app bundle on
-// macOS, the folder of the executables elsewhere.
-func InstallDir() (string, error) { return installTarget() }

@@ -71,10 +71,7 @@ func TestHelpIconsShowTheirTipOnHoverAndOnKeyboardFocus(t *testing.T) {
 		t.Run(loc, func(t *testing.T) {
 			h := newHarness(t, "light")
 			h.setLocale(loc)
-			h.a.openAccountForm(false)
-			h.a.af.provider = 1
-			h.a.af.advanced = true
-			h.settle()
+			h.openAdvancedAccountForm()
 			icons := h.helpIcons()
 			if len(icons) < 6 {
 				t.Fatalf("the account dialog has %d help icons: %q", len(icons), icons)

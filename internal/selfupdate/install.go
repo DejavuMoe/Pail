@@ -231,9 +231,6 @@ rm -rf "$work"
 if [ -n "$relaunch" ]; then exec /usr/bin/open "$@"; fi
 `
 
-// Staged reports whether an update waits for this process to exit (macOS).
-func Staged() bool { return pendingUpdate.Load() != nil }
-
 // RelaunchAfterExit asks the helper of a staged update to open the app with
 // args once it has installed the update, reporting whether there is one. The
 // caller then quits; without a staged update it relaunches as usual.

@@ -32,6 +32,30 @@ func (h *harness) openToolView(id string) {
 	}
 }
 
+// openCloudFront opens the CloudFront tool for an AWS account whose API is
+// the returned fake, and waits for its distributions.
+func (h *harness) openCloudFront() *fakeCF {
+	h.t.Helper()
+	fake := &fakeCF{}
+	h.a.tl.cf.api = fake
+	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
+	h.a.accountID = "aws1"
+	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
+	h.openToolView("cloudfront")
+	h.waitFor("distributions", func() bool { return len(h.a.tl.cf.invs) == 1 })
+	return fake
+}
+
+// openAdvancedAccountForm opens the add-account dialog for an S3-compatible
+// service with its advanced fields shown.
+func (h *harness) openAdvancedAccountForm() {
+	h.t.Helper()
+	h.a.openAccountForm(false)
+	h.a.af.provider = 1
+	h.a.af.advanced = true
+	h.settle()
+}
+
 func TestToolsAreEnabledAndOpenFromTheSidebar(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
@@ -404,14 +428,8 @@ func (f *fakeCF) set(status string) {
 func TestCloudFrontInvalidationFlowWithAFake(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	fake := &fakeCF{}
-	h.a.tl.cf.api = fake
-	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-	h.a.accountID = "aws1"
-	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-	h.openToolView("cloudfront")
+	fake := h.openCloudFront()
 	cf := &h.a.tl.cf
-	h.waitFor("distributions", func() bool { return len(cf.invs) == 1 })
 	h.mustHave("E1ABC", "d1.cloudfront.net", "cdn.acme.test", "E2DEF", "Disabled", "IOLD1", "Completed", "New invalidation…")
 	h.snap("cloudfront-light")
 
@@ -900,14 +918,7 @@ func TestSegmentedControlMatchesTheControlHeight(t *testing.T) {
 func TestCloudFrontDisableAsksFirst(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	fake := &fakeCF{}
-	h.a.tl.cf.api = fake
-	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-	h.a.accountID = "aws1"
-	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-	h.openToolView("cloudfront")
-	cf := &h.a.tl.cf
-	h.waitFor("distributions", func() bool { return len(cf.invs) == 1 })
+	fake := h.openCloudFront()
 	h.mustClick("Disable")
 	h.mustHave("Disable distribution", "Production AWS", "E1ABC", "d1.cloudfront.net")
 	fake.mu.Lock()
