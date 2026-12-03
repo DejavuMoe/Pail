@@ -16,12 +16,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Layout under the other languages: every dialog of the UX audit is opened in
-// the smallest window under zh-Hans and under the en-XA pseudo locale (about
-// 40% longer than English), and each footer button must still be fully on
-// screen. The cases set up in English (they click English texts), then the
-// language switches; the footers are looked up by the localized texts of the
-// same messages.
+// Layout under the other languages: TestDialogFootersReachableAtMinSize looks
+// up each footer button by the localized texts of the message its English
+// label comes from.
 
 var (
 	catalogOnce sync.Once
@@ -87,22 +84,6 @@ func localizeText(loc, en string, depth int) []string {
 
 var placeholderRe = regexp.MustCompile(`\{(\w+)\}`)
 
-func TestDialogFootersReachableAtMinSizeInOtherLanguages(t *testing.T) {
-	sz := auditSizes[1]
-	for _, loc := range []string{"zh-Hans", "en-XA"} {
-		for _, c := range dialogCases() {
-			t.Run(loc+"/"+c.name, func(t *testing.T) {
-				h := newHarness(t, "light")
-				h.resize(sz.w, sz.h)
-				c.setup(h)
-				h.setLocale(loc)
-				h.tt.Frame()
-				h.expectOnScreen(loc, sz, c.footer...)
-			})
-		}
-	}
-}
-
 // ---- snapshots ---------------------------------------------------------------
 
 // i18nScenarios are the views reviewed in each language. They work in any
@@ -162,10 +143,7 @@ func i18nScenarios(loc string) []struct {
 			h.a.transTab = 2
 		}},
 		{"account-help-tooltip", func(h *harness) {
-			h.a.openAccountForm(false)
-			h.a.af.provider = 1
-			h.a.af.advanced = true
-			h.settle()
+			h.openAdvancedAccountForm()
 			icons := h.helpIcons()
 			if len(icons) == 0 {
 				h.t.Fatal("no help icons in the account dialog")
