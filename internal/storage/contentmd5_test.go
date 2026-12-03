@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/md5"
 	"encoding/base64"
@@ -23,6 +24,45 @@ import (
 	"github.com/aws/smithy-go/middleware"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
+
+func FuzzContentMD5PreservesTheBody(f *testing.F) {
+	f.Add([]byte(`<Delete><Object><Key>a&amp;b</Key></Object></Delete>`), uint16(0))
+	f.Add([]byte("prefix and a body"), uint16(11))
+	f.Fuzz(func(t *testing.T, data []byte, offset uint16) {
+		if len(data) == 0 || len(data) > 4096 {
+			return
+		}
+		// Start after a prefix so the rewind has to restore the original offset.
+		start := int(offset) % len(data)
+		body := bytes.NewReader(data)
+		if _, err := body.Seek(int64(start), io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
+		req, err := smithyhttp.NewStackRequest().(*smithyhttp.Request).SetStream(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := awsmiddleware.SetOperationName(context.Background(), "DeleteObjects")
+		called := false
+		_, _, err = contentMD5{}.HandleBuild(ctx, middleware.BuildInput{Request: req}, middleware.BuildHandlerFunc(
+			func(_ context.Context, in middleware.BuildInput) (middleware.BuildOutput, middleware.Metadata, error) {
+				called = true
+				r := in.Request.(*smithyhttp.Request)
+				sent, err := io.ReadAll(r.GetStream())
+				if err != nil || !bytes.Equal(sent, data[start:]) {
+					t.Fatalf("checksum changed the request body at offset %d: %v", start, err)
+				}
+				want := md5.Sum(sent)
+				if got := r.Header.Get("Content-MD5"); got != base64.StdEncoding.EncodeToString(want[:]) {
+					t.Fatalf("Content-MD5 = %q for body %x", got, sent)
+				}
+				return middleware.BuildOutput{}, middleware.Metadata{}, nil
+			}))
+		if err != nil || !called {
+			t.Fatalf("called next = %t, error = %v", called, err)
+		}
+	})
+}
 
 // The operations given Content-MD5 are those the SDK in go.mod marks as
 // needing a checksum: an SDK update that adds one fails here.

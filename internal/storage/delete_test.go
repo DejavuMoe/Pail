@@ -32,6 +32,57 @@ func counts(rs []DeleteResult) map[DeleteStatus]int {
 	return m
 }
 
+func FuzzDeleteAcknowledgements(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{0, 2, 3, 4}) // one success, a conflicting pair, an unsolicited success
+	f.Add([]byte{0, 0, 1, 5})
+	f.Fuzz(func(t *testing.T, response []byte) {
+		if len(response) > 128 {
+			return
+		}
+		objects := [3]ObjectID{{Key: "file", VersionID: "v1"}, {Key: "file", VersionID: "v2"}, {Key: "unrequested"}}
+		order := []int{0, 1, 0} // the client sends each identity once
+		index := map[ObjectID][]int{}
+		results := make([]DeleteResult, len(order))
+		for i, which := range order {
+			id := objects[which]
+			index[id] = append(index[id], i)
+			results[i] = DeleteResult{Key: id.Key, VersionID: id.VersionID}
+		}
+		out := &s3.DeleteObjectsOutput{}
+		for _, b := range response {
+			id := objects[(b%6)/2]
+			if b%2 == 0 {
+				out.Deleted = append(out.Deleted, types.DeletedObject{Key: aws.String(id.Key), VersionId: aws.String(id.VersionID)})
+			} else {
+				out.Errors = append(out.Errors, types.Error{Key: aws.String(id.Key), VersionId: aws.String(id.VersionID), Code: aws.String("AccessDenied")})
+			}
+		}
+		reconcileDelete(results, index, out)
+		for i, which := range order {
+			successes, failures := 0, 0
+			for _, b := range response {
+				switch int(b % 6) {
+				case 2 * which:
+					successes++
+				case 2*which + 1:
+					failures++
+				}
+			}
+			want := DeleteUnknown
+			switch {
+			case successes == 1 && failures == 0:
+				want = DeleteSucceeded
+			case successes == 0 && failures == 1:
+				want = DeleteFailed
+			}
+			if got, id := results[i], objects[which]; got.Status != want || got.Key != id.Key || got.VersionID != id.VersionID {
+				t.Fatalf("response %v, item %d: %+v, want %s for %+v", response, i, got, want, id)
+			}
+		}
+	})
+}
+
 func assertCounts(t *testing.T, rs []DeleteResult, ok, failed, unknown, unprocessed int) {
 	t.Helper()
 	m := counts(rs)

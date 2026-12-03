@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,29 @@ func TestParseAgeRejectsNonfiniteAndOverflow(t *testing.T) {
 			t.Errorf("parseAge(%q) = %s, %v; want %s", input, age, err, want)
 		}
 	}
+}
+
+func FuzzMultipartAge(f *testing.F) {
+	for _, input := range []string{"106751d", "106752d", "0.5d", "1e-100d", "NaNd", "9223372036854775807ns", "36h"} {
+		f.Add(input)
+	}
+	f.Fuzz(func(t *testing.T, input string) {
+		age, err := parseAge(input)
+		if number, days := strings.CutSuffix(input, "d"); days {
+			if count, intErr := strconv.ParseInt(number, 10, 64); intErr == nil {
+				const day = 24 * time.Hour
+				valid := count > 0 && count <= (1<<63-1)/int64(day)
+				if valid != (err == nil) || valid && age != time.Duration(count)*day {
+					t.Fatalf("%d days: %v (%v), expected valid=%v", count, age, err, valid)
+				}
+			}
+		}
+		if err == nil {
+			if got, err := time.ParseDuration(age.String()); age <= 0 || err != nil || got != age {
+				t.Fatalf("%q became %v, which did not round-trip as a positive duration", input, age)
+			}
+		}
+	})
 }
 
 func TestMultipartInvalidAgeNeverAborts(t *testing.T) {
