@@ -160,7 +160,7 @@ func TestStatusBarAndTrayCountQueuedAndRunningFiles(t *testing.T) {
 	if v := h.a.tv; v.up != 2 || v.down != 1 {
 		t.Fatalf("up %d down %d, want 2 and 1: paused and KindOther tasks count in neither", v.up, v.down)
 	}
-	if got := trayStatus(h.a.tasks, nil); got != "3 transfers in progress" {
+	if got := h.a.trayStatus(); got != "3 transfers in progress" {
 		t.Fatalf("tray %q", got)
 	}
 }

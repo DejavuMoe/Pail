@@ -222,6 +222,11 @@ func TestFolderSizeFailureIsShownAndCanBeRetried(t *testing.T) {
 
 func TestTrayStatusFollowsTransfers(t *testing.T) {
 	t.Parallel()
+	h := newHarness(t, "light")
+	trayStatus := func(ts []Task, gs []core.GroupProgress) string {
+		h.setView(ts, gs)
+		return h.a.trayStatus()
+	}
 	if got := trayStatus(nil, nil); got != "No transfers in progress" {
 		t.Fatalf("idle: %q", got)
 	}

@@ -151,13 +151,13 @@ func testItems(log *[]string) func(m *menuBuilder) {
 		m.Item("Alpha", act("alpha")).Icon("copy").Shortcut(chord{ui.Cmd, ui.KeyC, "Ctrl+C"})
 		m.Item("Bravo", act("bravo")).Disabled(true)
 		m.Separator()
-		m.Item("Charlie", act("charlie")).Checked(true)
+		m.Item("Charlie", act("charlie")).Radio(true)
 		m.Item("Cobalt", act("cobalt"))
 		m.Separator()
 		m.Separator() // dropped by tidyMenu
 		m.Submenu("Delta", func(sm *menuBuilder) {
 			sm.Item("Echo", act("echo"))
-			sm.Item("Foxtrot", act("foxtrot")).Checked(false)
+			sm.Item("Foxtrot", act("foxtrot")).Radio(false)
 		}).Icon("layers")
 		m.Item("Golf", act("golf"))
 		m.Separator()
