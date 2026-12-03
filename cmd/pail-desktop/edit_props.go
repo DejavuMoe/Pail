@@ -26,6 +26,7 @@ var stdHeaders = [6]string{"Content-Type", "Content-Encoding", "Content-Language
 type propsForm struct {
 	sig      string // the selection the form was built for
 	gen      int    // head generation it was built from (single object)
+	load     uint64 // the form reset that owns a multi-object load
 	ready    bool
 	loading  bool
 	multi    bool // several objects, or folders, are behind the form
@@ -42,11 +43,17 @@ type propsForm struct {
 	saveID  int // the save last sent from this form (app.propsSaves); 0 once rebuilt
 }
 
-func (p *propsForm) reset(sig string) { *p = propsForm{sig: sig} }
+func (p *propsForm) reset(sig string) { *p = propsForm{sig: sig, load: p.load + 1} }
 
 // selectionSig identifies the current selection for the forms.
 func (a *app) selectionSig() string {
+	a.sel.sync()
+	c := &a.vc
+	if c.sig != "" && c.sigSel == a.sel.gen && c.sigRows == a.rowsGen && c.sigScope == a.scope {
+		return c.sig
+	}
 	head := a.scope.AccountID + "|" + a.scope.Bucket + "|" + a.scope.Prefix + "|"
+	var sig string
 	if n := a.selectedCount(); n > sigExactMax {
 		// A big selection is told apart by its size and an order-independent
 		// 128-bit hash of its keys, instead of by all of them, sorted, every frame.
@@ -58,9 +65,14 @@ func (a *app) selectionSig() string {
 				mix ^= bits.RotateLeft64(h*0x9e3779b97f4a7c15, int(h&63))
 			}
 		}
-		return fmt.Sprintf("%s#%d:%016x%016x", head, n, sum, mix)
+		sig = fmt.Sprintf("%s#%d:%016x%016x", head, n, sum, mix)
+	} else {
+		keys := slices.Clone(a.selectedKeys())
+		slices.Sort(keys) // display order must not move a draft to a new selection
+		sig = head + strings.Join(keys, "\x00")
 	}
-	return head + strings.Join(a.selectedKeys(), "\x00")
+	c.sig, c.sigSel, c.sigRows, c.sigScope = sig, a.sel.gen, a.rowsGen, a.scope
+	return sig
 }
 
 // sigExactMax is the size up to which a selection signature holds the keys.
@@ -397,18 +409,18 @@ func (a *app) ensureProps() {
 		files, unknown = files[:100], true
 	}
 	loc := a.scope
-	total := len(keys)
+	total, load := len(keys), p.load
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
 		infos, ok := a.headAll(ctx, loc, files)
 		return func() {
-			if a.mg.props.sig != sig {
+			if p.load != load {
 				return
 			}
-			a.mg.props.build(infos, unknown || !ok, 0)
-			a.mg.props.count = total
-			a.mg.props.multi = true
+			p.build(infos, unknown || !ok, 0)
+			p.count = total
+			p.multi = true
 		}
 	})
 }

@@ -477,8 +477,20 @@ func TestSelectionSigDistinguishes(t *testing.T) {
 		if again := a.selectionSig(); again != base {
 			t.Fatalf("n=%d: the signature is not stable", n)
 		}
-		a.sel.Add(a.rows[n].Key) // one more row
+		a.sort.Descending = true
+		a.rebuildRows()
+		if a.selectionSig() != base {
+			t.Fatalf("n=%d: the signature changed after sorting", n)
+		}
+		a.sort.Descending = false
+		a.rebuildRows()
+		a.sel.Selection.Add(a.rows[n].Key) // mygo can add a row through the embedded selection
 		more := a.selectionSig()
+		a.scope.Prefix = "another-folder/"
+		if a.selectionSig() == more {
+			t.Fatalf("n=%d: the signature did not follow the scope", n)
+		}
+		a.scope.Prefix = ""
 		a.sel.Remove(a.rows[n].Key)
 		a.sel.Remove(a.rows[0].Key)
 		a.sel.Add(a.rows[n+1].Key) // the same number of rows, one of them another

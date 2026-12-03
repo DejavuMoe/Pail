@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"reflect"
@@ -12,14 +13,78 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func FuzzCompareNames(f *testing.F) {
-	for _, pair := range [][2]string{{"Report-01", "report-02"}, {"ALPHA", "alpha"}, {"K", "k"}, {"İ", "i"}, {"Σ", "ς"}, {"报告", "报告A"}, {"a", "AK"}, {"", "x"}, {"\xff", "\xfe"}} {
-		f.Add(pair[0], pair[1])
-	}
-	f.Fuzz(func(t *testing.T, a, b string) {
-		want := strings.Compare(strings.ToLower(a), strings.ToLower(b))
-		if got := compareNames(a, b); got != want {
-			t.Fatalf("compareNames(%q,%q)=%d want=%d", a, b, got, want)
+func FuzzObjectListing(f *testing.F) {
+	f.Add("Zoo\nK\nALPHA\nk\nalpha\n报告", "  ALpHa  ", uint8(1))
+	f.Add("Report-01\nreport-02\nİ\ni\nΣ\nς", "i", uint8(42))
+	f.Add("\xff\n\xfe\n\nx", "\uFFFD", uint8(5))
+	f.Fuzz(func(t *testing.T, names, query string, mask uint8) {
+		if len(names)+len(query) > 1024 {
+			return
+		}
+		a := &app{sort: ui.SortOrder{Column: "name"}}
+		for i, name := range strings.Split(names, "\n") {
+			a.raw = append(a.raw, Entry{Key: fmt.Sprint(i), Name: name, Size: int64(i % 3), Folder: (mask>>uint(i%8))&1 != 0})
+			if i%2 == 0 {
+				a.sel.Add(fmt.Sprint(i))
+			}
+		}
+		a.sel.Add("stale key")
+		for step, q := range []string{"", query, "", query, "", query, ""} {
+			switch step {
+			case 3:
+				// Replacing a listing with the same length still changes its sort order.
+				a.raw = slices.Clone(a.raw)
+				slices.Reverse(a.raw)
+				a.rawGen++
+			case 5:
+				a.sort = ui.SortOrder{Column: "size", Descending: true}
+			}
+			a.search = q
+			raw := slices.Clone(a.raw)
+			var want []Entry
+			for _, e := range raw {
+				if strings.Contains(strings.ToLower(e.Name), strings.ToLower(strings.TrimSpace(q))) {
+					want = append(want, e)
+				}
+			}
+			// Apply stable sorts from the least significant key to the most significant.
+			slices.SortStableFunc(want, func(x, y Entry) int {
+				return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
+			})
+			if a.sort.Column == "size" {
+				size := func(e Entry) int64 {
+					if e.Folder {
+						return 0
+					}
+					return e.Size
+				}
+				slices.SortStableFunc(want, func(x, y Entry) int { return cmp.Compare(size(y), size(x)) })
+			}
+			slices.SortStableFunc(want, func(x, y Entry) int {
+				if x.Folder == y.Folder {
+					return 0
+				}
+				if x.Folder {
+					return -1
+				}
+				return 1
+			})
+			a.rebuildRows()
+			if !slices.Equal(a.raw, raw) || !slices.Equal(a.rows, want) || len(a.byKey) != len(want) {
+				t.Fatalf("step %d, query %q: rows %+v, want %+v", step, q, a.rows, want)
+			}
+			var selected []string
+			for i, e := range want {
+				if index, ok := a.byKey[e.Key]; !ok || index != i {
+					t.Fatalf("step %d: row %d for key %q, want %d", step, index, e.Key, i)
+				}
+				if a.sel.Has(e.Key) {
+					selected = append(selected, e.Key)
+				}
+			}
+			if got := a.selectedKeys(); !slices.Equal(got, selected) || a.selectedCount() != len(selected) {
+				t.Fatalf("step %d: selected %v, want %v", step, got, selected)
+			}
 		}
 	})
 }
@@ -132,5 +197,22 @@ func BenchmarkRebuildRows(b *testing.B) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkClearObjectFilter(b *testing.B) {
+	for _, n := range []int{1_000, 100_000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			a := benchApp(n)
+			a.search = "not found"
+			a.rebuildRows()
+			filteredRows, filteredIndex := a.rows, a.byKey
+			a.search = ""
+			b.ReportAllocs()
+			for b.Loop() {
+				a.rows, a.byKey = filteredRows, filteredIndex
+				a.rebuildRows()
+			}
+		})
 	}
 }

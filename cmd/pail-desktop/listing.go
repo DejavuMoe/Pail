@@ -166,6 +166,7 @@ type sortedCache struct {
 	sizeGen uint64
 	all     []Entry
 	lower   []string
+	byKey   map[string]int // built when the unfiltered listing is first shown
 }
 
 // rebuildRows filters and sorts raw into rows: folders always first.
@@ -174,18 +175,16 @@ func (a *app) rebuildRows() {
 	sc := &a.vc.srt
 	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && sc.sort == a.sort && sc.sizeGen == a.sizeGen) {
 		a.vc.builds.sorted++
-		all := slices.Clone(a.raw)
-		a.sortEntries(all)
-		lower := make([]string, len(all))
-		for i, e := range all {
-			lower[i] = strings.ToLower(e.Name)
-		}
+		all, lower := a.sortEntries()
 		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sort: a.sort, sizeGen: a.sizeGen, all: all, lower: lower}
 	}
 	q := strings.ToLower(strings.TrimSpace(a.search))
-	var rows []Entry
+	rows, byKey := sc.all, sc.byKey
 	if q == "" {
-		rows = slices.Clone(sc.all)
+		if byKey == nil {
+			byKey = indexRows(rows)
+			sc.byKey = byKey
+		}
 	} else {
 		rows = make([]Entry, 0, len(sc.all))
 		for i, e := range sc.all {
@@ -193,15 +192,31 @@ func (a *app) rebuildRows() {
 				rows = append(rows, e)
 			}
 		}
+		byKey = indexRows(rows)
 	}
-	a.installRows(rows)
+	// The cached entries and index are read-only once installed.
+	a.rows, a.byKey = rows, byKey
+	a.rowsGen++
+	a.sel.touch() // which chosen keys are listed, and their rows, may differ
+	a.rowsDirty, a.sizeDirty = false, false
+	a.sortSeen = a.sort
+	a.rebuiltAt = time.Now()
 }
 
-// sortEntries puts rows in the table's order.
-func (a *app) sortEntries(rows []Entry) {
+// sortEntries orders indices so names are folded once and entries move once.
+func (a *app) sortEntries() ([]Entry, []string) {
+	if a.raw == nil {
+		return nil, nil
+	}
+	order := make([]int, len(a.raw))
+	names := make([]string, len(a.raw))
+	for i, e := range a.raw {
+		order[i], names[i] = i, strings.ToLower(e.Name)
+	}
 	desc := a.sort.Descending
 	col := a.sort.Column
-	slices.SortStableFunc(rows, func(x, y Entry) int {
+	slices.SortFunc(order, func(i, j int) int {
+		x, y := &a.raw[i], &a.raw[j]
 		if x.Folder != y.Folder {
 			if x.Folder {
 				return -1
@@ -222,7 +237,7 @@ func (a *app) sortEntries(rows []Entry) {
 			case "size":
 				d = cmp.Compare(x.Size, y.Size)
 			case "type":
-				d = strings.Compare(extOf(x), extOf(y))
+				d = strings.Compare(extOf(*x), extOf(*y))
 			case "modified":
 				d = x.Modified.Compare(y.Modified)
 			case "class":
@@ -235,25 +250,27 @@ func (a *app) sortEntries(rows []Entry) {
 		if d == 0 {
 			// Ties (and folders) fall back to the name; only the name
 			// column itself reverses with the sort direction.
-			d = compareNames(x.Name, y.Name)
+			d = strings.Compare(names[i], names[j])
 			if col == "name" && desc {
 				d = -d
 			}
 		}
+		if d == 0 {
+			d = cmp.Compare(i, j) // keep listing order for equal rows
+		}
 		return d
 	})
+	rows, lower := make([]Entry, len(order)), make([]string, len(order))
+	for i, j := range order {
+		rows[i], lower[i] = a.raw[j], names[j]
+	}
+	return rows, lower
 }
 
-// installRows makes rows what the table shows.
-func (a *app) installRows(rows []Entry) {
-	a.rows = rows
-	a.byKey = make(map[string]int, len(rows))
+func indexRows(rows []Entry) map[string]int {
+	byKey := make(map[string]int, len(rows))
 	for i, e := range rows {
-		a.byKey[e.Key] = i
+		byKey[e.Key] = i
 	}
-	a.rowsGen++
-	a.sel.touch() // which chosen keys are listed, and their rows, may differ
-	a.rowsDirty, a.sizeDirty = false, false
-	a.sortSeen = a.sort
-	a.rebuiltAt = time.Now()
+	return byKey
 }
