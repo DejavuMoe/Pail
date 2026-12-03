@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,4 +127,37 @@ func TestInterspersedEndOfOptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzInterspersedFlags(f *testing.F) {
+	f.Add("--", "--verbose", uint8(0))
+	f.Add("", "-dest", uint8(7))
+	f.Add("-v", "--", uint8(3))
+	f.Fuzz(func(t *testing.T, value, tail string, placement uint8) {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		val := fs.String("value", "", "")
+		verbose := fs.Bool("verbose", false, "")
+		var args []string
+		if placement&1 != 0 {
+			args = append(args, "source")
+		}
+		if placement&2 != 0 {
+			args = append(args, "-value="+value)
+		} else {
+			args = append(args, "--value", value)
+		}
+		if placement&1 == 0 {
+			args = append(args, "source")
+		}
+		if placement&4 != 0 {
+			args = append(args, "--verbose")
+		}
+		args = append(args, "--", tail, "--verbose", "--value")
+		want := []string{"source", tail, "--verbose", "--value"}
+		got, err := parseInterspersed(fs, args)
+		if err != nil || !slices.Equal(got, want) || *val != value || *verbose != (placement&4 != 0) {
+			t.Fatalf("args=%q: positions=%q, value=%q, verbose=%v, error=%v", args, got, *val, *verbose, err)
+		}
+	})
 }

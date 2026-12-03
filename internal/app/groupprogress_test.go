@@ -283,6 +283,69 @@ func TestGroupProgressAdjustsToActualSize(t *testing.T) {
 	}
 }
 
+func TestQueuedGroupTransitions(t *testing.T) {
+	const steps = 4
+	// Enumerate four operations at every step. With no worker slots, every
+	// transition is synchronous and can be checked against the per-file model.
+	for sequence := range 1 << (2 * steps) {
+		func() {
+			s := &Service{now: time.Now}
+			s.initQueue(Limits{})
+			defer s.shutdownQueue(context.Background())
+			id := s.newGroupID()
+			spec := taskSpec{Kind: KindUpload, Group: id, SizeHint: 7, Saved: &savedTransfer{}}
+			want := map[string]Status{s.submit(spec): StatusQueued}
+			newStatus := StatusQueued
+			for step := range steps {
+				action := (sequence >> (2 * step)) & 3
+				var err error
+				switch action {
+				case 0:
+					want[s.submit(spec)] = newStatus
+				case 1:
+					err = s.PauseGroup(id)
+				case 2:
+					err = s.ResumeGroup(id)
+				case 3:
+					err = s.CancelGroup(id)
+				}
+				if err != nil {
+					t.Fatalf("sequence %d step %d: %v", sequence, step, err)
+				}
+				advance := func(status Status) Status {
+					if status == StatusCanceled || action == 0 {
+						return status
+					}
+					return [...]Status{StatusQueued, StatusPaused, StatusQueued, StatusCanceled}[action]
+				}
+				newStatus = advance(newStatus)
+				counts := map[Status]int{}
+				for task, status := range want {
+					want[task] = advance(status)
+					counts[want[task]]++
+				}
+				pending := counts[StatusQueued] + counts[StatusPaused]
+				tasks := s.Tasks()
+				if len(tasks) != len(want) {
+					t.Fatalf("sequence %d step %d: got %d tasks, want %d", sequence, step, len(tasks), len(want))
+				}
+				for _, task := range tasks {
+					if status, ok := want[task.ID]; !ok || task.Status != status {
+						t.Fatalf("sequence %d step %d: task %s is %v, want %v", sequence, step, task.ID, task.Status, status)
+					}
+				}
+				p, ok := s.GroupProgress(id)
+				if !ok || p.Files != len(want) || p.FilesQueued != counts[StatusQueued] || p.FilesPaused != counts[StatusPaused] ||
+					p.FilesCanceled != counts[StatusCanceled] || p.FilesFinished() != counts[StatusCanceled] || p.Result.Pending != pending ||
+					p.BytesTotal != int64(7*len(want)) || p.BytesDone != int64(7*counts[StatusCanceled]) ||
+					(len(s.TaskGroups()) == 0) != (pending == 0) {
+					t.Fatalf("sequence %d step %d: progress %+v, model %v", sequence, step, p, counts)
+				}
+			}
+		}()
+	}
+}
+
 func TestStandaloneTasksHaveNoGroup(t *testing.T) {
 	s := newTestService(t, nil)
 	wait(t, s, s.submit(taskSpec{Kind: KindOther, Work: okWork}))

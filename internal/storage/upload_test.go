@@ -80,6 +80,53 @@ func TestPartProgressFailedCallTakesBytesBack(t *testing.T) {
 	}
 }
 
+func FuzzUploadRetryProgress(f *testing.F) {
+	f.Add(uint16(10_000), []byte{30, 100, 100}, true)
+	f.Add(uint16(4096), []byte{0, 100}, false)
+	f.Add(uint16(0), []byte{}, true)
+	f.Fuzz(func(t *testing.T, size uint16, reads []byte, success bool) {
+		if len(reads) > 128 {
+			return
+		}
+		length := int64(size) + 1
+		var last int64
+		ctr := &counter{size: length, report: func(n int64) {
+			if n <= last || n > length {
+				t.Fatalf("length=%d: progress moved from %d to %d", length, last, n)
+			}
+			last = n
+		}}
+		part := &partProgress{ctr: ctr, length: length}
+		var previous *attempt
+		for i, read := range reads {
+			a := part.start()
+			if previous != nil {
+				part.count(previous, int(length)) // a delayed read from the previous attempt
+			}
+			if got := ctr.total.Load(); got != 0 {
+				t.Fatalf("attempt %d started with %d counted bytes", i, got)
+			}
+			n := 1024 * int(read)
+			part.count(a, n)
+			if got, want := ctr.total.Load(), min(int64(n), length); got != want {
+				t.Fatalf("attempt %d counted %d, want %d", i, got, want)
+			}
+			previous = a
+		}
+		part.finish(success)
+		want := int64(0)
+		if success {
+			want = length
+			if last != length {
+				t.Fatalf("successful upload reported %d of %d bytes", last, length)
+			}
+		}
+		if got := ctr.total.Load(); got != want {
+			t.Fatalf("finished call accounted for %d bytes, want %d", got, want)
+		}
+	})
+}
+
 func TestUploadProgressIsByteLevel(t *testing.T) {
 	for _, size := range []int{3 << 20, 11 << 20} { // single PutObject, multipart
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
