@@ -4,7 +4,7 @@
 
 本项目所有值得注意的变更都记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased]
+## [0.7.6] - 2026-12-03
 
 ### 变更
 
