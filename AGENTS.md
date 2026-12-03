@@ -8,7 +8,7 @@
 - `cmd/pail-desktop` desktop UI (mygo); `cmd/pail` CLI; `internal/app` orchestration; `internal/storage` S3 protocol; `internal/cloud` AWS-only services (CloudFront).
 - `internal/rules` upload rules and compression; `internal/safepath` safe download paths; `internal/trash` local trash; `internal/s3test` in-memory S3 for tests; `internal/demo` seeded environment for `--demo` (build tag `pail_demo`) and desktop tests; `internal/buildstamp` release version marker.
 - `internal/selfupdate` auto-update (desktop and CLI); `internal/updatefmt` update format (manifest, signature, bsdiff deltas).
-- `tools/release` release build and verification (uses `tools/pack`, `tools/verify-release`); `tools/updates` signs releases, builds deltas and mirrors the latest release for the site; `tools/genicons` icons; `integration/` MinIO and external-endpoint suites.
+- `tools/release` release build and verification (uses `tools/pack`, `tools/verify-release`); `tools/updates` signs releases, builds deltas and mirrors the latest release for the site; `tools/genicons` icons; `tools/testshard` runs one CI part of the tests; `integration/` MinIO and external-endpoint suites.
 - `site/` and `tools/site` build https://pail.download; deployed by `.woodpecker/site.yml` (see `docs/dev/site.md`).
 - Architecture and invariants: `docs/dev/architecture.md`.
 

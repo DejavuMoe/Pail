@@ -54,11 +54,6 @@ jobs:
             go.mod
             go.sum
             .ci-go-cache-scope
-      - if: matrix.part
-        uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
-        with:
-          version: 2026.11.10
-          install_args: node
       - name: Vet and native tests
         shell: bash
         env:
@@ -66,7 +61,7 @@ jobs:
         run: |
           test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.target }}"
           if [ -n "$TEST_PART" ]; then
-            node scripts/test-shard.mjs native "$TEST_PART"
+            go run ./tools/testshard native "$TEST_PART"
           else
             go test -vet=all -shuffle=on -count=1 -timeout 10m ./...
           fi
@@ -118,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [core, desktop-1, desktop-2]
+        part: [core, desktop-1, desktop-2, desktop-3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,15 +129,11 @@ jobs:
             go.mod
             go.sum
             .ci-go-cache-scope
-      - uses: jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a # v5.2.10
-        with:
-          version: 2026.11.10
-          install_args: node
       - name: Run race shard
         env:
           RACE_PART: ${{ matrix.part }}
           CGO_ENABLED: "1"
-        run: node scripts/test-shard.mjs race "$RACE_PART"
+        run: go run ./tools/testshard race "$RACE_PART"
 
   minio:
     name: MinIO

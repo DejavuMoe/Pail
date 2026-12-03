@@ -100,16 +100,10 @@ func dialogCases() []auditCase {
 			h.settle()
 		}},
 		{name: "account-add-s3-advanced", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
-			h.a.openAccountForm(false)
-			h.a.af.provider = 1
-			h.a.af.advanced = true
-			h.settle()
+			h.openAdvancedAccountForm()
 		}},
 		{name: "account-add-s3-advanced-scrolled", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
-			h.a.openAccountForm(false)
-			h.a.af.provider = 1
-			h.a.af.advanced = true
-			h.settle()
+			h.openAdvancedAccountForm()
 			h.tt.Scroll(480, 300, 0, -400) // the bar shows while the body moves
 			h.tt.Frame()
 		}},
@@ -211,17 +205,24 @@ func dialogCases() []auditCase {
 }
 
 // TestDialogFootersReachableAtMinSize opens every dialog in the smallest
-// window: each footer button must be fully inside it.
+// window: each footer button must be fully inside it, in English, in zh-Hans
+// and in the en-XA pseudo locale (about 40% longer than English). A case sets
+// up once, in English (it clicks English texts), and the open dialog then
+// changes language. The locale is process-wide, so the test is not parallel.
 func TestDialogFootersReachableAtMinSize(t *testing.T) {
-	t.Parallel()
 	sz := auditSizes[1]
 	for _, c := range dialogCases() {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t, "light")
 			h.resize(sz.w, sz.h)
 			c.setup(h)
-			h.tt.Frame()
-			h.expectOnScreen("en", sz, c.footer...)
+			for _, loc := range []string{"en", "zh-Hans", "en-XA"} {
+				if loc != "en" {
+					h.setLocale(loc)
+				}
+				h.tt.Frame()
+				h.expectOnScreen(loc, sz, c.footer...)
+			}
 		})
 	}
 }
@@ -383,20 +384,10 @@ func toolCases() []auditCase {
 			h.settle()
 		}},
 		{name: "tool-cloudfront", setup: func(h *harness) {
-			h.a.tl.cf.api = &fakeCF{}
-			h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-			h.a.accountID = "aws1"
-			h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-			h.openToolView("cloudfront")
-			h.waitFor("distributions", func() bool { return len(h.a.tl.cf.invs) == 1 })
+			h.openCloudFront()
 		}},
 		{name: "cloudfront-invalidate", footer: []string{"Cancel", "Invalidate"}, setup: func(h *harness) {
-			h.a.tl.cf.api = &fakeCF{}
-			h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-			h.a.accountID = "aws1"
-			h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-			h.openToolView("cloudfront")
-			h.waitFor("distributions", func() bool { return len(h.a.tl.cf.invs) == 1 })
+			h.openCloudFront()
 			h.mustClick("New invalidation…")
 			h.waitFor("dialog", func() bool { return h.a.tl.cf.dlg.open && h.a.tl.cf.dlg.forBucket != nil })
 			h.settle()

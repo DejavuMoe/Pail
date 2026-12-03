@@ -39,7 +39,7 @@ test('requires the job names the CI workflow produces', () => {
   }
   for (const part of ci.match(/^ {8}part: \[([^\]]+)\]$/m)[1].split(/,\s*/)) names.push(`Race ${part}`);
   assert.deepEqual([...names].sort(), [...requiredJobs['ci.yml']].sort());
-  assert.equal(shards.length, 9);
+  assert.equal(shards.length, 10);
 });
 
 for (const name of shards) {
