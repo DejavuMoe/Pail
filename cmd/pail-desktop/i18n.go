@@ -12,9 +12,8 @@ import (
 	"github.com/egoist/mygo/i18n"
 )
 
-// Languages (DESIGN.md "文案与本地化"): the messages live in locales/*.json and
-// the typed functions in locales/catalog_gen.go (regenerate with
-// `go run github.com/egoist/mygo/cmd/mygo generate` in this directory). They
+// Languages: the messages live in locales/*.json and the typed functions in
+// locales/catalog_gen.go (regenerate with `mygo generate` in this directory). They
 // say their message in the language the app shows (mygo.App.Locale), so a
 // view that calls them every frame follows a language change at once.
 //

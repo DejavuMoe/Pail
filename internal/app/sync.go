@@ -16,7 +16,7 @@ import (
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
-// Sync (APP_API.md section 9). Layout:
+// Sync. Layout:
 //
 //	sync.go         saved jobs and PreviewSync (the plan)
 //	syncscan.go     local walk, remote listing, metadata, hashing, exclusions

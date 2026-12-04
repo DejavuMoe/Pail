@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// This file implements the task queue (docs/dev/app-api.md section 4).
+// This file implements the task queue.
 //
 // Internal API for the files that implement operations (transfers, bulk,
 // versions, buckets, sync ...):

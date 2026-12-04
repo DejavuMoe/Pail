@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The "?" help icon (DESIGN.md "文案与本地化"): a 14px circle-help icon at the
+// The "?" help icon: a 14px circle-help icon at the
 // right of a label that is not self-explanatory. TextSubtle at rest, TextMuted
 // on hover and keyboard focus; the tooltip shows on hover and on keyboard
 // focus, and the help text is the control's accessible label, so a screen

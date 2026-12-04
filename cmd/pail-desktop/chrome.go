@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The window chrome (DESIGN.md "Window appearance"): the system title bar is
+// The window chrome: the system title bar is
 // hidden on every platform, the sidebar and a full-width toolbar start at the
 // top edge of the window, and the system window buttons sit over the right end
 // of the toolbar (the traffic lights over the left end of the sidebar header

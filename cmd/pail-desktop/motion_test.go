@@ -580,7 +580,7 @@ func TestCollapsedTransfersCountsAreSeparate(t *testing.T) {
 // Only motion.go animates: a view that wants a
 // mark to travel or a colour to fade calls arrive, slideTo, fadeTo or fadeIn,
 // and any other that asks mygo for an animation, a transition or a rolling
-// count breaks the rule of docs/dev/design.md "Motion".
+// count breaks the rule of motion.go.
 func TestOnlyTheTokenMoves(t *testing.T) {
 	t.Parallel()
 	anim := regexp.MustCompile(`\.(AnimatePose|AnimateTo|AnimateColor|Transition|ContentTransition)\(|ui\.Animation\{|SpringOptions`)

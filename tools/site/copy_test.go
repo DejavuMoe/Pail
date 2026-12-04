@@ -13,8 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-// Rule data of TestCopyRules. The rules are the checkable part of
-// docs/dev/writing.md; change the lists there and here together.
+// Rule data of TestCopyRules: the checkable part of how Pail's documents and
+// site copy are written.
 var copyRules = struct {
 	bannedEN []string // matched case-insensitively at the start of a word
 	bannedZH []string // matched as substrings
@@ -219,7 +219,7 @@ func proseText(s string) string {
 }
 
 // checkSpacing reports a Han character that touches an ASCII letter, a digit or
-// an inline code span without a space. writing.md asks for one space there.
+// an inline code span without a space. The style asks for one space there.
 func checkSpacing(prose string, report func(snippet string)) {
 	for _, re := range []*regexp.Regexp{spacingRE, codeEdgeRE} {
 		for _, loc := range re.FindAllStringIndex(prose, -1) {
@@ -233,6 +233,182 @@ func checkSpacing(prose string, report func(snippet string)) {
 				end += w
 			}
 			report(strings.ReplaceAll(prose[start:end], copyMarker, "`…`"))
+		}
+	}
+}
+
+func markdownHeadingLevels(md string) []int {
+	var levels []int
+	var fence string
+	for _, raw := range strings.Split(md, "\n") {
+		line := strings.TrimSuffix(raw, "\r")
+		if fence != "" {
+			if t := strings.TrimSpace(line); strings.HasPrefix(t, fence) && strings.Trim(t, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if m := fenceOpenRE.FindStringSubmatch(line); m != nil {
+			fence = m[1]
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			n := 0
+			for n < len(line) && line[n] == '#' {
+				n++
+			}
+			if n >= 1 && n <= 6 && n < len(line) && line[n] == ' ' {
+				levels = append(levels, n)
+			}
+		}
+	}
+	return levels
+}
+
+func TestReadmeBilingualHeadingParity(t *testing.T) {
+	root := repoRoot(t)
+	en, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zh, err := os.ReadFile(filepath.Join(root, "README.zh-CN.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	enH := markdownHeadingLevels(string(en))
+	zhH := markdownHeadingLevels(string(zh))
+	if !slices.Equal(enH, zhH) {
+		t.Errorf("README heading levels differ: en=%v, zh=%v", enH, zhH)
+	}
+}
+
+func TestUserDocsDoNotLinkDevDocs(t *testing.T) {
+	root := repoRoot(t)
+	files := slices.Clone(copyFiles)
+	for _, p := range docPages {
+		if strings.HasPrefix(p.Sources["en"], "docs/guide/") {
+			files = append(files, copyFile{p.Sources["en"], false}, copyFile{p.Sources["zh"], true})
+		}
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.path)))
+		if err != nil {
+			t.Errorf("%s: %v", f.path, err)
+			continue
+		}
+		s := string(data)
+		for _, forbidden := range []string{"docs/dev/", "docs/product/"} {
+			if strings.Contains(s, forbidden) {
+				t.Errorf("%s must not reference %s", f.path, forbidden)
+			}
+		}
+	}
+}
+
+var (
+	siteProofENRE = regexp.MustCompile(`(?i)\b(?:tested|verified)\b`)
+	siteProofZH   = []string{"验证", "测试过"}
+	thirdPartyRE  = regexp.MustCompile(`(?i)@font-face|fonts\.googleapis\.com|fonts\.gstatic\.com|cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com`)
+)
+
+func TestSiteCopyStatesFactsNotProof(t *testing.T) {
+	root := repoRoot(t)
+	for _, rel := range []string{"site/locales/en.json", "site/locales/zh-Hans.json"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var locale map[string]string
+		if err := json.Unmarshal(data, &locale); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range locale {
+			if m := siteProofENRE.FindString(v); m != "" {
+				t.Errorf("%s[%s]: states proof (%q); describe behavior instead", rel, k, m)
+			}
+			for _, sub := range siteProofZH {
+				if strings.Contains(v, sub) {
+					t.Errorf("%s[%s]: states proof (%q); describe behavior instead", rel, k, sub)
+				}
+			}
+		}
+	}
+}
+
+func TestSiteNoThirdPartyFontsOrEmoji(t *testing.T) {
+	root := repoRoot(t)
+	for _, glob := range []string{"site/static/*.css", "site/templates/*.tmpl"} {
+		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(glob)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range matches {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m := thirdPartyRE.FindString(string(data)); m != "" {
+				t.Errorf("%s references disallowed third-party font/CDN resource %q", p, m)
+			}
+		}
+	}
+	for _, rel := range []string{"site/locales/en.json", "site/locales/zh-Hans.json"} {
+		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var locale map[string]string
+		if err := json.Unmarshal(data, &locale); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range locale {
+			for _, r := range v {
+				if (r >= 0x1F300 && r <= 0x1FAFF) || (r >= 0x2600 && r <= 0x27BF) {
+					t.Errorf("%s[%s]: contains disallowed emoji/symbol rune %U", rel, k, r)
+				}
+			}
+		}
+	}
+}
+
+// changelogHeadingRE is the form of every version heading of a changelog: the
+// release script finds a version by it, and the site lists the versions.
+var changelogHeadingRE = regexp.MustCompile(`^## \[(?:Unreleased|\d+\.\d+\.\d+)\](?: - \d{4}-\d{2}-\d{2})?$`)
+
+// TestChangelogTwinsShareVersionHeadings keeps the version headings of the
+// two changelogs the same, "[Unreleased]" included: neither language
+// translates the heading.
+func TestChangelogTwinsShareVersionHeadings(t *testing.T) {
+	root := repoRoot(t)
+	headings := func(name string) []string {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, raw := range strings.Split(string(data), "\n") {
+			line := strings.TrimSuffix(raw, "\r")
+			if !strings.HasPrefix(line, "## ") {
+				continue
+			}
+			if !changelogHeadingRE.MatchString(line) {
+				t.Errorf("%s: heading %q is not \"## [Unreleased]\" or \"## [X.Y.Z] - YYYY-MM-DD\"", name, line)
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	en, zh := headings("CHANGELOG.md"), headings("CHANGELOG.zh-CN.md")
+	for i := 0; i < len(en) || i < len(zh); i++ {
+		var e, z string
+		if i < len(en) {
+			e = en[i]
+		}
+		if i < len(zh) {
+			z = zh[i]
+		}
+		if e != z {
+			t.Fatalf("version heading %d differs: CHANGELOG.md has %q, CHANGELOG.zh-CN.md has %q", i+1, e, z)
 		}
 	}
 }

@@ -28,6 +28,15 @@ func TestPublicKey(t *testing.T) {
 	}
 }
 
+// TestPublicKeyPinned guards the shipped update verification key against
+// accidental rotation; changing PublicKey strands installed releases.
+func TestPublicKeyPinned(t *testing.T) {
+	const pinned = "p0L7fn/jFtLZ6umy6Zr/0ACAaf7xgr87PZU7Ki4plQs="
+	if PublicKey != pinned {
+		t.Fatalf("PublicKey = %q, want %q (changing it strands installed versions)", PublicKey, pinned)
+	}
+}
+
 func TestDue(t *testing.T) {
 	loc := time.FixedZone("UTC+8", 8*3600)
 	at := func(s string) time.Time {

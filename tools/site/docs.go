@@ -15,7 +15,7 @@ import (
 
 // docPage is one documentation page. Its text comes from Markdown in the
 // repository: the guide in docs/guide/, the command-line reference, the
-// changelog and the license (docs/dev/site.md).
+// changelog and the license.
 type docPage struct {
 	Key      string
 	Path     string            // URL path below the language root, with trailing slash

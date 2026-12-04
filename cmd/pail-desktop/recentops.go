@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The list of recent operations (docs/dev/design.md "Recent operations"):
+// The list of recent operations:
 // clicking the time in the status bar opens it above the bar. Each line is one
 // operation the user started (loading the buckets, opening a folder, an upload,
 // a download, a delete) with how it ended and how long it took. It is not the

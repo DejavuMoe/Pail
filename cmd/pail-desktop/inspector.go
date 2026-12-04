@@ -269,7 +269,7 @@ func (a *app) overviewTab(c *ui.Context, e Entry) {
 }
 
 // inspectorLabel is a property label: 12px, weight 500, TextMuted (not
-// TextSubtle, so that it is not taken for a placeholder; design.md).
+// TextSubtle, so that it is not taken for a placeholder).
 func inspectorLabel(c *ui.Context, s string) ui.Element {
 	return ui.Text(c, s).FontSize(sizeSecondary).FontWeight(500).TextColor(tk(c).TextMuted)
 }

@@ -902,7 +902,7 @@ func TestRulesTestKeyFillsTheStrip(t *testing.T) {
 func TestSegmentedControlMatchesTheControlHeight(t *testing.T) {
 	t.Parallel()
 	if controlH != 28 {
-		t.Errorf("controlH = %d, want 28 (design.md: controls are 28 high)", controlH)
+		t.Errorf("controlH = %d, want 28 (controls are 28 high)", controlH)
 	}
 	if got := segmentH + 2*(segBorder+segPad); got != controlH {
 		t.Errorf("a segmented track is %d high, controls %d", got, controlH)

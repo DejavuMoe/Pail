@@ -17,8 +17,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
-// The icon in the notification area (Windows, Linux) or the menu bar (macOS),
-// see docs/dev/design.md "Tray icon". It shows unless Settings turns it off.
+// The icon in the notification area (Windows, Linux) or the menu bar (macOS).
+// It shows unless Settings turns it off.
 // While it shows, closing the window hides it and Pail keeps running, so
 // transfers finish; Quit Pail in its menu (or Quit in the app) ends it. Its
 // menu is the system's on every platform, as the system draws the menus of

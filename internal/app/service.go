@@ -1,5 +1,5 @@
 // Package app is the application layer of Pail. The desktop UI and the CLI
-// depend only on this package (docs/dev/app-api.md).
+// depend only on this package.
 //
 // Concurrency rules, which every file in this package follows:
 //

@@ -139,7 +139,7 @@ func (a *app) transfersBar(c *ui.Context) {
 	}
 }
 
-// Column widths of a transfer row (DESIGN.md, transfers panel).
+// Column widths of a transfer row (transfers panel).
 const (
 	colProgress = 160
 	colBytes    = 128

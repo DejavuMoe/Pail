@@ -11,8 +11,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
-// This file implements the single-object attributes: tags and ACLs
-// (APP_API.md section 6). All of them accept a version ID in the ObjectRef.
+// This file implements the single-object attributes: tags and ACLs.
+// All of them accept a version ID in the ObjectRef.
 
 // bkStatus returns the HTTP status carried by err, or 0.
 func bkStatus(err error) int {

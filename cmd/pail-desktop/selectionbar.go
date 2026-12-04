@@ -14,7 +14,7 @@ const selBarH = 36
 var selBarCommands = []string{"download", "copy", "cut", "delete"}
 
 // selectionBar is the 36px bar under the object table while two or more rows
-// are chosen (DESIGN.md "选择条"): what is chosen, the commands that act on it
+// are chosen: what is chosen, the commands that act on it
 // and Clear selection. One chosen row has the toolbar and the inspector, so
 // a click on a row never changes the table's height. The bar shows and goes in
 // the frame the choice changes; the table above only gets shorter, so the rows

@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Drag selection in the object table (DESIGN.md "对象表", 拖动选择). The table
+// Drag selection in the object table (拖动选择). The table
 // takes a press in its check box column or in the blank space below its rows
 // (HandleInput) before the row under it would: from there a drag selects, and
 // a press that does not move is a click. Presses on the name and data cells
