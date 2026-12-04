@@ -97,7 +97,8 @@ jobs:
   images:
     name: Package macOS disk images
     needs: [preflight, archives]
-    runs-on: macos-15
+    # An Intel Mac: the Arm ones are often short of capacity.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     permissions:
       contents: read

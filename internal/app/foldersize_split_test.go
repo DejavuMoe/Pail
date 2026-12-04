@@ -229,6 +229,9 @@ func (g *gaugeHTTP) Do(req *http.Request) (*http.Response, error) {
 			}, nil
 		}
 	}
+	// A page takes a moment, as it does from a service: requests that are made
+	// at the same time are then in flight together on a slow machine too.
+	time.Sleep(5 * time.Millisecond)
 	return g.replayHTTP.Do(req)
 }
 
