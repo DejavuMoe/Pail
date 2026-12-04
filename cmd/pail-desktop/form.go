@@ -8,7 +8,7 @@ import (
 )
 
 // Form controls shared by the account dialog and the settings view. They all
-// follow DESIGN.md: 28px high, Surface fill, BorderStrong outline, Focus ring,
+// are 28px high, Surface fill, BorderStrong outline, Focus ring,
 // Danger outline when invalid.
 
 // fieldLabel is the 12px subtle caption above a control.
@@ -105,7 +105,7 @@ const (
 // control has one outline, not two; the current segment is lifted out of it
 // and looks like the outlined button it is: Raised fill, BorderStrong outline,
 // Text at weight 600. Fill alone would differ by about 1.2:1, so the outline
-// and the weight carry the state (DESIGN.md "States").
+// and the weight carry the state.
 func segmentedOff(c *ui.Context, sel *int, label string, off []bool, labels ...string) bool {
 	k := tk(c)
 	seg := ui.SegmentedBase(c.Key("seg:"+label), sel, len(labels))

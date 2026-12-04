@@ -14,7 +14,7 @@ import (
 )
 
 // Information density: what the status bar, the sidebar, the transfers strip
-// and the toolbar leave out when they have nothing to say (docs/dev/design.md).
+// and the toolbar leave out when they have nothing to say.
 
 // ---- status bar ------------------------------------------------------------------------------
 

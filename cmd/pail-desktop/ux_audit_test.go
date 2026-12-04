@@ -14,7 +14,7 @@ import (
 // The UX audit renders every view of the app at the largest and the smallest
 // window, in both themes. TestDialogFootersReachableAtMinSize always runs and
 // guards "a button is off screen or clipped at 960x600"; TestUXAudit writes
-// the PNGs when PAIL_UI_SNAPSHOT_DIR is set (see docs/rewrite/DESIGN.md).
+// the PNGs when PAIL_UI_SNAPSHOT_DIR is set.
 
 type auditSize struct {
 	name string

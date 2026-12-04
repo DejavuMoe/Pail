@@ -186,6 +186,8 @@ func (s *Service) applyUploadOptions(ctx context.Context, in *s3.PutObjectInput,
 		if err != nil || len(raw) != 32 {
 			return invalid(op, "the SSE-C key %q must be a base64 encoded 32-byte key", o.SSE.CustomerKeyRef)
 		}
+		// S3 SSE-C requires the 128-bit MD5 of the 32-byte customer key in
+		// x-amz-server-side-encryption-customer-key-MD5 (HTTPS-only above); not password/key derivation.
 		sum := md5.Sum(raw)
 		in.SSECustomerAlgorithm = aws.String("AES256")
 		in.SSECustomerKey = aws.String(base64.StdEncoding.EncodeToString(raw))

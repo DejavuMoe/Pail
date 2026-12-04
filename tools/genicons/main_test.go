@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"unicode/utf16"
 )
@@ -128,5 +129,45 @@ func TestFindRootWalksUpToGoMod(t *testing.T) {
 	}
 	if _, err := findRoot(t.TempDir()); err == nil {
 		t.Fatal("found a root outside the repository")
+	}
+}
+
+// TestCommittedIconsMatchGenerator verifies committed icon artifacts match the
+// SVG generator output; update icons via `go run ./tools/genicons`, not by hand.
+func TestCommittedIconsMatchGenerator(t *testing.T) {
+	root, err := findRoot(".")
+	if err != nil {
+		t.Skipf("not run from repository: %v", err)
+	}
+	pngs := make(map[int][]byte, len(pngSizes))
+	for _, s := range pngSizes {
+		pngs[s] = encodePNG(drawIcon(s))
+		path := filepath.Join(root, "assets", "brand", "generated", "pail-"+strconv.Itoa(s)+".png")
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got, pngs[s]) {
+			t.Errorf("%s differs from generator; run `go run ./tools/genicons`", path)
+		}
+	}
+	if ico, err := os.ReadFile(filepath.Join(root, "assets", "brand", "generated", "pail.ico")); err != nil {
+		t.Fatal(err)
+	} else if !bytes.Equal(ico, buildICO(pngs, icoSizes)) {
+		t.Error("assets/brand/generated/pail.ico differs from generator; run `go run ./tools/genicons`")
+	}
+	macPNGs := map[int][]byte{}
+	for _, s := range []int{32, 64, 128, 256, 512, 1024} {
+		macPNGs[s] = encodePNG(drawMacIcon(s))
+	}
+	if icns, err := os.ReadFile(filepath.Join(root, "assets", "brand", "generated", "pail.icns")); err != nil {
+		t.Fatal(err)
+	} else if !bytes.Equal(icns, buildICNS(macPNGs)) {
+		t.Error("assets/brand/generated/pail.icns differs from generator; run `go run ./tools/genicons`")
+	}
+	if appicon, err := os.ReadFile(filepath.Join(root, "cmd", "pail-desktop", "appicon.png")); err != nil {
+		t.Fatal(err)
+	} else if !bytes.Equal(appicon, pngs[256]) {
+		t.Error("cmd/pail-desktop/appicon.png differs from generator; run `go run ./tools/genicons`")
 	}
 }

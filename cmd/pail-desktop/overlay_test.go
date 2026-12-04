@@ -13,7 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The colour discipline of docs/dev/design.md: no view names a colour. Everything
+// The colour discipline: no view names a colour. Everything
 // comes from theme.go through tk.
 func TestNoColourLiteralsOutsideTheme(t *testing.T) {
 	t.Parallel()
@@ -54,7 +54,7 @@ func TestOverlayTokens(t *testing.T) {
 		t.Error("radii must step keycap < control < popover < dialog")
 	}
 	if RadiusControl != 6 || RadiusPopover != 8 || RadiusDialog != 10 || RadiusKeycap != 4 {
-		t.Errorf("radii = %d/%d/%d/%d, design.md says 6/8/10 and 4", RadiusControl, RadiusPopover, RadiusDialog, RadiusKeycap)
+		t.Errorf("radii = %d/%d/%d/%d, want 6/8/10 and 4", RadiusControl, RadiusPopover, RadiusDialog, RadiusKeycap)
 	}
 }
 

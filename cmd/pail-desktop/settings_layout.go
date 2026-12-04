@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The shape of the Settings page (docs/dev/design.md "设置页"): a rail of
+// The shape of the Settings page: a rail of
 // sections beside one scrolling column of groups. A group is a titled card of
 // rows. A row has its label at the left and its control at the right edge of
 // the card, so the controls of a group end on one line whatever their widths.

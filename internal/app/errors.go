@@ -19,7 +19,7 @@ import (
 // Unsupported: a 403 means "not allowed", not "provider lacks the feature".
 type ErrKind int
 
-// Error kinds (APP_API.md section 0).
+// Error kinds.
 const (
 	ErrOther ErrKind = iota
 	ErrNotFound

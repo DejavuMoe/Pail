@@ -21,7 +21,7 @@ import (
 )
 
 // This file implements the in-place attribute rewrites: SetStorageClass,
-// SetEncryption and SetProperties (APP_API.md section 6, invariant 3).
+// SetEncryption and SetProperties.
 //
 // S3 cannot edit these attributes; the object is copied onto itself with
 // MetadataDirective REPLACE. Every header and metadata entry that the
@@ -329,6 +329,8 @@ func (s *Service) SetEncryption(sel Selection, e Encryption) (string, error) {
 			if err != nil || len(raw) != 32 {
 				return invalid(op, "secret %q must hold a base64 encoded 32-byte key", e.KeyRef)
 			}
+			// S3 SSE-C requires the 128-bit MD5 of the 32-byte customer key in
+			// x-amz-server-side-encryption-customer-key-MD5 (HTTPS-only); not password/key derivation.
 			sum := md5.Sum(raw)
 			keyB64, keyMD5 = base64.StdEncoding.EncodeToString(raw), base64.StdEncoding.EncodeToString(sum[:])
 			return nil

@@ -25,7 +25,7 @@ func (a *app) dialogs(c *ui.Context) {
 	a.paletteDialog(c) // last: the palette is above everything
 }
 
-// Dialog geometry (DESIGN.md "Scrolling"): the card is at most the window
+// Dialog geometry: the card is at most the window
 // height minus dialogMargin; the title and the footer never scroll; the body
 // scrolls between them with its scroll bar in a right-hand gutter.
 const (

@@ -31,7 +31,7 @@ func contrast(a, b ui.Color) float64 {
 	return (x + 0.05) / (y + 0.05)
 }
 
-// The floors behind DESIGN.md "Contrast": essential text 4.5:1 (WCAG AA),
+// The contrast floors: essential text 4.5:1 (WCAG AA),
 // tertiary text 3.5:1, control outlines and the switch-off track enough to
 // see the control, and every state fill at least 1.17:1 against what it sits
 // on (the second cue — outline, bar, weight — does the rest). Both palettes
@@ -97,7 +97,7 @@ func TestTokenContrastFloors(t *testing.T) {
 }
 
 // Views name radii through the constants of theme.go: a numeric literal in a
-// .Radius( call outside theme.go is a bare radius (design.md principle 5).
+// .Radius( call outside theme.go is a bare radius.
 func TestNoBareRadiusOutsideTheme(t *testing.T) {
 	t.Parallel()
 	bare := regexp.MustCompile(`\.Radius\(\s*[0-9]`)

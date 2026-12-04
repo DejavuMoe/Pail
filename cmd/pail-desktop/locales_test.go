@@ -15,7 +15,7 @@ import (
 
 // The catalogs (locales/en.json, the source, and zh-Hans.json) must say the
 // same things: same keys, same arguments, plural cases their language has, and
-// the Chinese must follow the style of DESIGN.md. Every key has to be used by
+// the Chinese must follow the style rules below. Every key has to be used by
 // the code (the generated functions make the compiler check the other way).
 
 func readCatalog(t *testing.T, lang string) map[string]string {

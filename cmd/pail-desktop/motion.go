@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Motion (docs/dev/design.md "Motion"). A change of state is committed in the
+// Motion. A change of state is committed in the
 // frame it happens: the text, the weight, the icon and the layout of the new
 // state are all there, and nothing waits for an animation. What eases is what
 // shows where the state went, and none of it moves a text or the layout:

@@ -5,7 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// Controls whose mygo look cannot carry the "States" table of DESIGN.md:
+// Controls whose mygo look cannot carry the two cues a state needs:
 // ui.Switch draws its off track from Border, which is nearly the card color,
 // and ui.Checkbox draws a 1px hairline box. These are built on the bases.
 

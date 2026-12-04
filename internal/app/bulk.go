@@ -13,8 +13,8 @@ import (
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
-// This file implements Estimate, Copy / Move / Rename and Delete
-// (APP_API.md section 6). The shared engine (selection expansion, worker pool,
+// This file implements Estimate, Copy / Move / Rename and Delete.
+// The shared engine (selection expansion, worker pool,
 // cancellation and Retry bookkeeping) lives in expand.go.
 //
 // Races that cannot be closed with S3's API, kept here so they are not

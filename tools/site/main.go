@@ -1,7 +1,6 @@
 // Command site builds the static website https://pail.download from site/:
 // one page per language rendered from site/templates with site/locales,
 // fingerprinted static files, a 404 page, robots.txt and sitemap.xml.
-// See docs/dev/site.md.
 //
 //	go run ./tools/site -out build/site -version 0.7.6 [-mirror-url ""]
 package main

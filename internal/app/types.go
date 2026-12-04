@@ -7,8 +7,8 @@ import (
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
-// This file holds every exported data type of the app layer (docs/rewrite/APP_API.md
-// sections 1-10) so that the packages that build on it (UI, CLI) and the files
+// This file holds every exported data type of the app layer
+// so that the packages that build on it (UI, CLI) and the files
 // that implement the individual subsystems share one vocabulary.
 
 // ---- service construction and settings ---------------------------------

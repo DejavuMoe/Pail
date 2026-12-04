@@ -65,7 +65,7 @@ func visibleColumns(tier int) []ui.TableColumn {
 
 // lastColInset is the room the right-most column keeps at its end, beside the
 // cell's own padding, so that its text stays clear of the scroll bar's slot
-// (scrollGutter, design.md "滚动").
+// (scrollGutter).
 const lastColInset = scrollGutter - cellPadX
 
 // objects is the object table with its loading, error and empty states.

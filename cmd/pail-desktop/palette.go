@@ -12,7 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The command palette (DESIGN.md "Window appearance"): Ctrl/Cmd+K or
+// The command palette: Ctrl/Cmd+K or
 // Ctrl/Cmd+Shift+P opens a search box over a list of every command in the
 // command table, plus a jump to each bucket. The keyboard drives it (arrows,
 // Enter, Escape); the mouse works too.

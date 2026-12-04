@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The encrypted vault in the UI (APP_API.md section 1.1): the Security section
+// The encrypted vault in the UI: the Security section
 // of Settings, the dialogs that create, unlock, change and reset the vault, the
 // lock indicator in the status bar and the retry of an action that failed
 // because the vault was locked. Every service call runs on a goroutine; the

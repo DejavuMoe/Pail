@@ -6,7 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// tokens is a set of design tokens (docs/dev/design.md): the colours of one
+// tokens is a set of design tokens: the colours of one
 // theme. Pail has one palette per theme: Paper for the light theme (lightTokens)
 // and Graphite for the dark one (darkTokens). This file is the only place in
 // cmd/pail-desktop that names colors; views read the ones their window shows through tk or the helpers
@@ -16,7 +16,7 @@ import (
 // selection, focus, progress / active indicators and folder icons; Danger
 // only on destructive actions. Icons are otherwise monochrome.
 //
-// State discipline (DESIGN.md "States"): a selected or "on" state never relies
+// State discipline: a selected or "on" state never relies
 // on a fill alone. Neutral fills differ by too little (about 1.2:1), so every
 // on-state adds a second cue: a raised segment with a border, an Accent icon,
 // the Selection hue, or a heavier weight with Text instead of TextMuted.
@@ -36,7 +36,7 @@ type tokens struct {
 	Danger, DangerText, Warning, Success ui.Color
 	Scrim, ScrimSoft                     ui.Color // modal backdrop; the lighter one behind the command palette
 
-	// Overlay surfaces (docs/dev/design.md "Overlays", overlay.go). A shadow token
+	// Overlay surfaces (overlay.go). A shadow token
 	// is the colour of the shadow; its geometry lives in overlay.go. Where the
 	// token is transparent (the dark theme, where a shadow is invisible on a
 	// dark backdrop) overlayPanel draws a 1px BorderStrong outline instead.
@@ -48,7 +48,7 @@ type tokens struct {
 	Knob, KnobShadow ui.Color
 }
 
-// Radii (docs/dev/design.md principle 5): 6 controls, 8 panels (select popups,
+// Radii: 6 controls, 8 panels (select popups,
 // menus, toasts), 10 dialogs; 4 for the small keycap. A shape nested close
 // inside a rounded one is concentric: its radius is the outer radius less the
 // inset, so the two curves run parallel (RadiusRow in a popover).

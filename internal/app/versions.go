@@ -12,7 +12,7 @@ import (
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
-// This file implements object versions (APP_API.md section 7).
+// This file implements object versions.
 
 // ListVersions returns one page of object versions and delete markers below
 // loc.Prefix (one folder level: the delimiter is "/", sub-folders come from

@@ -44,7 +44,7 @@ func TestChosenRowKeepsSelectionInactive(t *testing.T) {
 // TestSwitchAndCheckboxStatesAreDistinct renders the switch and the check box
 // on and off in both themes and reads the pixels: the off switch track is
 // ControlOff, the on track Accent, a checked box is Accent filled and an
-// unchecked one is not (DESIGN.md "States").
+// unchecked one is not.
 func TestSwitchAndCheckboxStatesAreDistinct(t *testing.T) {
 	t.Parallel()
 	for _, dark := range []bool{false, true} {
