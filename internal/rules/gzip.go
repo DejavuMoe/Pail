@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"errors"
@@ -16,14 +17,23 @@ func CompressGZIP(ctx context.Context, dst io.Writer, src io.Reader, level int) 
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	zw, err := gzip.NewWriterLevel(contextWriter{ctx, dst}, level)
+	out := bufio.NewWriterSize(contextWriter{ctx, dst}, outputBuffer)
+	zw, err := gzip.NewWriterLevel(out, level)
 	if err != nil {
 		return 0, err
 	}
 	n, copyErr := io.CopyBuffer(zw, contextReader{ctx, src}, make([]byte, 32*1024))
 	closeErr := zw.Close()
+	if copyErr == nil && closeErr == nil {
+		closeErr = out.Flush()
+	}
 	return n, errors.Join(copyErr, closeErr, ctx.Err())
 }
+
+// outputBuffer collects compressed output before it is written to dst. The
+// deflate writer hands its output over about 250 bytes at a time, which is
+// one system call each when dst is a file.
+const outputBuffer = 64 << 10
 
 type contextReader struct {
 	ctx context.Context

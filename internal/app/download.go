@@ -541,12 +541,16 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 		return classify(op, err)
 	}
 	files := []*os.File{f}
+	// moved names the temporary file that became the target: nothing to remove.
+	moved := ""
 	defer func() { // never leave temporary files behind, whatever happened
 		for _, tf := range files {
 			tf.Close()
 		}
 		for _, tf := range files {
-			os.Remove(tf.Name())
+			if tf.Name() != moved {
+				os.Remove(tf.Name())
+			}
 		}
 	}()
 
@@ -610,13 +614,15 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 		final, finalSize = out, st.Size()
 	}
 	r.SetPhase(PhaseFinishing)
+	// The object's time (best effort) and the flush to disk go through the
+	// handle that wrote the file: publishing it is then a single rename.
+	if err := safepath.Seal(final, j.Modified); err != nil {
+		return classify(op, err)
+	}
 	if err := final.Close(); err != nil {
 		return classify(op, err)
 	}
 	f.Close()
-	if !j.Modified.IsZero() {
-		_ = os.Chtimes(final.Name(), j.Modified, j.Modified) // best effort
-	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -624,7 +630,7 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 	switch {
 	case j.Sync != nil:
 		// Publish only over the exact local state the preview saw. The check and
-		// the rename are not atomic; Publish without overwrite closes the gap for
+		// the rename are not atomic; Move without overwrite closes the gap for
 		// a file that did not exist.
 		if changed, cerr := j.Sync.localChanged(local); cerr != nil {
 			return classify(op, cerr)
@@ -632,13 +638,13 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 			r.Item(ItemResult{Key: j.Key, Status: ItemSkipped, Err: "local file changed since preview"})
 			return nil
 		}
-		err = safepath.Publish(final.Name(), local, j.Sync.Exists)
+		err = safepath.Move(final.Name(), local, j.Sync.Exists)
 		if errors.Is(err, safepath.ErrExists) {
 			r.Item(ItemResult{Key: j.Key, Status: ItemSkipped, Err: "local file changed since preview"})
 			return nil
 		}
 	case j.Policy == ConflictSkip:
-		err = safepath.Publish(final.Name(), local, false)
+		err = safepath.Move(final.Name(), local, false)
 		if errors.Is(err, safepath.ErrExists) {
 			r.Item(ItemResult{Key: j.Key, VersionID: j.VersionID, Status: ItemSkipped, Err: "destination appeared during the download"})
 			return nil
@@ -662,7 +668,7 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 				r.Item(ItemResult{Key: j.Key, VersionID: j.VersionID, Status: ItemSkipped, Err: reason})
 				return nil
 			}
-			err = safepath.Publish(final.Name(), local, !absent)
+			err = safepath.Move(final.Name(), local, !absent)
 			if absent && errors.Is(err, safepath.ErrExists) && attempt < 3 {
 				continue
 			}
@@ -672,6 +678,7 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 	if err != nil {
 		return classify(op, err)
 	}
+	moved = final.Name()
 	r.SetBytes(j.Size)
 	r.Item(ItemResult{Key: j.Key, VersionID: j.VersionID, Status: ItemSucceeded, Err: j.Note})
 	return nil
@@ -713,9 +720,10 @@ func hasIdenticalName(local string, size int64, modified time.Time) (bool, error
 	return false, nil
 }
 
-// publishRenamed moves tmp to local, or to the first free "name (n).ext" when
-// local exists. Existence is decided by Publish itself (no-overwrite), so two
-// downloads racing for the same name never replace each other. A name that is
+// publishRenamed moves tmp (sealed and closed) to local, or to the first free
+// "name (n).ext" when local exists. Existence is decided by Move itself
+// (no-overwrite), so two downloads racing for the same name never replace
+// each other. A name that is
 // taken by the identical file (see identicalLocal) ends the search with
 // skipped = true and publishes nothing.
 func publishRenamed(tmp, local string, size int64, modified time.Time) (skipped bool, err error) {
@@ -724,7 +732,7 @@ func publishRenamed(tmp, local string, size int64, modified time.Time) (skipped 
 		if n > 0 {
 			cand = numberedPath(local, n)
 		}
-		err := safepath.Publish(tmp, cand, false)
+		err := safepath.Move(tmp, cand, false)
 		if err == nil {
 			return false, nil
 		}

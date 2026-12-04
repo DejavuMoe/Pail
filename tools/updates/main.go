@@ -1,9 +1,9 @@
 // Command updates signs the update files of a release and mirrors the latest
 // release on pail.download.
 //
-//	go run ./tools/updates sign   -dir dist -version 0.7.6   # PAIL_UPDATE_KEY
-//	go run ./tools/updates verify -dir dist -version 0.7.6
-//	go run ./tools/updates mirror -version 0.7.6 -out public -cache /cache
+//	go run ./tools/updates sign   -dir dist -version 0.8.0   # PAIL_UPDATE_KEY
+//	go run ./tools/updates verify -dir dist -version 0.8.0
+//	go run ./tools/updates mirror -version 0.8.0 -out public -cache /cache
 //
 // sign runs in the release workflow, after tools/release built the update
 // archives (pail-update-<version>-<target>.tar.gz). Per target it signs the
@@ -535,8 +535,16 @@ func fetchRelease(dir, version string, targets []string, release string, pub ed2
 	if err := sc.Err(); err != nil {
 		return err
 	}
-	if len(sums) != len(targets) {
-		return fmt.Errorf("SHA256SUMS lists %d archives, want %d", len(sums), len(targets))
+	// The archive of every target has to be listed. A release also lists its
+	// installers, packages and disk images, which are mirrored with them.
+	for _, target := range targets {
+		name := "Pail-v" + version + "-" + target + ".zip"
+		if strings.HasPrefix(target, "linux-") {
+			name = "Pail-v" + version + "-" + target + ".tar.gz"
+		}
+		if !slices.ContainsFunc(sums, func(e entry) bool { return e.name == name }) {
+			return fmt.Errorf("SHA256SUMS does not list %s", name)
+		}
 	}
 	for _, s := range sums {
 		p := filepath.Join(dir, s.name)

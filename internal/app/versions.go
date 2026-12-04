@@ -37,7 +37,7 @@ func (s *Service) ListVersions(ctx context.Context, loc Location, keyMarker, ver
 	if versionMarker != "" {
 		in.VersionIdMarker = aws.String(versionMarker)
 	}
-	out, err := c.S3().ListObjectVersions(ctx, in)
+	out, err := c.S3().ListObjectVersions(ctx, in, storage.FastList)
 	if err != nil {
 		return VersionPage{}, classify(op, err)
 	}
@@ -117,7 +117,7 @@ func bkHistory(ctx context.Context, c *storage.Client, bucket, key string) (know
 	in := &s3.ListObjectVersionsInput{Bucket: aws.String(bucket), Prefix: aws.String(key), MaxKeys: aws.Int32(bkPageSize), EncodingType: types.EncodingTypeUrl}
 	latestSeen := false
 	for pages := 0; pages < 50; pages++ {
-		out, e := c.S3().ListObjectVersions(ctx, in)
+		out, e := c.S3().ListObjectVersions(ctx, in, storage.FastList)
 		if e != nil {
 			return false, false, bkObj{}, classify("ListVersions", e)
 		}

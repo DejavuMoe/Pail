@@ -11,7 +11,7 @@ import (
 )
 
 // The terminal on the landing page shows what the pail command really prints.
-// site/cli-demo.json is written by TestSiteCLIDemo in cmd/pail, which runs the
+// site/cli-demo.json is written by TestSiteCLIDemo in internal/clicmd, which runs the
 // commands against the demo S3 server and fails when their output changes. The
 // first example is rendered into the page, so it works without JavaScript; all
 // of them are embedded as JSON for home.js, which only picks the colours.

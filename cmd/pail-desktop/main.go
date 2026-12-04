@@ -37,6 +37,8 @@ var version = buildstamp.Version()
 var appIcon []byte
 
 func main() {
+	runAsCLI()
+	runInstallerHook()
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	demo := demoFlag()
 	cfgDir := flag.String("config-dir", "", "configuration directory (default: the user config directory)")
@@ -52,6 +54,7 @@ func main() {
 		fmt.Println("Pail", version)
 		return
 	}
+	go syncInstalledVersion()
 
 	opts, err := parseOptions(*theme, *size, *tool)
 	if err != nil {
@@ -76,6 +79,11 @@ func main() {
 		}
 	} else if svc, err = core.New(core.Options{ConfigDir: *cfgDir}); err != nil {
 		log.Fatalf("open configuration: %v", err)
+	}
+	// The window is drawn on the CPU when the setting says so: mygo chooses its
+	// renderer when it creates the window. MYGO_GPU set by hand wins.
+	if _, set := os.LookupEnv("MYGO_GPU"); !set && svc.Settings().SoftwareRendering {
+		os.Setenv("MYGO_GPU", "0")
 	}
 
 	a := newApp(svc, opts)

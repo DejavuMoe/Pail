@@ -54,7 +54,7 @@ func TestAccountProxyModes(t *testing.T) {
 		if !c.ok {
 			continue
 		}
-		got := storageConfig(n, Secrets{SecretAccessKey: "sk"}, "global").ProxyURL
+		got := storageConfig(n, Secrets{SecretAccessKey: "sk"}, "global", false).ProxyURL
 		if got != c.want {
 			t.Errorf("%q %q: proxy %q, want %q", c.mode, c.url, got, c.want)
 		}

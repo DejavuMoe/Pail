@@ -165,6 +165,13 @@ func (s *Service) SaveSettings(st Settings) error {
 	}
 	s.setLimits(st.Limits)
 	applyBandwidth(st)
+	if old.HTTP1Only != st.HTTP1Only {
+		s.mu.Lock()
+		for _, r := range s.accounts {
+			s.invalidateLocked(r.ID) // the next request connects anew
+		}
+		s.mu.Unlock()
+	}
 	if old.Limits != st.Limits {
 		s.lgInfo("queue limits changed", "upload", st.Limits.Upload, "download", st.Limits.Download, "other", st.Limits.Other,
 			"prev_upload", old.Limits.Upload, "prev_download", old.Limits.Download, "prev_other", old.Limits.Other)

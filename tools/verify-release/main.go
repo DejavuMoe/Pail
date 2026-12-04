@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/DejavuMoe/Pail/internal/buildstamp"
+	"github.com/DejavuMoe/Pail/internal/dist"
 	"github.com/DejavuMoe/Pail/internal/selfupdate"
 	"github.com/DejavuMoe/Pail/internal/updatefmt"
 )
@@ -27,15 +28,18 @@ func main() {
 	dir := flag.String("dir", "", "release directory")
 	version := flag.String("version", "", "semantic version without v")
 	targets := flag.String("targets", "windows/amd64,windows/arm64,linux/amd64,linux/arm64,darwin/amd64,darwin/arm64", "comma-separated targets")
+	installers := flag.Bool("require-installers", false, "fail when a Windows target has no installer or a Linux target no RPM package")
+	dmg := flag.Bool("require-dmg", false, "fail when a macOS target has no disk image")
 	flag.Parse()
-	if err := verify(*dir, *version, strings.Split(*targets, ",")); err != nil {
+	if err := verify(*dir, *version, strings.Split(*targets, ","), *installers, *dmg); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	fmt.Println("Verified release archives, checksums, binary targets and executable permissions")
 }
 
-func verify(dir, version string, targets []string) error {
+func verify(dir, version string, targets []string, requireInstallers, requireDmg bool) error {
+	installers := 0
 	if dir == "" || version == "" {
 		return fmt.Errorf("-dir and -version are required")
 	}
@@ -81,8 +85,25 @@ func verify(dir, version string, targets []string) error {
 		if err := verifyUpdateArchive(data, files, osName); err != nil {
 			return fmt.Errorf("%s: %w", update, err)
 		}
+		for _, x := range extras(version, osName, arch, files, requireInstallers, requireDmg) {
+			data, err := os.ReadFile(filepath.Join(dir, x.name))
+			if os.IsNotExist(err) && !x.required {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			expected[x.name] = true
+			installers++
+			if !slices.Contains(sumLines, fmt.Sprintf("%x  %s", sha256.Sum256(data), x.name)) {
+				return fmt.Errorf("%s: checksum missing or incorrect", x.name)
+			}
+			if err := x.check(data); err != nil {
+				return fmt.Errorf("%s: %w", x.name, err)
+			}
+		}
 	}
-	if len(sumLines) != len(targets) {
+	if len(sumLines) != len(targets)+installers {
 		return fmt.Errorf("unexpected checksum entries")
 	}
 	entries, err := os.ReadDir(dir)
@@ -146,6 +167,19 @@ func checkBuildInfo(info *debug.BuildInfo, body []byte, rel string, desktop bool
 	return nil
 }
 
+// checkLauncher verifies the build information of pail.exe, which starts the
+// desktop program as the command line tool.
+func checkLauncher(info *debug.BuildInfo, rel, osName, arch string) error {
+	settings := map[string]string{}
+	for _, s := range info.Settings {
+		settings[s.Key] = s.Value
+	}
+	if settings["GOOS"] != osName || settings["GOARCH"] != arch || settings["CGO_ENABLED"] != "0" || info.Path != dist.LauncherPackage {
+		return fmt.Errorf("%s: incorrect platform, cgo or executable package", rel)
+	}
+	return nil
+}
+
 // archiveRoot is the folder the user archives extract to (tools/release).
 const archiveRoot = "Pail"
 
@@ -205,13 +239,28 @@ func verifyArchive(data []byte, base, version, osName, arch string) (map[string]
 		if want := fs.FileMode(0o644); executable && mode.Perm() != 0o755 || !executable && mode.Perm() != want {
 			return fmt.Errorf("%s: mode is %o", rel, mode.Perm())
 		}
-		if rel == cliPath || rel == desktopPath {
+		switch {
+		case rel == desktopPath:
 			info, err := buildinfo.Read(bytes.NewReader(body))
 			if err != nil {
 				return err
 			}
-			if err := checkBuildInfo(info, body, rel, rel == desktopPath, version, osName, arch); err != nil {
+			if err := checkBuildInfo(info, body, rel, true, version, osName, arch); err != nil {
 				return err
+			}
+		case rel == cliPath && osName == "windows":
+			// The command line tool is part of the desktop program; pail.exe
+			// starts it.
+			info, err := buildinfo.Read(bytes.NewReader(body))
+			if err != nil {
+				return err
+			}
+			if err := checkLauncher(info, rel, osName, arch); err != nil {
+				return err
+			}
+		case rel == cliPath:
+			if string(body) != dist.CLIScript {
+				return fmt.Errorf("%s: not the script that starts the desktop program as the command line tool", rel)
 			}
 		}
 		if rel == "pail.desktop" && !desktopEntryRunsApp(string(body), desktop) {

@@ -2,7 +2,7 @@
 // one page per language rendered from site/templates with site/locales,
 // fingerprinted static files, a 404 page, robots.txt and sitemap.xml.
 //
-//	go run ./tools/site -out build/site -version 0.7.6 [-mirror-url ""]
+//	go run ./tools/site -out build/site -version 0.8.0 [-mirror-url ""]
 package main
 
 import (
@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/image/webp"
@@ -100,7 +101,7 @@ type config struct {
 func main() {
 	var c config
 	flag.StringVar(&c.out, "out", "", "output directory (created; a previous build there is replaced)")
-	flag.StringVar(&c.version, "version", "", "release version the download links point to, e.g. 0.7.6")
+	flag.StringVar(&c.version, "version", "", "release version the download links point to, e.g. 0.8.0")
 	flag.StringVar(&c.root, "root", "", "repository root (default: found from the working directory)")
 	flag.StringVar(&c.baseURL, "base-url", "https://pail.download", "public origin for canonical links and the sitemap")
 	flag.StringVar(&c.mirrorURL, "mirror-url", defaultMirrorURL, "download mirror directory holding the files of the release; empty links to GitHub only")
@@ -141,6 +142,46 @@ func findRoot() (string, error) {
 		}
 		dir = parent
 	}
+}
+
+// hasInstallers reports whether the release of a version has the Windows
+// installers, the macOS disk images and the Linux packages, which 0.8.0 was
+// the first to have. The pages of an older release offer its archives only.
+func hasInstallers(version string) bool {
+	m := versionRE.FindStringSubmatch(version)
+	if m == nil {
+		return false
+	}
+	major, _ := strconv.Atoi(m[1])
+	minor, _ := strconv.Atoi(m[2])
+	return major > 0 || minor >= 8
+}
+
+// altGroup is the other files of a system in one format, one for each
+// architecture.
+type altGroup struct {
+	Label string
+	Files []altFile
+}
+
+type altFile struct{ Target, Name string }
+
+// altFiles reads the other files of a system from its catalog text: groups
+// separated by "|", each "label~file~name~file~name".
+func altFiles(s string) ([]altGroup, error) {
+	var groups []altGroup
+	for _, g := range strings.Split(s, "|") {
+		parts := strings.Split(g, "~")
+		if len(parts) < 3 || len(parts)%2 != 1 {
+			return nil, fmt.Errorf("%q is not label~file~name…", g)
+		}
+		group := altGroup{Label: parts[0]}
+		for i := 1; i < len(parts); i += 2 {
+			group.Files = append(group.Files, altFile{parts[i], parts[i+1]})
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
 }
 
 func build(c config) error {
@@ -223,6 +264,7 @@ func build(c config) error {
 		"t":         func(string) (string, error) { return "", errors.New("t used outside a page") },
 		"split":     func(s string) []string { return strings.Split(s, "|") },
 		"hasPrefix": strings.HasPrefix,
+		"altFiles":  altFiles,
 		// split2 splits "name~value" into its two parts.
 		"split2": func(s string) ([]string, error) {
 			a, b, ok := strings.Cut(s, "~")
@@ -338,6 +380,7 @@ func build(c config) error {
 			"ReleasedText":   releasedText(locales[lang.Code]["releasedOn"], released),
 			"MirrorBase":     mirrorBase,
 			"MirrorLabel":    mirrorLabel,
+			"Installers":     hasInstallers(c.version),
 			"CLI":            cli,
 			"CLIJSON":        template.JS(cliJSON),
 			"StructuredData": ld,

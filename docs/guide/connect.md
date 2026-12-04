@@ -35,7 +35,7 @@ To use a link, click it, or copy it and paste it into Pail:
 
 A `pail://account` link on the clipboard is already filled in when the paste dialog opens. When the link names an AWS profile, choose your own under **Profile**. The keys you enter are sent to the endpoint in the link, so check the **Endpoint** of a link from someone you do not know.
 
-Each time it starts, Pail registers itself as the program that opens `pail://` links. On Linux, `install.sh` registers it as well. On Windows, a link opens Pail only after Pail has been started once; until then, paste the link.
+Each time it starts, Pail registers itself as the program that opens `pail://` links. The Windows installer, and `install.sh` and the packages on Linux, register it as well. With the Windows `.zip` archive, a link opens Pail only after Pail has been started once; until then, paste the link.
 
 ## Add an account on the command line
 
@@ -174,6 +174,10 @@ An account's own proxy takes no user name or password; set a proxy that needs th
 
 - Pail reads the environment variables, not the proxy settings of the operating system.
 - Proxies that need a certificate or another sign-in method, such as NTLM, are not supported.
+
+## HTTP/2
+
+Pail uses HTTP/2 with services that offer it. If requests fail or stall through a proxy, or with a service whose HTTP/2 misbehaves, turn off **Use HTTP/2** in **Settings › Network**; every request then uses HTTP/1.1. On the command line the setting is `pail settings set http2 off`. Running transfers keep their connections.
 
 ## CDN URL
 

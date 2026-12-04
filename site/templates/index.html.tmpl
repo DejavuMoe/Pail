@@ -215,7 +215,7 @@
       <div class="dl-head">
         <div>
           <h2 id="download-title">{{t "dlTitle"}} <span class="dl-ver">{{.Version}}</span></h2>
-          <p>{{t "dlBody"}}{{if .ReleasedText}} {{.ReleasedText}}{{end}}</p>
+          <p>{{if .Installers}}{{t "dlBodyPkg"}}{{else}}{{t "dlBody"}}{{end}}{{if .ReleasedText}} {{.ReleasedText}}{{end}}</p>
         </div>
         {{- if .MirrorBase}}
         <fieldset class="source" data-source hidden>
@@ -234,11 +234,20 @@
             <p class="dl-note">{{t (printf "dlNote_%s" $os)}}</p>
           </div>
           <ul>
-            {{- range split (t (printf "dl_%s" $os))}}{{$a := split2 .}}{{$target := index $a 0}}
-            <li><a class="dl{{if eq $target "windows-amd64.zip" "darwin-arm64.zip" "linux-amd64.tar.gz"}} dl-usual{{end}}" href="{{download $target}}" data-file="{{archive $target}}"{{if eq $target "windows-amd64.zip" "darwin-arm64.zip" "linux-amd64.tar.gz"}} data-usual{{end}}>
+            {{- /* The first file of a system is the usual one. A release with installers lists them, and its other files below. */}}
+            {{- $list := printf "dl_%s" $os}}{{if $.Installers}}{{$list = printf "dlPkg_%s" $os}}{{end}}
+            {{- range $i, $e := split (t $list)}}{{$a := split2 $e}}{{$target := index $a 0}}
+            <li><a class="dl{{if eq $i 0}} dl-usual{{end}}" href="{{download $target}}" data-file="{{archive $target}}"{{if eq $i 0}} data-usual{{end}}>
               <span class="dl-arch">{{index $a 1}}</span><span class="dl-file">{{archive $target}}</span><svg class="ic" aria-hidden="true"><use href="#i-down"/></svg></a></li>
             {{- end}}
           </ul>
+          {{- if $.Installers}}
+          <div class="dl-alt">
+            {{- range altFiles (t (printf "dlAlt_%s" $os))}}
+            <p><span>{{.Label}}</span>{{range .Files}} <a href="{{download .Target}}" data-file="{{archive .Target}}">{{.Name}}</a>{{end}}</p>
+            {{- end}}
+          </div>
+          {{- end}}
           {{- if eq $os "macos"}}
           <div class="dl-cmd">
             <p>{{t "dlMacCmd"}}</p>
@@ -256,8 +265,8 @@
           <a class="more" href="{{.Links.Install}}">{{t "installNotes"}}<svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg></a>
         </div>
         <pre class="code" tabindex="0"><code>sha256sum Pail-v{{.Version}}-linux-amd64.tar.gz    <span class="c">{{t "verifyLinux"}}</span>
-shasum -a 256 Pail-v{{.Version}}-darwin-arm64.zip  <span class="c">{{t "verifyMac"}}</span>
-Get-FileHash Pail-v{{.Version}}-windows-amd64.zip  <span class="c">{{t "verifyWindows"}}</span></code></pre>
+shasum -a 256 Pail-v{{.Version}}-darwin-arm64.{{if .Installers}}dmg{{else}}zip{{end}}  <span class="c">{{t "verifyMac"}}</span>
+Get-FileHash Pail-v{{.Version}}-windows-amd64{{if .Installers}}-setup.exe{{else}}.zip{{end}}  <span class="c">{{t "verifyWindows"}}</span></code></pre>
       </div>
       {{- if .MirrorBase}}
       <p class="mirror-plain">{{t "mirrorPlain"}} <a href="{{.MirrorBase}}">{{.MirrorLabel}}</a></p>

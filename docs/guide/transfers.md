@@ -106,7 +106,7 @@ Uploads, downloads and other tasks, such as copying, moving or deleting objects,
 | **Concurrent uploads** | Upload tasks running at the same time, 1 to 64. |
 | **Concurrent downloads** | Download tasks running at the same time, 1 to 64. |
 | **Concurrent other tasks** | Copies, moves, deletes and other tasks, 1 to 64. |
-| **Bulk workers per task** | Objects one bulk task handles in parallel, 1 to 64. |
+| **Bulk workers per task** | Objects one bulk task handles in parallel, 1 to 64. Folder sizes list as many sub-folders at once, up to 8. |
 
 The rest wait in the queue. Lowering a limit does not interrupt a running task.
 

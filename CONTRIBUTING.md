@@ -25,9 +25,11 @@ To profile the desktop app, build with `-tags pail_pprof` and pass `--pprof 127.
 ## Release packaging
 
 ```sh
-go run ./tools/release -version 0.7.6
-go run ./tools/verify-release -dir build/release/0.7.6 -version 0.7.6
+go run ./tools/release -version 0.8.0
+go run ./tools/verify-release -dir build/release/0.8.0 -version 0.8.0
 ```
+
+The Windows installers need NSIS (`makensis` on the `PATH`, or its path in `PAIL_MAKENSIS`) and the RPM packages need `rpmbuild` (or `PAIL_RPMBUILD`); a build without them skips those files, and `-require-installers` makes that an error. The macOS disk images are made on a Mac from the archives with `scripts/make-dmg.sh`, which the release workflow does.
 
 After changing `assets/brand/pail-icon.svg`, regenerate icons with `go run ./tools/genicons`.
 
@@ -44,7 +46,7 @@ MinIO integration (Linux + Docker): `bash scripts/integration-minio.sh` (or `./s
 ## Website & documentation
 
 ```sh
-go run ./tools/site -out build/site -version 0.7.6
+go run ./tools/site -out build/site -version 0.8.0
 ```
 
 `README.md`, `docs/cli.md`, `CHANGELOG.md`, and `docs/guide/*.md` each have a Chinese counterpart (`*.zh-CN.md`) updated in the same commit with matching headings; `go test ./tools/site/` enforces copy, link, and heading rules.

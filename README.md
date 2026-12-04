@@ -41,46 +41,48 @@
 
 ## Install
 
-Download the archive for your system from the [latest release](https://github.com/DejavuMoe/Pail/releases/latest). The files of the latest release are also on [pail.download](https://pail.download/download/).
+Download the file for your system from the [latest release](https://github.com/DejavuMoe/Pail/releases/latest). The files of the latest release are also on [pail.download](https://pail.download/download/).
 
-| System | Archive |
+| System | Download |
 | --- | --- |
-| Windows x64 | `Pail-v<version>-windows-amd64.zip` |
-| Windows Arm | `Pail-v<version>-windows-arm64.zip` |
-| macOS, Apple silicon | `Pail-v<version>-darwin-arm64.zip` |
-| macOS, Intel | `Pail-v<version>-darwin-amd64.zip` |
-| Linux x64 | `Pail-v<version>-linux-amd64.tar.gz` |
-| Linux Arm | `Pail-v<version>-linux-arm64.tar.gz` |
+| Windows | `Pail-v<version>-windows-<arch>-setup.exe`, an installer, or the `.zip` archive |
+| macOS | `Pail-v<version>-darwin-<arch>.dmg`, a disk image, or the `.zip` archive |
+| Linux | `Pail-v<version>-linux-<arch>.tar.gz` with `install.sh`, or the `.deb` or `.rpm` package |
+| Linux, command line only | `Pail-v<version>-linux-<arch>-cli.tar.gz` |
 
-macOS 11 or later is needed. There are no 32-bit builds.
+`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 11 or later is needed. There are no 32-bit builds.
 
-Each archive unpacks into a folder named `Pail` with the desktop app `pail-desktop` and the command-line tool `pail`. On macOS the desktop app is `Pail.app`, and `pail` is inside it at `Pail.app/Contents/MacOS/pail`. The Linux archive also has `install.sh`, a `.desktop` entry and an icon.
+Every download holds the desktop app `pail-desktop` and the command-line tool `pail`. On macOS the desktop app is `Pail.app`, and `pail` is inside it at `Pail.app/Contents/MacOS/pail`. The [install guide](docs/guide/install.md) covers each download, the `pail` command and uninstalling.
 
 ### Check the download
 
-Compare the archive's SHA-256 hash with its line in `SHA256SUMS` from the same release:
+Compare the SHA-256 hash of your download with its line in `SHA256SUMS` from the same release:
 
 ```sh
-sha256sum Pail-v0.7.6-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.7.6-darwin-arm64.zip         # macOS
-Get-FileHash Pail-v0.7.6-windows-amd64.zip         # Windows PowerShell
+sha256sum Pail-v0.8.0-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.8.0-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.8.0-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
-### First launch on macOS
+### Windows
 
-The app is not signed or notarized, so macOS refuses to open a downloaded copy. Unzip the archive, move `Pail.app` to Applications, and clear the quarantine flag once:
+Run the installer; it needs no administrator rights. It installs Pail for your user, adds it to the Start menu and to **Settings › Apps**, and puts the `pail` command on your `PATH`. The programs are not signed: if SmartScreen says "Windows protected your PC", choose **More info**, then **Run anyway**.
+
+### macOS
+
+Open the disk image and drag `Pail.app` to Applications. The app is not signed or notarized, so macOS refuses to open a downloaded copy until you clear its quarantine flag once:
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Pail.app
 ```
 
-### First launch on Windows
+**Settings › Appearance › pail command** in Pail adds `pail` to `/usr/local/bin`.
 
-The executables are not signed. If SmartScreen says "Windows protected your PC", choose **More info**, then **Run anyway**.
+### Linux
 
-### First launch on Linux
+Unpack the archive and run `./install.sh` in the unpacked folder. It copies Pail to `~/.local/share/pail`, links `pail-desktop` and `pail` into `~/.local/bin`, adds Pail to your applications, and makes Pail open `pail://` setup links.
 
-Run `./install.sh` in the unpacked folder. It copies Pail to `~/.local/share/pail`, links `pail-desktop` and `pail` into `~/.local/bin`, adds Pail to your applications, and makes Pail open `pail://` setup links.
+The `.deb` and `.rpm` packages install Pail for every user in `/opt/pail` instead, and your package manager removes it. A copy installed from a package does not update itself.
 
 ### Updates
 

@@ -249,12 +249,7 @@ func (a *app) cancelTask(id string) {
 }
 
 func (a *app) retryTask(id string) {
-	var original Task
-	for _, t := range a.svc.Tasks() {
-		if t.ID == id {
-			original = t
-		}
-	}
+	original, _ := a.svc.Task(id)
 	w := a.retryWatches[id]
 	if w == nil {
 		w = a.retryWatches[original.GroupID]
@@ -266,11 +261,8 @@ func (a *app) retryTask(id string) {
 	}
 	if w != nil {
 		key := next
-		for _, t := range a.svc.Tasks() {
-			if t.ID == next && t.GroupID != "" && t.GroupID != original.GroupID {
-				key = t.GroupID // a rescan owns a fresh group, including its new transfers
-				break
-			}
+		if t, ok := a.svc.Task(next); ok && t.GroupID != "" && t.GroupID != original.GroupID {
+			key = t.GroupID // a rescan owns a fresh group, including its new transfers
 		}
 		a.addWatch(key, w)
 	}

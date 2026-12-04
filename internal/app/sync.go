@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,17 +232,44 @@ type syPlanner struct {
 	local *syLocalScan
 	rem   []syRemote
 
-	acts  []SyncAction
-	skipd map[string]bool
+	acts     []SyncAction
+	lastSkip string // path of the last skip action added
 }
 
-// skip adds a skip action once per path.
+// skip adds a skip action. A path is reported once, with the first reason
+// given: the run of skips an excluded directory causes (one per object below
+// it, in order) ends here, any other repeat in syDedupeSkips.
 func (p *syPlanner) skip(path, reason string, size int64) {
-	if p.skipd[path] {
+	if path == p.lastSkip {
 		return
 	}
-	p.skipd[path] = true
+	p.lastSkip = path
 	p.acts = append(p.acts, SyncAction{Op: "skip", Path: path, Reason: reason, Size: size})
+}
+
+// syDedupeSkips removes, from actions sorted by path and operation with the
+// order of insertion kept among equals, every skip that repeats the path of
+// the skip before it.
+func syDedupeSkips(acts []SyncAction) []SyncAction {
+	out := acts[:0]
+	for i := range acts {
+		if i > 0 && acts[i].Op == "skip" && acts[i-1].Op == "skip" && acts[i-1].Path == acts[i].Path {
+			continue
+		}
+		out = append(out, acts[i])
+	}
+	clear(acts[len(out):])
+	return out
+}
+
+// remote returns the listed object with the relative key rel, nil if there is
+// none. The listing is sorted, so no index of it is kept.
+func (p *syPlanner) remote(rel string) *syRemote {
+	i := sort.Search(len(p.rem), func(i int) bool { return p.rem[i].Rel >= rel })
+	if i < len(p.rem) && p.rem[i].Rel == rel {
+		return &p.rem[i]
+	}
+	return nil
 }
 
 // PreviewSync reads both sides of job and returns the actions a sync would
@@ -259,7 +287,7 @@ func (s *Service) PreviewSync(ctx context.Context, job SyncJob) (SyncPreview, er
 		return SyncPreview{}, err
 	}
 	p := &syPlanner{
-		s: s, c: c, job: job, skipd: map[string]bool{},
+		s: s, c: c, job: job,
 		cmp: syCmp{Upload: job.Direction == syUp, Mode: job.Mode, Compare: job.Compare},
 		ex:  newSyExcluder(job.Excludes),
 	}
@@ -273,7 +301,7 @@ func (s *Service) PreviewSync(ctx context.Context, job SyncJob) (SyncPreview, er
 		p.skip(sk.Path, sk.Reason, 0)
 	}
 
-	var items []*syItem
+	var items []syItem
 	if p.cmp.Upload {
 		items, err = p.planUpload()
 	} else {
@@ -293,6 +321,7 @@ func (s *Service) PreviewSync(ctx context.Context, job SyncJob) (SyncPreview, er
 		}
 		return p.acts[i].Op < p.acts[j].Op
 	})
+	p.acts = syDedupeSkips(p.acts)
 	pv := SyncPreview{Job: job, Actions: p.acts}
 	for _, a := range p.acts {
 		switch a.Op {
@@ -315,17 +344,15 @@ func (s *Service) PreviewSync(ctx context.Context, job SyncJob) (SyncPreview, er
 // planUpload maps every local file to its object key through the upload rules
 // and pairs it with the existing object. In mirror mode the objects no local
 // file maps to become delete actions.
-func (p *syPlanner) planUpload() ([]*syItem, error) {
-	rem := make(map[string]*syRemote, len(p.rem))
-	for i := range p.rem {
-		rem[p.rem[i].Rel] = &p.rem[i]
-	}
+func (p *syPlanner) planUpload() ([]syItem, error) {
 	list := p.s.UploadRules()
 	prefix, bucket := p.job.Remote.Prefix, p.job.Remote.Bucket
-	used := map[string]bool{} // object rels that belong to a local entry
-	protect := func(rel string) { used[rel], used[rel+".zip"] = true, true }
-	owner := map[string]string{} // object key -> local rel
-	var items []*syItem
+	// An object belongs to a local entry, and is never extraneous, when a file
+	// is uploaded to it (owner) or when it is kept for an entry that is not (kept).
+	owner := make(map[string]string, len(p.local.files)) // object rel -> local rel
+	kept := map[string]bool{}                            // object rels
+	protect := func(rel string) { kept[rel], kept[rel+".zip"] = true, true }
+	items := make([]syItem, 0, len(p.local.files))
 	for i := range p.local.files {
 		l := &p.local.files[i]
 		key := prefix + l.Rel
@@ -344,15 +371,14 @@ func (p *syPlanner) planUpload() ([]*syItem, error) {
 			p.skip(l.Rel, why, l.Size)
 			continue
 		}
-		if other, dup := owner[phys]; dup {
+		physRel := phys[len(prefix):]
+		if other, dup := owner[physRel]; dup {
 			protect(l.Rel)
 			p.skip(l.Rel, "maps to the same object as "+other, l.Size)
 			continue
 		}
-		owner[phys] = l.Rel
-		physRel := phys[len(prefix):]
-		used[physRel] = true
-		items = append(items, &syItem{l: l, r: rem[physRel], rel: l.Rel, key: phys, compressed: comp})
+		owner[physRel] = l.Rel
+		items = append(items, syItem{l: l, r: p.remote(physRel), rel: l.Rel, key: phys, compressed: comp})
 	}
 	for rel := range p.local.protected {
 		protect(rel)
@@ -362,7 +388,8 @@ func (p *syPlanner) planUpload() ([]*syItem, error) {
 	}
 	for i := range p.rem {
 		r := &p.rem[i]
-		protected := used[r.Rel]
+		_, protected := owner[r.Rel]
+		protected = protected || kept[r.Rel]
 		for parent := r.Rel; !protected; {
 			i := strings.LastIndexByte(parent, '/')
 			if i < 0 {
@@ -392,13 +419,13 @@ func (p *syPlanner) planUpload() ([]*syItem, error) {
 // planDownload pairs every usable object with the local file of the same
 // relative path. In mirror mode local files without an object become delete
 // actions (moved to the trash by RunSync).
-func (p *syPlanner) planDownload() ([]*syItem, error) {
+func (p *syPlanner) planDownload() ([]syItem, error) {
 	loc := make(map[string]*syLocal, len(p.local.files))
 	for i := range p.local.files {
 		loc[syFold(p.local.files[i].Rel)] = &p.local.files[i]
 	}
-	used := map[string]bool{} // folded rels that belong to an object
-	var items []*syItem
+	used := make(map[string]bool, len(p.rem)) // folded rels that belong to an object
+	items := make([]syItem, 0, len(p.rem))
 	for i := range p.rem {
 		r := &p.rem[i]
 		fold := syFold(r.Rel)
@@ -416,11 +443,16 @@ func (p *syPlanner) planDownload() ([]*syItem, error) {
 			p.skip(r.Rel, "cannot be stored locally: "+err.Error(), r.Size)
 			continue
 		}
-		if _, err := safepath.Join(p.job.LocalDir, r.Rel); err != nil {
-			p.skip(r.Rel, "cannot be stored locally: "+err.Error(), r.Size)
-			continue
+		// The walk has looked at every file it listed and at the directories
+		// above it; only a path it did not list is examined on disk.
+		l := loc[fold]
+		if !p.local.plain(r.Rel, l) {
+			if _, err := safepath.Join(p.job.LocalDir, r.Rel); err != nil {
+				p.skip(r.Rel, "cannot be stored locally: "+err.Error(), r.Size)
+				continue
+			}
 		}
-		items = append(items, &syItem{l: loc[fold], r: r, rel: r.Rel, key: r.Key})
+		items = append(items, syItem{l: l, r: r, rel: r.Rel, key: r.Key})
 	}
 	if p.job.Mode != syModeMirror {
 		return items, nil
@@ -438,27 +470,36 @@ func (p *syPlanner) planDownload() ([]*syItem, error) {
 	return items, nil
 }
 
-func (it *syItem) localInfo() *syLocalInfo {
+// localInfo fills buf with what is known about the local file and returns it,
+// or nil when there is no local file. The caller provides buf so that the
+// planner allocates nothing per file.
+func (it *syItem) localInfo(buf *syLocalInfo) *syLocalInfo {
 	if it.l == nil {
 		return nil
 	}
-	return &syLocalInfo{Size: it.l.Size, MTime: it.l.MTime, SHA: it.sha}
+	*buf = syLocalInfo{Size: it.l.Size, MTime: it.l.MTime, SHA: it.sha}
+	return buf
 }
 
-func (it *syItem) remoteInfo() *syRemoteInfo {
+// remoteInfo is localInfo for the object.
+func (it *syItem) remoteInfo(buf *syRemoteInfo) *syRemoteInfo {
 	if it.r == nil {
 		return nil
 	}
-	return &syRemoteInfo{Size: it.r.Size, Modified: it.r.Modified, Meta: it.meta, Compressed: it.compressed}
+	*buf = syRemoteInfo{Size: it.r.Size, Modified: it.r.Modified, Meta: it.meta, Compressed: it.compressed}
+	return buf
 }
 
 // gather fetches the metadata and hashes the plan needs, with bounded
 // parallelism. Failures are kept per item and become skips in decide.
-func (p *syPlanner) gather(ctx context.Context, items []*syItem) error {
+func (p *syPlanner) gather(ctx context.Context, items []syItem) error {
 	checksum := p.cmp.Compare == syCmpChecksum
 	var work []*syItem
-	for _, it := range items {
-		it.needHead = syNeedsHead(p.cmp, it.localInfo(), it.remoteInfo())
+	var li syLocalInfo
+	var ri syRemoteInfo
+	for i := range items {
+		it := &items[i]
+		it.needHead = syNeedsHead(p.cmp, it.localInfo(&li), it.remoteInfo(&ri))
 		if checksum && it.l != nil {
 			if p.cmp.Upload {
 				it.needHash = !(it.r != nil && p.cmp.Mode == syModeNew)
@@ -479,15 +520,19 @@ func (p *syPlanner) gather(ctx context.Context, items []*syItem) error {
 			}
 		}
 		if it.needHash {
-			it.sha, it.hashErr = syHashFile(ctx, *it.l)
+			it.sha, it.hashErr = syHashFile(ctx, it.l.path(p.job.LocalDir), it.l)
 		}
 	})
 	return ctx.Err()
 }
 
 // decide turns the gathered items into actions.
-func (p *syPlanner) decide(items []*syItem) {
-	for _, it := range items {
+func (p *syPlanner) decide(items []syItem) {
+	p.acts = slices.Grow(p.acts, len(items))
+	var li syLocalInfo
+	var ri syRemoteInfo
+	for i := range items {
+		it := &items[i]
 		size := int64(0)
 		switch {
 		case it.l != nil && p.cmp.Upload:
@@ -507,7 +552,7 @@ func (p *syPlanner) decide(items []*syItem) {
 			p.skip(it.rel, "the remote object has no ETag to guard the overwrite", size)
 			continue
 		}
-		cp, reason := syDecide(p.cmp, it.localInfo(), it.remoteInfo())
+		cp, reason := syDecide(p.cmp, it.localInfo(&li), it.remoteInfo(&ri))
 		if !cp {
 			p.skip(it.rel, reason, size)
 			continue
@@ -525,7 +570,7 @@ func (p *syPlanner) decide(items []*syItem) {
 		} else {
 			a.Op = "download"
 			a.ETag = it.r.ETag
-			a.RemoteTime = syRemoteTime(it.remoteInfo()).UnixNano()
+			a.RemoteTime = syRemoteTime(it.remoteInfo(&ri)).UnixNano()
 		}
 		p.acts = append(p.acts, a)
 	}

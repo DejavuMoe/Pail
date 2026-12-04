@@ -1,0 +1,62 @@
+package safepath
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// BenchmarkPublishSmallFile is what a download does around the bytes of one
+// small file. "path" is the sequence before Seal existed (close, set the time
+// by path, reopen to flush, move, remove); "sealed" stamps and flushes through
+// the open handle and only moves. On Windows every open of the file passes the
+// file-system filters (antivirus), which is most of the cost. Run with -cpu 8
+// to match the eight download slots.
+func BenchmarkPublishSmallFile(b *testing.B) {
+	data := make([]byte, 64<<10)
+	mtime := time.Date(2024, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, sealed := range []bool{false, true} {
+		name := "path"
+		if sealed {
+			name = "sealed"
+		}
+		b.Run(name, func(b *testing.B) {
+			root := b.TempDir()
+			var seq atomic.Int64
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					i := seq.Add(1)
+					final := filepath.Join(root, fmt.Sprintf("d%04d", i/100), fmt.Sprintf("f%07d.bin", i))
+					f, err := CreateTemp(filepath.Dir(final))
+					if err != nil {
+						b.Error(err)
+						return
+					}
+					if _, err = f.WriteAt(data, 0); err == nil && sealed {
+						err = Seal(f, mtime)
+					}
+					if cerr := f.Close(); err == nil {
+						err = cerr
+					}
+					switch {
+					case err != nil:
+					case sealed:
+						err = Move(f.Name(), final, false)
+					default:
+						_ = os.Chtimes(f.Name(), mtime, mtime)
+						if err = Publish(f.Name(), final, false); err == nil {
+							_ = os.Remove(f.Name()) // the cleanup that ran after every download
+						}
+					}
+					if err != nil {
+						b.Error(err)
+						return
+					}
+				}
+			})
+		})
+	}
+}

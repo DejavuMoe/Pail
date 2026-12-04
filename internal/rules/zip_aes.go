@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"bufio"
 	"compress/flate"
 	"context"
 	"errors"
@@ -52,7 +53,7 @@ func CompressAES256ZIP(ctx context.Context, dst io.Writer, src io.Reader, name s
 	if err != nil {
 		return 0, err
 	}
-	zw := azip.NewWriter(contextWriter{ctx, dst})
+	zw := azip.NewWriter(bufio.NewWriterSize(contextWriter{ctx, dst}, outputBuffer))
 	method := uint16(azip.Deflate)
 	if level == 0 {
 		method = azip.Store

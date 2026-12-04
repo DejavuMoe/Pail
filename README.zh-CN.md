@@ -41,46 +41,48 @@
 
 ## 安装
 
-从 [最新版本](https://github.com/DejavuMoe/Pail/releases/latest) 下载对应系统的压缩包。最新版本的文件在 [pail.download](https://pail.download/download/) 上也有。
+从 [最新版本](https://github.com/DejavuMoe/Pail/releases/latest) 下载对应系统的文件。最新版本的文件在 [pail.download](https://pail.download/download/) 上也有。
 
-| 系统 | 压缩包 |
+| 系统 | 下载 |
 | --- | --- |
-| Windows x64 | `Pail-v<version>-windows-amd64.zip` |
-| Windows Arm | `Pail-v<version>-windows-arm64.zip` |
-| macOS，Apple 芯片 | `Pail-v<version>-darwin-arm64.zip` |
-| macOS，Intel | `Pail-v<version>-darwin-amd64.zip` |
-| Linux x64 | `Pail-v<version>-linux-amd64.tar.gz` |
-| Linux Arm | `Pail-v<version>-linux-arm64.tar.gz` |
+| Windows | 安装程序 `Pail-v<version>-windows-<arch>-setup.exe`，或 `.zip` 压缩包 |
+| macOS | 磁盘映像 `Pail-v<version>-darwin-<arch>.dmg`，或 `.zip` 压缩包 |
+| Linux | 带 `install.sh` 的 `Pail-v<version>-linux-<arch>.tar.gz`，或 `.deb`、`.rpm` 软件包 |
+| Linux，仅命令行 | `Pail-v<version>-linux-<arch>-cli.tar.gz` |
 
-需要 macOS 11 或更高版本。不提供 32 位版本。
+`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 11 或更高版本。不提供 32 位版本。
 
-每个压缩包解压后是一个名为 `Pail` 的文件夹，里面有桌面应用 `pail-desktop` 和命令行工具 `pail`。macOS 上的桌面应用是 `Pail.app`，`pail` 在它里面：`Pail.app/Contents/MacOS/pail`。Linux 的压缩包里还有 `install.sh`、`.desktop` 文件和图标。
+每个下载里都有桌面应用 `pail-desktop` 和命令行工具 `pail`。macOS 上的桌面应用是 `Pail.app`，`pail` 在它里面：`Pail.app/Contents/MacOS/pail`。各种下载的用法、`pail` 命令和卸载方法见 [安装指南](docs/guide/install.zh-CN.md)。
 
 ### 校验下载
 
-计算压缩包的 SHA-256，与同一版本 `SHA256SUMS` 中对应的那一行比较：
+计算下载文件的 SHA-256，与同一版本 `SHA256SUMS` 中对应的那一行比较：
 
 ```sh
-sha256sum Pail-v0.7.6-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.7.6-darwin-arm64.zip         # macOS
-Get-FileHash Pail-v0.7.6-windows-amd64.zip         # Windows PowerShell
+sha256sum Pail-v0.8.0-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.8.0-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.8.0-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
-### 在 macOS 上首次打开
+### Windows
 
-应用没有签名和公证，macOS 会拒绝打开下载的副本。解压后把 `Pail.app` 移到"应用程序"，然后清除一次隔离标记：
+运行安装程序，不需要管理员权限。它为当前用户安装 Pail，把它加入开始菜单和 **设置 › 应用**，并把 `pail` 命令加入 `PATH`。程序没有签名：如果 SmartScreen 提示“Windows 已保护你的电脑”，点击 **更多信息**，再点击 **仍要运行**。
+
+### macOS
+
+打开磁盘映像，把 `Pail.app` 拖到“应用程序”。应用没有签名和公证，清除一次隔离标记之前，macOS 会拒绝打开下载的副本：
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/Pail.app
 ```
 
-### 在 Windows 上首次打开
+在 Pail 的 **设置 › 外观 › pail 命令** 里，可以把 `pail` 添加到 `/usr/local/bin`。
 
-可执行文件没有签名。如果 SmartScreen 提示"Windows 已保护你的电脑"，点击 **更多信息**，再点击 **仍要运行**。
+### Linux
 
-### 在 Linux 上首次打开
+解压压缩包，在解压的文件夹里运行 `./install.sh`。它把 Pail 复制到 `~/.local/share/pail`，在 `~/.local/bin` 里创建 `pail-desktop` 和 `pail` 的链接，把 Pail 加入应用列表，并让 `pail://` 配置链接由 Pail 打开。
 
-在解压的文件夹里运行 `./install.sh`。它把 Pail 复制到 `~/.local/share/pail`，在 `~/.local/bin` 里创建 `pail-desktop` 和 `pail` 的链接，把 Pail 加入应用列表，并让 `pail://` 配置链接由 Pail 打开。
+`.deb` 和 `.rpm` 软件包则把 Pail 安装到 `/opt/pail`，所有用户都能使用，卸载交给包管理器。从软件包安装的副本不会自动更新。
 
 ### 更新
 

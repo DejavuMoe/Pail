@@ -12,7 +12,7 @@ import (
 
 func TestReleaseInputs(t *testing.T) {
 	for _, version := range []string{"", "../0.2.0", "v0.2.0", "01.2.0", "0.2.0-01", "0.2.0;echo bad"} {
-		if err := release(version, allTargets, t.TempDir(), false); err == nil {
+		if err := release(version, allTargets, t.TempDir(), false, false); err == nil {
 			t.Fatalf("accepted invalid version %q", version)
 		}
 	}

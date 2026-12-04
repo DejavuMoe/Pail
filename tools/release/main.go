@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/DejavuMoe/Pail/internal/buildstamp"
+	"github.com/DejavuMoe/Pail/internal/dist"
 	"github.com/DejavuMoe/Pail/internal/selfupdate"
 	"github.com/DejavuMoe/Pail/internal/updatefmt"
 )
@@ -34,8 +35,9 @@ func main() {
 	targetList := flag.String("targets", allTargets, "comma-separated OS/architecture targets")
 	outDir := flag.String("out-dir", "", "output parent directory (default: <repo>/build/release)")
 	cliOnly := flag.Bool("cli-only", false, "build CLI-only local archives; not a complete release")
+	installers := flag.Bool("require-installers", false, "fail when the Windows installers (NSIS) or the RPM packages (rpmbuild) cannot be made")
 	flag.Parse()
-	if err := release(*version, *targetList, *outDir, *cliOnly); err != nil {
+	if err := release(*version, *targetList, *outDir, *cliOnly, *installers); err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
 		os.Exit(1)
 	}
@@ -71,7 +73,7 @@ func findRoot() (string, error) {
 	}
 }
 
-func release(version, targetList, outDir string, cliOnly bool) error {
+func release(version, targetList, outDir string, cliOnly, requireInstallers bool) error {
 	if !versionRE.MatchString(version) {
 		return fmt.Errorf("invalid -version %q: expected SemVer without v", version)
 	}
@@ -117,6 +119,21 @@ func release(version, targetList, outDir string, cliOnly bool) error {
 		}
 		defer restore()
 	}
+	// The Windows installers need NSIS; without it a local build makes none.
+	makensis := findMakensis()
+	if !cliOnly && makensis == "" && slices.ContainsFunc(ts, func(t string) bool { return strings.HasPrefix(t, "windows/") }) {
+		if requireInstallers {
+			return errors.New("makensis (NSIS) is not installed: no Windows installer can be made")
+		}
+		fmt.Println("makensis (NSIS) is not installed: making no Windows installer")
+	}
+	rpmbuild := findRpmbuild()
+	if !cliOnly && rpmbuild == "" && slices.ContainsFunc(ts, func(t string) bool { return strings.HasPrefix(t, "linux/") }) {
+		if requireInstallers {
+			return errors.New("rpmbuild is not installed: no RPM package can be made")
+		}
+		fmt.Println("rpmbuild is not installed: making no RPM package")
+	}
 	var sums strings.Builder
 	for _, target := range ts {
 		osName, arch, _ := strings.Cut(target, "/")
@@ -132,6 +149,21 @@ func release(version, targetList, outDir string, cliOnly bool) error {
 			}
 			name := executable(app, osName)
 			executables = append(executables, name)
+			// The command line tool is part of the desktop program. pail starts
+			// it: a script, and on Windows a console program, as shells neither
+			// give a program of the GUI subsystem a console nor wait for it.
+			if app == "pail" && !cliOnly {
+				if osName != "windows" {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte(dist.CLIScript), 0o755); err != nil {
+						return err
+					}
+					continue
+				}
+				if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(dir, name), "./cmd/pail-launcher"); err != nil {
+					return fmt.Errorf("%s pail-launcher: %w", target, err)
+				}
+				continue
+			}
 			args := []string{"build", "-trimpath"}
 			ld := "-s -w " + buildstamp.LDFlag(version)
 			if app == "pail-desktop" {
@@ -184,27 +216,70 @@ func release(version, targetList, outDir string, cliOnly bool) error {
 				return fmt.Errorf("pack the update of %s: %w", target, err)
 			}
 		}
-		f, err := os.Open(file)
-		if err != nil {
-			return err
+		built := []string{archive}
+		if osName == "windows" && !cliOnly && makensis != "" {
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return err
+			}
+			var files []string
+			for _, e := range entries {
+				files = append(files, e.Name())
+			}
+			name, err := buildInstaller(makensis, root, stage, dir, out, version, arch, files)
+			if err != nil {
+				return fmt.Errorf("installer of %s: %w", target, err)
+			}
+			built = append(built, name)
 		}
-		hash := sha256.New()
-		_, err = io.Copy(hash, f)
-		closeErr := f.Close()
-		if err != nil {
-			return err
+		if osName == "linux" && !cliOnly {
+			// The command line tool alone, a static program for servers and
+			// containers, where the desktop program and its libraries are not.
+			cliDir := filepath.Join(stage, base+"-cli")
+			if err := os.Mkdir(cliDir, 0o755); err != nil {
+				return err
+			}
+			if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w "+buildstamp.LDFlag(version), "-o", filepath.Join(cliDir, "pail"), "./cmd/pail"); err != nil {
+				return fmt.Errorf("%s pail: %w", target, err)
+			}
+			if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(cliDir, "LICENSE")); err != nil {
+				return err
+			}
+			cli := cliArchiveName(version, arch)
+			if err := runPacker(packer, "-C", cliDir, "-o", filepath.Join(out, cli), "-exec", "pail"); err != nil {
+				return fmt.Errorf("pack the command line tool of %s: %w", target, err)
+			}
+			deb, err := writeDeb(dir, out, version, arch)
+			if err != nil {
+				return fmt.Errorf("the Debian package of %s: %w", target, err)
+			}
+			built = append(built, cli, deb)
+			if rpmbuild != "" {
+				rpm, err := buildRpm(rpmbuild, stage, dir, out, version, arch)
+				if err != nil {
+					return fmt.Errorf("the RPM package of %s: %w", target, err)
+				}
+				built = append(built, rpm)
+			}
 		}
-		if closeErr != nil {
-			return closeErr
+		for _, name := range built {
+			sum, err := fileSum(filepath.Join(out, name))
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&sums, "%x  %s\n", sum, name)
+			fmt.Println("built", name)
 		}
-		fmt.Fprintf(&sums, "%x  %s\n", hash.Sum(nil), archive)
-		fmt.Println("built", archive)
 	}
 	if err := os.WriteFile(filepath.Join(out, "SHA256SUMS"), []byte(sums.String()), 0o644); err != nil {
 		return err
 	}
 	if !cliOnly {
-		if err := goRun(root, runtime.GOOS, runtime.GOARCH, "run", "./tools/verify-release", "-dir", out, "-version", version, "-targets", strings.Join(ts, ",")); err != nil {
+		verifyArgs := []string{"run", "./tools/verify-release", "-dir", out, "-version", version, "-targets", strings.Join(ts, ",")}
+		if requireInstallers {
+			verifyArgs = append(verifyArgs, "-require-installers")
+		}
+		if err := goRun(root, runtime.GOOS, runtime.GOARCH, verifyArgs...); err != nil {
 			return err
 		}
 	} else {
@@ -217,6 +292,20 @@ func release(version, targetList, outDir string, cliOnly bool) error {
 	return nil
 }
 
+// fileSum is the SHA-256 of a file.
+func fileSum(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	return hash.Sum(nil), err
+}
+
 func goRun(root, osName, arch string, args ...string) error {
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
@@ -226,10 +315,13 @@ func goRun(root, osName, arch string, args ...string) error {
 }
 
 // Build settings of the desktop app: mygo's production mode, without its
-// inspector and library downloader, as `mygo build` makes it.
+// inspector and library downloader, as `mygo build` makes it, and without
+// WebView2 on Windows (mygo_nowebview): Pail draws all of its interface
+// itself and opens no web page, so the code that loads and drives a web view
+// is some 360 KB it never runs.
 const (
 	mygoProduction = "-X github.com/egoist/mygo.production=1"
-	desktopTags    = "mygo_noinspector,mygo_nodownload"
+	desktopTags    = "mygo_noinspector,mygo_nodownload,mygo_nowebview"
 )
 
 // archiveRoot is the folder the user archives extract to. It has no version:
@@ -323,6 +415,16 @@ func publish(parent, version, source string) error {
 			allowed["Pail-v"+version+"-"+strings.ReplaceAll(target, "/", "-")+ext] = true
 			osName, arch, _ := strings.Cut(target, "/")
 			allowed[updateArchive(version, osName, arch)] = true
+			switch osName {
+			case "windows":
+				allowed[installerName(version, arch)] = true
+			case "linux":
+				allowed[cliArchiveName(version, arch)] = true
+				allowed[debName(version, arch)] = true
+				allowed[rpmName(version, arch)] = true
+			case "darwin":
+				allowed[dmgName(version, arch)] = true
+			}
 		}
 		for _, e := range entries {
 			if !e.Type().IsRegular() || !allowed[e.Name()] {
@@ -344,7 +446,8 @@ func publish(parent, version, source string) error {
 			}
 		}
 		for _, e := range entries {
-			if e.Name() == "SHA256SUMS" {
+			// Only the archives are compared, entry by entry.
+			if e.Name() == "SHA256SUMS" || !strings.HasSuffix(e.Name(), ".zip") && !strings.HasSuffix(e.Name(), ".tar.gz") {
 				continue
 			}
 			oldFiles, err := archiveFiles(r, filepath.Join(version, e.Name()))

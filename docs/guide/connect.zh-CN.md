@@ -35,7 +35,7 @@ Pail 里的一个账户就是到一个存储服务的连接：服务在哪里、
 
 剪贴板里已经有 `pail://account` 链接时，粘贴对话框打开时会自动填入。链接指定了 AWS 配置文件时，在 **配置文件** 里选择你自己的。你填写的密钥会发送到链接里的端点，所以对来源不明的链接，先核对 **端点**。
 
-Pail 每次启动时把自己登记为打开 `pail://` 链接的程序。在 Linux 上，`install.sh` 也会登记。在 Windows 上，Pail 至少启动过一次后，点击链接才会打开它；在那之前请粘贴链接。
+Pail 每次启动时把自己登记为打开 `pail://` 链接的程序。Windows 的安装程序、Linux 上的 `install.sh` 和软件包也会登记。用 Windows 的 `.zip` 压缩包时，Pail 至少启动过一次后，点击链接才会打开它；在那之前请粘贴链接。
 
 ## 在命令行添加账户
 
@@ -174,6 +174,10 @@ pail account add reports --endpoint https://s3.example.com --access-key-id AKIAE
 
 - Pail 读取环境变量，不读取操作系统的代理设置。
 - 不支持需要证书或其他认证方式（如 NTLM）的代理。
+
+## HTTP/2
+
+对支持 HTTP/2 的服务，Pail 使用 HTTP/2。如果经过代理时请求失败或卡住，或者某个服务的 HTTP/2 有问题，可以在 **设置 › 网络** 里关闭 **使用 HTTP/2**，之后所有请求都使用 HTTP/1.1。命令行里对应的设置是 `pail settings set http2 off`。正在进行的传输继续使用原来的连接。
 
 ## CDN URL
 

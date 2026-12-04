@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DejavuMoe/Pail/internal/rules"
+	"github.com/DejavuMoe/Pail/internal/safepath"
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
@@ -49,9 +50,12 @@ func newSyExcluder(patterns []string) *syExcluder {
 	return e
 }
 
-func (e *syExcluder) dir(rel string) bool {
+func (e *syExcluder) dir(rel string) bool { return e.dirSlash(rel + "/") }
+
+// dirSlash is dir for a path that already ends with "/".
+func (e *syExcluder) dirSlash(rel string) bool {
 	for _, p := range e.dirs {
-		if rules.Match(p, rel+"/") {
+		if rules.Match(p, rel) {
 			return true
 		}
 	}
@@ -64,7 +68,7 @@ func (e *syExcluder) dir(rel string) bool {
 func (e *syExcluder) path(rel string) (string, bool) {
 	if len(e.dirs) > 0 {
 		for i := 0; i < len(rel); i++ {
-			if rel[i] == '/' && e.dir(rel[:i]) {
+			if rel[i] == '/' && e.dirSlash(rel[:i+1]) {
 				return rel[:i+1], true
 			}
 		}
@@ -88,12 +92,19 @@ func (e *syExcluder) file(rel string) bool {
 
 // ---- local side ---------------------------------------------------------------------------
 
-// syLocal is one regular local file. Rel uses "/" separators.
+// syLocal is one regular local file. Rel uses "/" separators; the file is
+// path(root) for the root that was scanned.
 type syLocal struct {
 	Rel   string
-	Abs   string
 	Size  int64
 	MTime time.Time
+	// link marks a regular file that is a reparse point (Windows: a
+	// deduplicated file, for one), which safepath.Join does not write through.
+	link bool
+}
+
+func (l *syLocal) path(root string) string {
+	return filepath.Join(root, filepath.FromSlash(l.Rel))
 }
 
 type syLocalScan struct {
@@ -105,6 +116,28 @@ type syLocalScan struct {
 	// the exclusion check on the destination side.
 	protected map[string]bool
 	skips     []SyncAction
+	// linkDirs holds the directories the walk entered although they are
+	// reparse points (Windows: a cloud-storage folder, for one).
+	linkDirs map[string]bool
+}
+
+// plain reports whether the walk has already established about rel what
+// safepath.Join would ask the file system: l is the regular file the walk
+// listed under exactly this name, so every directory on the way is one the
+// walk entered under exactly this name, and neither it nor they are links or
+// reparse points. Saying no costs only the Lstat calls of Join.
+func (sc *syLocalScan) plain(rel string, l *syLocal) bool {
+	if l == nil || l.link || l.Rel != rel {
+		return false
+	}
+	if len(sc.linkDirs) > 0 {
+		for i := 0; i < len(rel); i++ {
+			if rel[i] == '/' && sc.linkDirs[rel[:i]] {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // syScanLocal walks root. Regular files are collected; symbolic links, junctions
@@ -124,7 +157,6 @@ func syScanLocal(ctx context.Context, root string, ex *syExcluder) (*syLocalScan
 			}
 			name := e.Name()
 			r := rel + name
-			p := filepath.Join(abs, name)
 			typ := e.Type()
 			switch {
 			case !utf8.ValidString(name):
@@ -138,7 +170,13 @@ func syScanLocal(ctx context.Context, root string, ex *syExcluder) (*syLocalScan
 					sc.skips = append(sc.skips, SyncAction{Op: "skip", Path: r + "/", Reason: "excluded"})
 					continue
 				}
-				if err := walk(p, r+"/"); err != nil {
+				if safepath.LinkEntry(e) {
+					if sc.linkDirs == nil {
+						sc.linkDirs = map[string]bool{}
+					}
+					sc.linkDirs[r] = true
+				}
+				if err := walk(filepath.Join(abs, name), r+"/"); err != nil {
 					return err
 				}
 			case typ.IsRegular():
@@ -155,7 +193,7 @@ func syScanLocal(ctx context.Context, root string, ex *syExcluder) (*syLocalScan
 				if err != nil {
 					return classify("PreviewSync", err)
 				}
-				sc.files = append(sc.files, syLocal{Rel: r, Abs: p, Size: fi.Size(), MTime: fi.ModTime()})
+				sc.files = append(sc.files, syLocal{Rel: r, Size: fi.Size(), MTime: fi.ModTime(), link: safepath.Link(fi)})
 			default:
 				sc.skip(r, "not a regular file (device, socket or pipe)")
 			}
@@ -178,11 +216,11 @@ func (sc *syLocalScan) skip(rel, reason string) {
 // files, eight at a time, and each would otherwise allocate 1 MiB.
 var hashBuffers = sync.Pool{New: func() any { b := make([]byte, 1<<20); return &b }}
 
-// syHashFile returns the lower-case hex SHA-256 of the file as it was scanned.
-// It fails when the file changed (size or time) between the scan and the end of
-// reading.
-func syHashFile(ctx context.Context, l syLocal) (string, error) {
-	f, err := os.Open(l.Abs)
+// syHashFile returns the lower-case hex SHA-256 of the file at path as it was
+// scanned (l). It fails when the file changed (size or time) between the scan
+// and the end of reading.
+func syHashFile(ctx context.Context, path string, l *syLocal) (string, error) {
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}

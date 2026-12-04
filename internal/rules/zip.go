@@ -2,6 +2,7 @@ package rules
 
 import (
 	"archive/zip"
+	"bufio"
 	"compress/flate"
 	"context"
 	"errors"
@@ -26,7 +27,8 @@ func CompressZIP(ctx context.Context, dst io.Writer, src io.Reader, name string,
 	if level < -2 || level > 9 {
 		return 0, fmt.Errorf("ZIP level must be -2..9")
 	}
-	zw := zip.NewWriter(contextWriter{ctx, dst})
+	// The ZIP writer adopts a buffer it is handed and flushes it on Close.
+	zw := zip.NewWriter(bufio.NewWriterSize(contextWriter{ctx, dst}, outputBuffer))
 	method := uint16(zip.Deflate)
 	if level == 0 {
 		method = zip.Store

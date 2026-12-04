@@ -119,7 +119,7 @@ func (s *Service) List(ctx context.Context, loc Location, opt ListOptions) (Page
 	if opt.Token != "" {
 		in.ContinuationToken = aws.String(opt.Token)
 	}
-	out, err := c.S3().ListObjectsV2(ctx, in)
+	out, err := c.S3().ListObjectsV2(ctx, in, storage.FastList)
 	if err != nil {
 		return Page{}, classify(op, err)
 	}

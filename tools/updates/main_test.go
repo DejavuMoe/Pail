@@ -133,10 +133,16 @@ func TestSignVerifyMirror(t *testing.T) {
 	// Publish 0.7.0 with its user archives, then mirror it.
 	var sums strings.Builder
 	for _, target := range targets {
-		name := "Pail-v0.7.0-" + target + ".zip"
-		body := []byte("user archive " + target)
-		served["/v0.7.0/"+name] = body
-		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(body), name)
+		// The archive of the target, and one of the other files of a release.
+		names := []string{"Pail-v0.7.0-" + target + ".zip", "Pail-v0.7.0-" + target + "-setup.exe"}
+		if strings.HasPrefix(target, "linux-") {
+			names = []string{"Pail-v0.7.0-" + target + ".tar.gz", "Pail-v0.7.0-" + target + ".deb"}
+		}
+		for _, name := range names {
+			body := []byte("user file " + name)
+			served["/v0.7.0/"+name] = body
+			fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(body), name)
+		}
 	}
 	served["/v0.7.0/SHA256SUMS"] = []byte(sums.String())
 	entries, _ := os.ReadDir(dist)
@@ -156,7 +162,7 @@ func TestSignVerifyMirror(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cache, "v0.6.9")); err == nil {
 		t.Error("the cache keeps an older release")
 	}
-	for _, name := range []string{"download/SHA256SUMS", "download/Pail-v0.7.0-linux-amd64.zip", "update/pail-update-0.7.0-darwin-arm64.tar.gz", "update/pail-update-0.6.8-to-0.7.0-linux-amd64.delta"} {
+	for _, name := range []string{"download/SHA256SUMS", "download/Pail-v0.7.0-linux-amd64.tar.gz", "download/Pail-v0.7.0-linux-amd64.deb", "update/pail-update-0.7.0-darwin-arm64.tar.gz", "update/pail-update-0.6.8-to-0.7.0-linux-amd64.delta"} {
 		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
 			t.Error(err)
 		}
@@ -170,7 +176,7 @@ func TestSignVerifyMirror(t *testing.T) {
 	}
 
 	// A file that does not match SHA256SUMS fails the mirror.
-	served["/v0.7.0/Pail-v0.7.0-linux-amd64.zip"] = []byte("tampered")
+	served["/v0.7.0/Pail-v0.7.0-linux-amd64.deb"] = []byte("tampered")
 	if err := mirror("0.7.0", targets, releaseURL("0.7.0"), t.TempDir(), t.TempDir(), "https://pail.download/update/", pubKey); err == nil {
 		t.Error("mirrored a tampered archive")
 	}

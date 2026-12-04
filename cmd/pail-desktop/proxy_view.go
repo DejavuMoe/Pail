@@ -121,6 +121,14 @@ func (a *app) networkSection(c *ui.Context) {
 	saved := a.svc.Settings().Proxy
 	a.settingsGroup(c, "network", func() {
 		a.settingsCard(c, func() { a.proxyRows(c, f, saved) })
+		a.settingsCard(c, func() {
+			a.settingsRowHelp(c, locales.SettingsHttp2(), locales.SettingsHttp2Help(), a.sf.errs["http2"], func() {
+				a.savedMark(c, "http2")
+				if switchControl(c, &a.sf.http2, locales.SettingsHttp2()).Changed() {
+					a.setHTTP2(a.sf.http2)
+				}
+			})
+		})
 	})
 }
 

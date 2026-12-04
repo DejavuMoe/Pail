@@ -33,8 +33,9 @@ type clientEntry struct {
 type buildCall struct{ done chan struct{} }
 
 // storageConfig translates an Account and its secrets to the protocol layer.
-func storageConfig(a Account, sec Secrets, proxy string) storage.Config {
+func storageConfig(a Account, sec Secrets, proxy string, http1Only bool) storage.Config {
 	cfg := storage.Config{
+		HTTP1Only:          http1Only,
 		ProxyURL:           proxy,
 		Endpoint:           a.Endpoint,
 		Region:             a.Region,
@@ -115,7 +116,7 @@ func (s *Service) entry(ctx context.Context, id string) (*clientEntry, error) {
 			s.mu.Unlock()
 			return nil, opErr("", ErrNotFound, "no account %q", id)
 		}
-		proxyCfg := s.settings.Proxy // read together with the epoch: changing the proxy drops the entry
+		proxyCfg, http1Only := s.settings.Proxy, s.settings.HTTP1Only // read together with the epoch: changing either drops the entry
 		if c := s.building[id]; c != nil {
 			s.mu.Unlock()
 			select {
@@ -137,7 +138,7 @@ func (s *Service) entry(ctx context.Context, id string) (*clientEntry, error) {
 		}
 		var e *clientEntry
 		if err == nil {
-			e = &clientEntry{acc: rec.Account, cfg: storageConfig(rec.Account, sec, proxy)}
+			e = &clientEntry{acc: rec.Account, cfg: storageConfig(rec.Account, sec, proxy, http1Only)}
 		}
 
 		s.mu.Lock()

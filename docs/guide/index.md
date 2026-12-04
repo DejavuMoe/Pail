@@ -4,12 +4,12 @@ Pail is a desktop app and a command-line tool for Amazon S3 and other S3-compati
 
 ## What you download
 
-Each release archive holds two programs that share the same accounts, saved sync jobs and settings:
+Every download holds two programs that share the same accounts, saved sync jobs and settings:
 
 - **The desktop app** (`pail-desktop`) browses buckets, uploads and downloads, edits object properties, versions and bucket settings, and runs sync jobs and upload rules. On macOS it is `Pail.app`.
 - **The command-line tool** (`pail`) does the same work from a terminal or a script, with JSON output and fixed exit codes. See the [command-line reference](../cli.md).
 
-The archive also holds the license, and on Linux a `.desktop` entry and an icon. There is no installer: unpack the archive and start the program. [Install](install.md) has the details.
+Windows has an installer, macOS a disk image, and Linux an archive with `install.sh` and packages for `apt`, `dnf` and `zypper`. Each system also has a plain archive to unpack and run. [Install](install.md) has the details.
 
 ## Systems
 
@@ -41,7 +41,7 @@ The command palette (`Ctrl+K`, `⌘K` on macOS) finds commands, tools and bucket
 
 ## Where to go next
 
-- [Install](install.md): choose and check the archive, first launch on each system.
+- [Install](install.md): choose and check a download, install and remove Pail on each system.
 - [Connect storage](connect.md): add an account for Amazon S3 or another service.
 - [Browse](browse.md): buckets, folders, the object table, preview and the inspector.
 - [Transfers](transfers.md): uploads, downloads, queues, conflicts and speed limits.
