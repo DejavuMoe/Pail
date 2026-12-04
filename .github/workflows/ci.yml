@@ -81,10 +81,11 @@ jobs:
           test "$(PAIL_CLI=1 "build/ci/pail-desktop$exe" version)" = "pail 0.1.0-ci"
       # The release makes its disk images this way, on a Mac.
       - name: Release archive and disk image
-        if: matrix.target == 'darwin/arm64'
+        if: startsWith(matrix.target, 'darwin/') && (matrix.part == '' || matrix.part == 'core')
         run: |
-          go run ./tools/release -version 0.1.0-ci -targets darwin/arm64
-          sh scripts/make-dmg.sh build/release/0.1.0-ci/Pail-v0.1.0-ci-darwin-arm64.zip build/ci/Pail.dmg 0.1.0-ci
+          arch="$(go env GOARCH)"
+          go run ./tools/release -version 0.1.0-ci -targets "darwin/$arch"
+          sh scripts/make-dmg.sh "build/release/0.1.0-ci/Pail-v0.1.0-ci-darwin-$arch.zip" build/ci/Pail.dmg 0.1.0-ci
 
   quality:
     name: Quality

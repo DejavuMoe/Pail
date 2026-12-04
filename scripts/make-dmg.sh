@@ -48,7 +48,8 @@ case "$zip" in
 *-arm64.zip) arch=arm64 ;;
 *) arch=x86_64 ;;
 esac
-if [ "$arch" = "$(uname -m)" ] || arch -x86_64 /usr/bin/true 2>/dev/null; then
+host=$(uname -m)
+if [ "$arch" = "$host" ] || { [ "$arch" = x86_64 ] && arch -x86_64 /usr/bin/true 2>/dev/null; }; then
 	test "$("$mount/Pail.app/Contents/MacOS/pail" version)" = "pail $version"
 	test "$("$mount/Pail.app/Contents/MacOS/pail-desktop" --version)" = "Pail $version"
 fi
