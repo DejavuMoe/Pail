@@ -6,7 +6,7 @@
 #
 # The image is opened again and compared with the archive, and its pail is
 # run when the Mac can run the architecture.
-set -eu
+set -eux
 
 zip=$1
 dmg=$2
@@ -22,8 +22,10 @@ trap cleanup EXIT
 
 mkdir "$work/src" "$work/stage"
 ditto -x -k "$zip" "$work/src"
-test -d "$work/src/Pail.app"
-ditto "$work/src/Pail.app" "$work/stage/Pail.app"
+# The archive unpacks into a folder named Pail.
+app=$work/src/Pail/Pail.app
+test -d "$app"
+ditto "$app" "$work/stage/Pail.app"
 ln -s /Applications "$work/stage/Applications"
 
 # hdiutil can find the volume busy for a moment after it is written.
@@ -40,7 +42,7 @@ hdiutil verify -quiet "$dmg"
 mount=$work/mnt
 mkdir "$mount"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$mount" "$dmg"
-diff -r "$work/src/Pail.app" "$mount/Pail.app"
+diff -r "$app" "$mount/Pail.app"
 test "$(readlink "$mount/Applications")" = /Applications
 test -x "$mount/Pail.app/Contents/MacOS/pail"
 
