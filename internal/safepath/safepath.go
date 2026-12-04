@@ -5,10 +5,12 @@ package safepath
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 )
 
 // ErrExists is returned by Publish when the target exists and overwrite is false.
@@ -106,20 +108,57 @@ func Join(root, key string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || isReparsePoint(fi) {
+		if Link(fi) {
 			return "", unsafe(key, "passes through a symbolic link, junction or reparse point")
 		}
 	}
 	return full, nil
 }
 
+// Link reports whether fi, the Lstat of an existing entry, is something Join
+// refuses to pass through or to end at: a symbolic link, a junction, an
+// irregular file or any other reparse point.
+func Link(fi fs.FileInfo) bool {
+	return fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || isReparsePoint(fi)
+}
+
+// LinkEntry is Link for an entry of a directory listing. Where the type of
+// the entry does not say everything Link looks at (Windows), the entry's
+// FileInfo is consulted, which a Windows listing carries.
+func LinkEntry(e fs.DirEntry) bool {
+	if e.Type()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		return true
+	}
+	if !reparsePoints {
+		return false
+	}
+	fi, err := e.Info()
+	return err != nil || Link(fi)
+}
+
 // CreateTemp creates a hidden temporary file ".pail-*.tmp" in dir (created if
 // missing) for a download in progress.
 func CreateTemp(dir string) (*os.File, error) {
+	// Every file of a folder but the first finds the directory in place, so it
+	// is created only after an attempt failed, not checked before each file.
+	if f, err := os.CreateTemp(dir, ".pail-*.tmp"); err == nil {
+		return f, nil
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
 	return os.CreateTemp(dir, ".pail-*.tmp")
+}
+
+// Seal finishes the temporary file f while it is still open: it gives it the
+// modification time mtime (best effort; the zero time keeps the file's own)
+// and flushes it to disk, both through the handle that wrote it. The caller
+// then closes f and calls Move.
+func Seal(f *os.File, mtime time.Time) error {
+	if !mtime.IsZero() {
+		_ = setTimes(f, mtime)
+	}
+	return f.Sync()
 }
 
 // Publish moves the finished temporary file tmp to final. The file is fsynced
@@ -132,8 +171,18 @@ func Publish(tmp, final string, overwrite bool) error {
 	if err := syncFile(tmp); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
-		return err
+	return Move(tmp, final, overwrite)
+}
+
+// Move is Publish for a temporary file that is on disk already (Seal): it
+// only moves the file.
+func Move(tmp, final string, overwrite bool) error {
+	// A temporary file next to its target (every download) proves that the
+	// directory exists.
+	if dir := filepath.Dir(final); dir != filepath.Dir(tmp) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
 	}
 	var err error
 	if overwrite {

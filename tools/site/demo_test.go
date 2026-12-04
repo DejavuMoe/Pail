@@ -14,7 +14,7 @@ import (
 
 // What the landing page shows of the product has to be what the product does.
 // These tests tie the terminal to the CLI's recorded output (site/cli-demo.json,
-// kept current by TestSiteCLIDemo in cmd/pail) and the hero to the captures of
+// kept current by TestSiteCLIDemo in internal/clicmd) and the hero to the captures of
 // the desktop app.
 
 func recorded(t *testing.T) cliDemo {

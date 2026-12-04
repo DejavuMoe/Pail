@@ -2,6 +2,7 @@ package cloud
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -302,5 +303,134 @@ func TestSetDistributionEnabled(t *testing.T) {
 	}
 	if _, err := c.SetDistributionEnabled(context.Background(), "../x", true); err == nil {
 		t.Fatal("bad id accepted")
+	}
+}
+
+// The configuration goes back as CloudFront sent it: only the root's own
+// Enabled changes, whatever else the document holds.
+func TestSetEnabledKeepsTheDocument(t *testing.T) {
+	const doc = `<?xml version="1.0"?>
+<DistributionConfig xmlns="http://cloudfront.amazonaws.com/doc/2020-05-31/"><CallerReference>r &amp; d</CallerReference>
+  <Logging><Enabled>true</Enabled><Bucket>logs</Bucket></Logging>
+  <!-- <Enabled>true</Enabled> -->
+  <Comment><![CDATA[<Enabled>true</Enabled>]]></Comment>
+  <Enabled> true </Enabled>
+  <FutureSetting attr="1"><Enabled>true</Enabled></FutureSetting>
+</DistributionConfig>`
+	got, err := setEnabled([]byte(doc), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.Replace(doc, "<Enabled> true </Enabled>", "<Enabled>false</Enabled>", 1); string(got) != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	back, err := setEnabled(got, true)
+	if err != nil || string(back) != strings.Replace(doc, "<Enabled> true </Enabled>", "<Enabled>true</Enabled>", 1) {
+		t.Fatalf("round trip: %v\n%s", err, back)
+	}
+	for name, bad := range map[string]string{
+		"no Enabled":          `<DistributionConfig><Logging><Enabled>true</Enabled></Logging></DistributionConfig>`,
+		"empty Enabled":       `<DistributionConfig><Enabled/></DistributionConfig>`,
+		"another root":        `<Distribution><Enabled>true</Enabled></Distribution>`,
+		"not XML":             `<DistributionConfig><Enabled>true`,
+		"nothing":             ``,
+		"Enabled as the root": `<Enabled>true</Enabled>`,
+	} {
+		if out, err := setEnabled([]byte(bad), true); err == nil {
+			t.Errorf("%s: accepted, wrote %s", name, out)
+		}
+	}
+}
+
+// A throttled or failing attempt is sent again, signed again, with the same
+// body; an answer that is the caller's fault is not.
+func TestRequestsAreRetried(t *testing.T) {
+	calls := 0
+	var bodies []string
+	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		if r.Header.Get("X-Amz-Date") == "" || !strings.Contains(r.Header.Get("Authorization"), "SignedHeaders=") {
+			t.Errorf("attempt %d is not signed: %v", calls, r.Header)
+		}
+		if calls == 1 {
+			w.Header().Set("X-Amzn-Requestid", "rid-1")
+			w.WriteHeader(503)
+			xml(w, `<ErrorResponse><Error><Type>Receiver</Type><Code>ServiceUnavailable</Code><Message>later</Message></Error></ErrorResponse>`)
+			return
+		}
+		xml(w, fmt.Sprintf(invalidationXML, "InProgress", "ref-1"))
+	})
+	if _, err := c.CreateInvalidation(context.Background(), "EDIST", []string{"/a"}, "ref-1"); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || bodies[0] != bodies[1] || !strings.Contains(bodies[1], "<CallerReference>ref-1</CallerReference>") {
+		t.Fatalf("calls=%d bodies=%q", calls, bodies)
+	}
+
+	calls = 0
+	c = mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("X-Amzn-Requestid", "rid-2")
+		w.WriteHeader(412)
+		xml(w, `<ErrorResponse><Error><Type>Sender</Type><Code>PreconditionFailed</Code><Message>changed</Message></Error><RequestId>rid-body</RequestId></ErrorResponse>`)
+	})
+	_, err := c.ListInvalidations(context.Background(), "EDIST")
+	var status interface{ HTTPStatusCode() int }
+	var rid interface{ ServiceRequestID() string }
+	if calls != 1 || storage.ErrorCode(err) != "PreconditionFailed" || !errors.As(err, &status) || status.HTTPStatusCode() != 412 ||
+		!errors.As(err, &rid) || rid.ServiceRequestID() != "rid-body" || !strings.Contains(err.Error(), "ListInvalidations") {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+}
+
+// An answer without an error document still carries its status.
+func TestErrorWithoutDocument(t *testing.T) {
+	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Amzn-Requestid", "rid-3")
+		w.WriteHeader(404)
+	})
+	_, err := c.GetInvalidation(context.Background(), "EDIST", "I1")
+	var status interface{ HTTPStatusCode() int }
+	var rid interface{ ServiceRequestID() string }
+	if !errors.As(err, &status) || status.HTTPStatusCode() != 404 || !errors.As(err, &rid) || rid.ServiceRequestID() != "rid-3" {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestCanceledRequest(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		w.WriteHeader(503)
+	})
+	if _, err := c.ListDistributions(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+}
+
+func TestEndpoints(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		region, override, base, signing string
+	}{
+		{"us-east-1", "", "https://cloudfront.global.api.aws", "us-east-1"},
+		{"eu-central-1", "", "https://cloudfront.global.api.aws", "us-east-1"},
+		{"", "", "https://cloudfront.global.api.aws", "us-east-1"},
+		{"cn-north-1", "", "https://cloudfront.cn-northwest-1.amazonaws.com.cn", "cn-northwest-1"},
+		{"us-east-1", "http://127.0.0.1:9/", "http://127.0.0.1:9", "us-east-1"},
+	} {
+		c, err := New(ctx, storage.Config{AccessKeyID: "K", SecretAccessKey: "S", Region: tc.region, Endpoint: "https://s3.example.com"}, WithBaseEndpoint(tc.override))
+		if err != nil || c.endpointErr != nil || c.base != tc.base || c.region != tc.signing {
+			t.Errorf("%+v: base=%q region=%q err=%v %v", tc, c.base, c.region, err, c.endpointErr)
+		}
+	}
+	c, err := New(ctx, storage.Config{AccessKeyID: "K", SecretAccessKey: "S"}, WithBaseEndpoint("not a url"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ListDistributions(ctx); err == nil || !strings.Contains(err.Error(), "endpoint") {
+		t.Fatalf("bad endpoint used: %v", err)
 	}
 }

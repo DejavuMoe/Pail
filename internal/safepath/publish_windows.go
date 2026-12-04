@@ -11,6 +11,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// reparsePoints: the file system has reparse points that Go's file mode shows
+// as plain files or directories.
+const reparsePoints = true
+
 func isReparsePoint(fi fs.FileInfo) bool {
 	d, ok := fi.Sys().(*syscall.Win32FileAttributeData)
 	return ok && d.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0

@@ -57,7 +57,7 @@ func (c *Client) Upload(ctx context.Context, in *s3.PutObjectInput, opts Transfe
 		u.fitParts(n)
 		// One part or less goes up with a single PutObject.
 		if n < u.partSize {
-			return u.single(ctx, io.NewSectionReader(ra, off, n), n)
+			return u.single(ctx, newSectionBody(ra, off, n), n)
 		}
 		count := (n + u.partSize - 1) / u.partSize
 		return u.multipart(ctx, n, func(_ context.Context, num int32) (*uploadPart, error) {
@@ -66,10 +66,57 @@ func (c *Client) Upload(ctx context.Context, in *s3.PutObjectInput, opts Transfe
 				return nil, nil
 			}
 			size := min(u.partSize, n-start)
-			return &uploadPart{num: num, body: io.NewSectionReader(ra, off+start, size), size: size}, nil
+			return &uploadPart{num: num, body: newSectionBody(ra, off+start, size), size: size}, nil
 		})
 	}
 	return u.stream(ctx)
+}
+
+// sectionBody is the range of a file that one request sends. A request over
+// plain HTTP is signed with the SHA-256 of its body, so the SDK reads the
+// whole range (io.Copy into the hash) before it sends a byte. WriteTo serves
+// that pass in reads of wholeReadChunk instead of io.Copy's 32 KiB: all parts
+// of an upload read through one file handle, where every read waits for the
+// others, and the hashing passes are what crowd it.
+type sectionBody struct{ *io.SectionReader }
+
+func newSectionBody(ra io.ReaderAt, off, n int64) sectionBody {
+	return sectionBody{io.NewSectionReader(ra, off, n)}
+}
+
+// wholeReadChunk is the read size of the hashing pass: most of the gain of
+// larger reads is there at 128 KiB, and five parts hold 640 KiB between them.
+const wholeReadChunk = 128 << 10
+
+// WriteTo writes what is left of the range to w. The body the HTTP client
+// sends is wrapped by then and is read, not written, in the transport's own
+// steps.
+func (b sectionBody) WriteTo(w io.Writer) (int64, error) {
+	pos, err := b.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+	buf := make([]byte, max(1, min(wholeReadChunk, b.Size()-pos)))
+	var n int64
+	for {
+		nr, err := b.SectionReader.Read(buf)
+		if nr > 0 {
+			nw, werr := w.Write(buf[:nr])
+			n += int64(nw)
+			if werr != nil {
+				return n, werr
+			}
+			if nw != nr {
+				return n, io.ErrShortWrite
+			}
+		}
+		if err == io.EOF {
+			return n, nil
+		}
+		if err != nil {
+			return n, err
+		}
+	}
 }
 
 // sectionOf reports whether body can be read at offsets, and the range to

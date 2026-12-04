@@ -34,11 +34,11 @@ func BenchmarkHashFile(b *testing.B) {
 		b.Fatal(err)
 	}
 	fi, _ := os.Stat(p)
-	l := syLocal{Abs: p, Size: fi.Size(), MTime: fi.ModTime()}
+	l := &syLocal{Size: fi.Size(), MTime: fi.ModTime()}
 	b.ReportAllocs()
 	b.SetBytes(int64(len(data)))
 	for i := 0; i < b.N; i++ {
-		if _, err := syHashFile(context.Background(), l); err != nil {
+		if _, err := syHashFile(context.Background(), p, l); err != nil {
 			b.Fatal(err)
 		}
 	}

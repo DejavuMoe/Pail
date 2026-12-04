@@ -63,11 +63,52 @@ func (e *StallError) Temporary() bool { return true }
 // never count as a stall. For the response: the caller reads limitedBody
 // (download limit), which reads recvBody, which times each read from the
 // network; sleeps happen outside it.
-type throttledTransport struct{ base http.RoundTripper }
+type throttledTransport struct {
+	base http.RoundTripper
+	// uploads, when set, sends the object bodies of uploads over HTTP/1.1
+	// once the endpoint has answered over HTTP/2.
+	uploads *uploadRoute
+}
+
+// uploadRoute carries the request bodies of object transfers (PutObject,
+// UploadPart) on HTTP/1.1 connections of their own when the endpoint speaks
+// HTTP/2. HTTP/2 puts the parts of every file on one TCP connection and under
+// the flow-control windows of the server, commonly 64 KiB to 1 MiB in flight
+// per round trip, however fast the link is. Five parallel parts to a server
+// 40 ms away moved 5 to 23 MiB/s over HTTP/2 and about 200 MiB/s over
+// HTTP/1.1; on a local network HTTP/2 reached a third of the HTTP/1.1 speed.
+//
+// Every S3 service takes uploads over HTTP/1.1 (AWS S3 speaks nothing else).
+// An endpoint that never answers over HTTP/2 keeps its single connection
+// pool, and a body that fits the first HTTP/2 window stays where it was:
+// neither has anything to gain.
+type uploadRoute struct {
+	h1 http.RoundTripper
+	h2 atomic.Bool // the endpoint answered a request over HTTP/2
+}
+
+// http2FirstWindow is the flow-control window every HTTP/2 stream starts
+// with unless the server announces another (RFC 9113, 6.9.2).
+const http2FirstWindow = 65535
+
+// takes reports whether a request body of length bytes (-1: unknown) goes
+// through h1.
+func (u *uploadRoute) takes(length int64) bool {
+	return u != nil && u.h2.Load() && (length < 0 || length > http2FirstWindow)
+}
+
+// saw notes the protocol of an answer from the base transport.
+func (u *uploadRoute) saw(resp *http.Response) {
+	if u != nil && resp != nil && resp.ProtoMajor == 2 && !u.h2.Load() {
+		u.h2.Store(true)
+	}
+}
 
 func (t throttledTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !isTransfer(req) {
-		return t.base.RoundTrip(req)
+		resp, err := t.base.RoundTrip(req)
+		t.uploads.saw(resp)
+		return resp, err
 	}
 	ctx, cancel := context.WithCancelCause(req.Context())
 	w := newWatchdog(cancel)
@@ -77,7 +118,16 @@ func (t throttledTransport) RoundTrip(req *http.Request) (*http.Response, error)
 		send = &sendBody{rc: newLimitedBody(req.Body, ctx, upLimit), w: w, left: req.ContentLength}
 		r.Body = send
 	}
-	resp, err := t.base.RoundTrip(r)
+	var (
+		resp *http.Response
+		err  error
+	)
+	if send != nil && t.uploads.takes(req.ContentLength) {
+		resp, err = t.uploads.h1.RoundTrip(r)
+	} else {
+		resp, err = t.base.RoundTrip(r)
+		t.uploads.saw(resp)
+	}
 	if send != nil {
 		send.finish()
 	}

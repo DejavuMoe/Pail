@@ -63,6 +63,9 @@ type Config struct {
 	// RequesterPays sends x-amz-request-payer: requester with every S3
 	// request, for buckets whose owner bills the requester.
 	RequesterPays bool
+	// HTTP1Only keeps every request on HTTP/1.1, for endpoints or proxies whose
+	// HTTP/2 misbehaves. The zero value negotiates HTTP/2 where it is offered.
+	HTTP1Only bool
 	// HTTPClient overrides the transport (tests). When nil NewHTTPClient is used.
 	HTTPClient aws.HTTPClient
 }
@@ -124,19 +127,38 @@ func proxyFunc(proxyURL string) func(*http.Request) (*url.URL, error) {
 // request timeout, so multi-gigabyte transfers are never cut off. proxyURL is
 // Config.ProxyURL. Object transfers (TransferContext) follow the limits of
 // SetBandwidth and fail an attempt whose body stops moving for a minute.
+// Requests negotiate HTTP/2 where the endpoint offers it, except the object
+// bodies of uploads, which then use HTTP/1.1 connections (see uploadRoute).
 func NewHTTPClient(insecureSkipVerify bool, proxyURL string) *http.Client {
-	return &http.Client{Transport: throttledTransport{base: &http.Transport{
-		Proxy:                 proxyFunc(proxyURL),
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second,
-		ExpectContinueTimeout: time.Second,
-		IdleConnTimeout:       90 * time.Second,
-		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   32,
-		ForceAttemptHTTP2:     true,
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecureSkipVerify},
-	}}}
+	return newHTTPClient(insecureSkipVerify, proxyURL, false)
+}
+
+// newHTTPClient is NewHTTPClient; with http1Only no request negotiates HTTP/2.
+func newHTTPClient(insecureSkipVerify bool, proxyURL string, http1Only bool) *http.Client {
+	transport := func(http2 bool) *http.Transport {
+		t := &http.Transport{
+			Proxy:                 proxyFunc(proxyURL),
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+			ExpectContinueTimeout: time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          100,
+			MaxIdleConnsPerHost:   32,
+			ForceAttemptHTTP2:     http2,
+			TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: insecureSkipVerify},
+		}
+		if !http2 {
+			t.Protocols = new(http.Protocols)
+			t.Protocols.SetHTTP1(true)
+			t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
+		return t
+	}
+	if http1Only {
+		return &http.Client{Transport: throttledTransport{base: transport(false)}}
+	}
+	return &http.Client{Transport: throttledTransport{base: transport(true), uploads: &uploadRoute{h1: transport(false)}}}
 }
 
 func (cfg Config) validate() error {
@@ -175,7 +197,7 @@ func (cfg Config) AWSConfig(ctx context.Context) (aws.Config, error) {
 	}
 	var hc aws.HTTPClient = cfg.HTTPClient
 	if hc == nil {
-		hc = NewHTTPClient(cfg.InsecureSkipVerify, cfg.ProxyURL)
+		hc = newHTTPClient(cfg.InsecureSkipVerify, cfg.ProxyURL, cfg.HTTP1Only)
 	}
 	var ac aws.Config
 	switch {
@@ -251,7 +273,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.Endpoint, "/"))
 		}
-		o.APIOptions = append(o.APIOptions, leaveAcceptEncodingUnsigned, addTransferMark, addContentMD5)
+		o.APIOptions = append(o.APIOptions, leaveAcceptEncodingUnsigned, addTransferMark, addContentMD5, addListDecoder)
 		if cfg.RequesterPays {
 			o.APIOptions = append(o.APIOptions, smithyhttp.AddHeaderValue("x-amz-request-payer", "requester"))
 		}

@@ -147,11 +147,15 @@ func TestDownloadsMatchReleaseScript(t *testing.T) {
 	}
 	var want []string
 	for _, target := range regexp.MustCompile(`(\w+)/(\w+)`).FindAllStringSubmatch(m[1], -1) {
-		ext := ".zip"
-		if target[1] == "linux" {
-			ext = ".tar.gz"
+		// The archive of the target, and its installer, disk image or packages.
+		exts := map[string][]string{
+			"windows": {".zip", "-setup.exe"},
+			"darwin":  {".zip", ".dmg"},
+			"linux":   {".tar.gz", ".deb", ".rpm", "-cli.tar.gz"},
+		}[target[1]]
+		for _, ext := range exts {
+			want = append(want, "Pail-v1.2.3-"+target[1]+"-"+target[2]+ext)
 		}
-		want = append(want, "Pail-v1.2.3-"+target[1]+"-"+target[2]+ext)
 	}
 	var got []string
 	for _, l := range regexp.MustCompile(`releases/download/v1\.2\.3/(Pail-[^"]+)"`).FindAllStringSubmatch(page, -1) {
@@ -159,7 +163,7 @@ func TestDownloadsMatchReleaseScript(t *testing.T) {
 	}
 	slices.Sort(want)
 	slices.Sort(got)
-	if len(want) != 6 || !slices.Equal(got, want) {
+	if len(want) != 16 || !slices.Equal(got, want) {
 		t.Errorf("downloads %v, tools/release builds %v", got, want)
 	}
 	if !strings.Contains(page, "releases/download/v1.2.3/SHA256SUMS") {
@@ -168,7 +172,7 @@ func TestDownloadsMatchReleaseScript(t *testing.T) {
 	// Each system's row marks one archive as the usual one, which becomes the
 	// big button for a visitor on that system: x64 on Windows and Linux, Apple
 	// silicon on macOS.
-	for os, want := range map[string]string{"windows": "windows-amd64.zip", "macos": "darwin-arm64.zip", "linux": "linux-amd64.tar.gz"} {
+	for os, want := range map[string]string{"windows": "windows-amd64-setup.exe", "macos": "darwin-arm64.dmg", "linux": "linux-amd64.tar.gz"} {
 		row := regexp.MustCompile(`(?s)<section class="dl-os" data-os="` + os + `"[^>]*>(.*?)</section>`).FindStringSubmatch(page)
 		if row == nil {
 			t.Errorf("no download row for %s", os)
@@ -178,6 +182,18 @@ func TestDownloadsMatchReleaseScript(t *testing.T) {
 		if len(pref) != 1 || pref[0][1] != want {
 			t.Errorf("%s: preferred archive %v, want %s", os, pref, want)
 		}
+	}
+
+	// A release from before the installers offers its six archives only.
+	old := read(t, filepath.Join(buildSite(t, "0.7.6"), "index.html"))
+	files := regexp.MustCompile(`releases/download/v0.7.6/(Pail-[^"]+)"`).FindAllStringSubmatch(old, -1)
+	for _, f := range files {
+		if !strings.HasSuffix(f[1], ".zip") && !strings.HasSuffix(f[1], ".tar.gz") || strings.Contains(f[1], "-cli") {
+			t.Errorf("0.7.6 offers %s", f[1])
+		}
+	}
+	if len(files) != 6 || !strings.Contains(old, `data-file="Pail-v0.7.6-windows-amd64.zip" data-usual`) {
+		t.Errorf("0.7.6 offers %d files", len(files))
 	}
 }
 
@@ -206,8 +222,8 @@ func TestMirrorDownloads(t *testing.T) {
 				t.Errorf("%s lacks %s", p, want)
 			}
 		}
-		if n := len(regexp.MustCompile(`data-file="Pail-v1\.2\.3-[a-z0-9-]+\.(zip|tar\.gz)"`).FindAllString(page, -1)); n != 6 {
-			t.Errorf("%s: %d archives carry data-file, want 6", p, n)
+		if n := len(regexp.MustCompile(`data-file="Pail-v1\.2\.3-[a-z0-9-]+\.(zip|tar.gz|exe|dmg|deb|rpm)"`).FindAllString(page, -1)); n != 16 {
+			t.Errorf("%s: %d files carry data-file, want 16", p, n)
 		}
 	}
 }

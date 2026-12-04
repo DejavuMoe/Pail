@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const reparsePoints = false
+
 func isReparsePoint(fs.FileInfo) bool { return false }
 
 // publishNoReplace tries renameat2(RENAME_NOREPLACE), then link+unlink, then

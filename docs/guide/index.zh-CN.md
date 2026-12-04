@@ -4,12 +4,12 @@ Pail 由一个桌面应用和一个命令行工具组成，用来管理 Amazon S
 
 ## 下载的内容
 
-每个发布压缩包里有两个程序，它们共用同一套账户、已保存的同步任务和设置：
+每个下载里都有两个程序，它们共用同一套账户、已保存的同步任务和设置：
 
 - **桌面应用**（`pail-desktop`）：浏览存储桶，上传和下载，修改对象属性、版本和存储桶设置，运行同步任务和上传规则。macOS 上是 `Pail.app`。
 - **命令行工具**（`pail`）：在终端或脚本里完成同样的工作，支持 JSON 输出，退出码固定。见 [命令行参考](../cli.zh-CN.md)。
 
-压缩包里还有许可证；Linux 的压缩包另有 `.desktop` 文件和图标。没有安装程序：解压后直接启动即可，详见 [安装](install.zh-CN.md)。
+Windows 有安装程序，macOS 有磁盘映像，Linux 有带 `install.sh` 的压缩包，以及用 `apt`、`dnf` 和 `zypper` 安装的软件包。每个系统也都有解压即用的压缩包，详见 [安装](install.zh-CN.md)。
 
 ## 系统
 
@@ -41,7 +41,7 @@ Pail 支持 Amazon S3、Cloudflare R2、Wasabi、MinIO、VersityGW，以及其�
 
 ## 接下来
 
-- [安装](install.zh-CN.md)：选择并校验压缩包，各系统上的首次启动。
+- [安装](install.zh-CN.md)：选择并校验下载的文件，在各系统上安装和卸载 Pail。
 - [连接存储](connect.zh-CN.md)：为 Amazon S3 或其他服务添加账户。
 - [浏览](browse.zh-CN.md)：存储桶、文件夹、对象表、预览和检查器。
 - [传输](transfers.zh-CN.md)：上传、下载、队列、冲突处理和限速。

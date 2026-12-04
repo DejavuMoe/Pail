@@ -76,6 +76,15 @@ jobs:
           exe="$(go env GOEXE)"
           test "$("build/ci/pail$exe" version)" = "pail 0.1.0-ci"
           test "$("build/ci/pail-desktop$exe" --version)" = "Pail 0.1.0-ci"
+          # The desktop program is the command line tool too, which is how an
+          # installed pail starts it.
+          test "$(PAIL_CLI=1 "build/ci/pail-desktop$exe" version)" = "pail 0.1.0-ci"
+      # The release makes its disk images this way, on a Mac.
+      - name: Release archive and disk image
+        if: matrix.target == 'darwin/arm64'
+        run: |
+          go run ./tools/release -version 0.1.0-ci -targets darwin/arm64
+          sh scripts/make-dmg.sh build/release/0.1.0-ci/Pail-v0.1.0-ci-darwin-arm64.zip build/ci/Pail.dmg 0.1.0-ci
 
   quality:
     name: Quality

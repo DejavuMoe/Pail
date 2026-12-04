@@ -49,7 +49,7 @@ func TestRejectsMissingAndUnsafeArchiveEntries(t *testing.T) {
 }
 
 func TestRequiresChecksums(t *testing.T) {
-	err := verify(t.TempDir(), "1.2.3", []string{"linux/amd64"})
+	err := verify(t.TempDir(), "1.2.3", []string{"linux/amd64"}, false, false)
 	if err == nil || !strings.Contains(err.Error(), "SHA256SUMS") {
 		t.Fatalf("missing checksum manifest: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestWindowsAndUnixChecksumLines(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := verify(dir, "1.2.3", []string{"windows/amd64"})
+		err := verify(dir, "1.2.3", []string{"windows/amd64"}, false, false)
 		if err == nil || !strings.Contains(err.Error(), "not a valid zip") {
 			t.Fatalf("checksum with %q line endings: %v", newline, err)
 		}

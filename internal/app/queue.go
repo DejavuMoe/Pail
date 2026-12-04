@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -286,8 +288,12 @@ func (t *task) getPhase() Phase {
 
 // queueState is the queue of one Service.
 type queueState struct {
-	mu       sync.Mutex
-	tasks    map[string]*task
+	mu    sync.Mutex
+	tasks map[string]*task
+	// order holds the tasks in submission order, so that nothing that wants
+	// them in that order sorts the map. Removed tasks are compacted lazily.
+	order    []*task
+	dead     int // removed tasks still in order
 	groups   map[string]*taskGroup
 	active   map[string]*taskGroup // groups with Pending > 0
 	seq      uint64
@@ -538,10 +544,11 @@ func (s *Service) submitWith(spec taskSpec, registered func()) string {
 	t := &task{
 		seq: q.seq, spec: spec, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		scan: spec.Scan,
-		pub: Task{ID: fmt.Sprintf("t%d", q.seq), GroupID: spec.Group, Kind: spec.Kind, Title: spec.Title,
+		pub: Task{ID: "t" + strconv.FormatUint(q.seq, 10), GroupID: spec.Group, Kind: spec.Kind, Title: spec.Title,
 			Detail: spec.Detail, Status: StatusQueued, Created: s.now(), Pausable: canPause(spec)},
 	}
 	q.tasks[t.pub.ID] = t
+	q.order = append(q.order, t)
 	if spec.Group != "" {
 		g := q.groups[spec.Group]
 		if g == nil {
@@ -698,7 +705,10 @@ func (s *Service) startLocked(t *task) {
 	t.speed.setStale(q.staleAfter)
 	s.emitLocked(t, false)
 	q.wg.Add(1)
-	s.lgInfo("task started", "task", t.pub.ID, "kind", t.pub.Kind.String(), "title", t.pub.Title)
+	if s.lg.p.Load() != nil { // the record's arguments cost nothing while the log is off
+		s.lg.emitAttrs(slog.LevelInfo, "task started",
+			slog.String("task", t.pub.ID), slog.String("kind", t.pub.Kind.String()), slog.String("title", t.pub.Title))
+	}
 	if !q.staleWatching {
 		q.staleWatching = true
 		go s.staleWatch()
@@ -838,6 +848,18 @@ func (s *Service) removeLocked(t *task) {
 	}
 	t.removed = true
 	delete(s.q.tasks, t.pub.ID)
+	if q := &s.q; q.dead+1 > 32 && 2*(q.dead+1) > len(q.order) {
+		kept := q.order[:0]
+		for _, m := range q.order {
+			if !m.removed {
+				kept = append(kept, m)
+			}
+		}
+		clear(q.order[len(kept):])
+		q.order, q.dead = kept, 0
+	} else {
+		q.dead++
+	}
 	if g := s.q.groups[t.pub.GroupID]; g != nil && t.grouped {
 		g.retained--
 		if g.retained == 0 {
@@ -1043,11 +1065,47 @@ func (s *Service) Tasks() []Task {
 	q := &s.q
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	ts := make([]*task, 0, len(q.tasks))
-	for _, t := range q.tasks {
-		ts = append(ts, t)
+	out := make([]Task, 0, len(q.tasks))
+	for _, t := range q.order {
+		if !t.removed {
+			out = append(out, t.snapshot())
+		}
 	}
-	sort.Slice(ts, func(i, j int) bool { return ts[i].seq < ts[j].seq })
+	return out
+}
+
+// Task returns the snapshot of one task; false when the queue does not know
+// (or no longer retains) id.
+func (s *Service) Task(id string) (Task, bool) {
+	q := &s.q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	t := q.tasks[id]
+	if t == nil {
+		return Task{}, false
+	}
+	return t.snapshot(), true
+}
+
+// TasksOf returns the snapshots of the task id and of the retained members of
+// the group id, in submission order: what filtering Tasks by ID and GroupID
+// gives, at the cost of those tasks only.
+func (s *Service) TasksOf(id string) []Task {
+	q := &s.q
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	ts := s.groupMembersLocked(id)
+	// A task whose ID is also a group's (the IDs are "t<n>" and "g<n>", so in
+	// theory only) takes its place among the members.
+	if t := q.tasks[id]; t != nil && (t.pub.GroupID != id || !t.grouped) {
+		i := sort.Search(len(ts), func(i int) bool { return ts[i].seq > t.seq })
+		ts = append(ts, nil)
+		copy(ts[i+1:], ts[i:])
+		ts[i] = t
+	}
+	if len(ts) == 0 {
+		return nil
+	}
 	out := make([]Task, len(ts))
 	for i, t := range ts {
 		out[i] = t.snapshot()
@@ -1227,7 +1285,8 @@ func (s *Service) shutdownQueue(ctx context.Context) error {
 	for _, t := range waiting {
 		s.finishQueuedLocked(t, "canceled: the application is shutting down")
 	}
-	for _, t := range q.tasks {
+	// A copy: finishing a paused task can evict (and compact) while this walks.
+	for _, t := range append([]*task(nil), q.order...) {
 		switch t.pub.Status {
 		case StatusRunning:
 			t.cancel()
@@ -1322,8 +1381,6 @@ func (m *speedMeter) value(now time.Time) float64 {
 
 // ---- event bus ----------------------------------------------------------------------------------------------
 
-type pendingEvent struct{ ev Event }
-
 type subscriber struct {
 	id int
 	fn func(Event)
@@ -1332,22 +1389,50 @@ type subscriber struct {
 // eventBus delivers events to subscribers from one goroutine, in order, with
 // coalescing of undelivered progress events per task so that a slow subscriber
 // costs bounded memory.
+//
+// The undelivered events are buf[head:]; the event at buf[i] has the number
+// base+i, which is how pend finds the event it may still replace after buf
+// was compacted. An event costs no allocation of its own: buf is reused once
+// it has been delivered.
 type eventBus struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	buf    []*pendingEvent
-	pend   map[string]*pendingEvent // undelivered, coalescable progress event per task
+	mu   sync.Mutex
+	cond *sync.Cond
+	buf  []Event
+	head int
+	base uint64
+	pend map[string]uint64 // number of the undelivered, coalescable progress event per task
+	// subs is replaced, never changed in place, by subscribe and unsubscribe:
+	// the dispatcher delivers to the slice it read under mu.
 	subs   []subscriber
 	nextID int
 	closed bool
 	done   chan struct{}
 }
 
+// busCompactAt is the number of delivered events at the front of buf from
+// which they are dropped (when they are also at least half of it).
+const busCompactAt = 256
+
+// busKeepCap is the largest buffer (in events, about 280 bytes each) the bus
+// keeps for reuse once everything was delivered.
+const busKeepCap = 4096
+
 func newEventBus() *eventBus {
-	b := &eventBus{pend: map[string]*pendingEvent{}, done: make(chan struct{})}
+	b := &eventBus{pend: map[string]uint64{}, done: make(chan struct{})}
 	b.cond = sync.NewCond(&b.mu)
 	go b.loop()
 	return b
+}
+
+// push appends ev and returns its number.
+func (b *eventBus) push(ev Event) uint64 {
+	if b.head >= busCompactAt && 2*b.head >= len(b.buf) {
+		n := copy(b.buf, b.buf[b.head:])
+		clear(b.buf[n:]) // the events moved away must not retain their strings
+		b.buf, b.base, b.head = b.buf[:n], b.base+uint64(b.head), 0
+	}
+	b.buf = append(b.buf, ev)
+	return b.base + uint64(len(b.buf)-1)
 }
 
 // send queues ev. Non-terminal progress events (terminal=false) replace an
@@ -1360,21 +1445,19 @@ func (b *eventBus) send(ev Event, terminal bool) {
 		return
 	}
 	id := ev.Task.ID
-	p := b.pend[id]
+	n, pending := b.pend[id]
 	switch {
-	case !terminal && p != nil:
-		p.ev = ev
+	case !terminal && pending:
+		b.buf[n-b.base] = ev
 		return
 	case !terminal:
-		p = &pendingEvent{ev: ev}
-		b.pend[id] = p
-		b.buf = append(b.buf, p)
-	case p != nil && !ev.Removed:
-		p.ev = ev
+		b.pend[id] = b.push(ev)
+	case pending && !ev.Removed:
+		b.buf[n-b.base] = ev
 		delete(b.pend, id)
 	default:
 		delete(b.pend, id)
-		b.buf = append(b.buf, &pendingEvent{ev: ev})
+		b.push(ev)
 	}
 	b.cond.Signal()
 }
@@ -1383,14 +1466,17 @@ func (b *eventBus) subscribe(fn func(Event)) func() {
 	b.mu.Lock()
 	b.nextID++
 	id := b.nextID
-	b.subs = append(b.subs, subscriber{id, fn})
+	subs := make([]subscriber, len(b.subs), len(b.subs)+1)
+	copy(subs, b.subs)
+	b.subs = append(subs, subscriber{id, fn})
 	b.mu.Unlock()
 	return func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		for i, s := range b.subs {
 			if s.id == id {
-				b.subs = append(b.subs[:i:i], b.subs[i+1:]...)
+				subs := make([]subscriber, 0, len(b.subs)-1)
+				b.subs = append(append(subs, b.subs[:i]...), b.subs[i+1:]...)
 				return
 			}
 		}
@@ -1401,21 +1487,25 @@ func (b *eventBus) loop() {
 	defer close(b.done)
 	for {
 		b.mu.Lock()
-		for len(b.buf) == 0 && !b.closed {
+		for b.head == len(b.buf) && !b.closed {
 			b.cond.Wait()
 		}
-		if len(b.buf) == 0 {
+		if b.head == len(b.buf) {
 			b.mu.Unlock()
 			return
 		}
-		p := b.buf[0]
-		b.buf[0] = nil
-		b.buf = b.buf[1:]
-		if b.pend[p.ev.Task.ID] == p {
-			delete(b.pend, p.ev.Task.ID)
+		ev := b.buf[b.head]
+		b.buf[b.head] = Event{}
+		if n, ok := b.pend[ev.Task.ID]; ok && n == b.base+uint64(b.head) {
+			delete(b.pend, ev.Task.ID)
 		}
-		subs := append([]subscriber(nil), b.subs...)
-		ev := p.ev
+		if b.head++; b.head == len(b.buf) { // all delivered: start over in place
+			b.buf, b.base, b.head = b.buf[:0], b.base+uint64(b.head), 0
+			if cap(b.buf) > busKeepCap {
+				b.buf = nil // a backlog that large was a burst: do not keep its memory
+			}
+		}
+		subs := b.subs
 		b.mu.Unlock()
 		for _, s := range subs {
 			deliver(s.fn, ev)

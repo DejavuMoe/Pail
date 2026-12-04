@@ -34,6 +34,8 @@ type settingsForm struct {
 	logOn                            bool
 	recentOps                        string               // how many recent operations to keep
 	keepOps                          bool                 // keep them when another account is chosen
+	http2, softRender                bool                 // HTTP/2 with the services; drawing on the CPU
+	cmdLinked                        bool                 // macOS: the pail command is linked to this app
 	proxy                            proxyForm            // the Network section (proxy_view.go)
 	errs                             map[string]string    // by setting key: why the last edit was not saved
 	saved                            map[string]time.Time // by setting key: when it was last saved
@@ -102,6 +104,11 @@ func (a *app) loadSettingsForm() {
 	f.proxy = proxyFormOf(st.Proxy)
 	f.logOn = st.LogToFile
 	f.recentOps, f.keepOps = strconv.Itoa(st.RecentOps), st.KeepRecentOps
+	f.http2, f.softRender = !st.HTTP1Only, st.SoftwareRendering
+	if cmdLinkOffered() {
+		target, err := cmdLinkTarget()
+		f.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
+	}
 }
 
 // sfFail files why a setting was not saved, under its field.
@@ -230,6 +237,18 @@ func (a *app) setLogToFile(on bool) {
 // change of account, and saves the choice. It takes effect at the next change.
 func (a *app) setKeepRecentOps(on bool) {
 	a.applySetting("keepOps", func(st *core.Settings) { st.KeepRecentOps = on }, func() { a.sf.keepOps = a.svc.Settings().KeepRecentOps })
+}
+
+// setHTTP2 chooses whether requests use HTTP/2 where it is offered, and saves
+// the choice. The next request of each account connects anew.
+func (a *app) setHTTP2(on bool) {
+	a.applySetting("http2", func(st *core.Settings) { st.HTTP1Only = !on }, func() { a.sf.http2 = !a.svc.Settings().HTTP1Only })
+}
+
+// setSoftwareRendering chooses whether the window is drawn on the CPU, and
+// saves the choice. It takes effect when the app starts again.
+func (a *app) setSoftwareRendering(on bool) {
+	a.applySetting("softRender", func(st *core.Settings) { st.SoftwareRendering = on }, func() { a.sf.softRender = a.svc.Settings().SoftwareRendering })
 }
 
 // openLogDir shows the folder of the diagnostic log files in the file manager.
@@ -405,6 +424,23 @@ func (a *app) appearanceSection(c *ui.Context) {
 					on := a.tray.quitIdle
 					if switchControl(c, &on, locales.SettingsQuitIdle()).Changed() {
 						a.setQuitWhenIdle(on)
+					}
+				})
+			}
+			a.settingsRowHelp(c, locales.SettingsSoftwareRendering(), locales.SettingsSoftwareRenderingHelp(), f.errs["softRender"], func() {
+				a.savedMark(c, "softRender")
+				if switchControl(c, &f.softRender, locales.SettingsSoftwareRendering()).Changed() {
+					a.setSoftwareRendering(f.softRender)
+				}
+			})
+			if cmdLinkOffered() {
+				a.settingsRowHelp(c, locales.SettingsCommand(), locales.SettingsCommandHelp(), "", func() {
+					label := locales.SettingsCommandInstall()
+					if f.cmdLinked {
+						label = locales.SettingsCommandInstalled()
+					}
+					if secondaryButton(c, label, f.cmdLinked).Clicked() {
+						a.installCommand()
 					}
 				})
 			}

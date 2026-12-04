@@ -523,7 +523,7 @@ func (s *Service) TestAccount(ctx context.Context, a Account, sec *Secrets) erro
 			return classify(op, err)
 		}
 	}
-	c, err := storage.New(ctx, storageConfig(a, secrets, proxy))
+	c, err := storage.New(ctx, storageConfig(a, secrets, proxy, s.Settings().HTTP1Only))
 	if err != nil {
 		return classify(op, err)
 	}

@@ -84,6 +84,15 @@ type Settings struct {
 	// its header (the row of an open tool stays). The zero value shows the
 	// group, so settings saved before it existed show it too.
 	CollapseTools bool `json:"collapseTools,omitempty"`
+	// HTTP1Only keeps the requests of every account on HTTP/1.1. The zero value
+	// uses HTTP/2 where an endpoint offers it. Changing it drops the cached
+	// clients, so the next request connects anew; the command line reads the
+	// same setting.
+	HTTP1Only bool `json:"http1Only,omitempty"`
+	// SoftwareRendering makes the desktop app draw its window on the CPU
+	// instead of the graphics card, which takes less memory and avoids
+	// graphics driver problems. It applies when the app starts.
+	SoftwareRendering bool `json:"softwareRendering,omitempty"`
 	// Updates is when the desktop app looks for a newer Pail by itself and
 	// where updates come from. The zero value never looks by itself and uses
 	// GitHub. Its LastCheck changes only with SetUpdateCheck; SaveSettings keeps

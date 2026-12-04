@@ -4,6 +4,28 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] - 2026-12-05
+
+### Added
+
+- Windows has an installer, `Pail-v<version>-windows-<arch>-setup.exe`. It needs no administrator rights: it installs Pail for your user, adds it to the Start menu and to **Settings › Apps**, puts the `pail` command on your `PATH`, and makes Pail open `pail://` setup links. Uninstalling removes all of that and keeps your accounts and settings. An installed copy still updates itself.
+- macOS has a disk image, `Pail-v<version>-darwin-<arch>.dmg`: open it and drag Pail to Applications. On macOS, **Settings › Appearance › pail command** adds the `pail` command to `/usr/local/bin`.
+- Linux has `.deb` and `.rpm` packages. They install Pail for every user in `/opt/pail`, with `pail` and `pail-desktop` in `/usr/bin`, and your package manager removes it. A copy installed from a package does not update itself; install the newer package.
+- Linux has `Pail-v<version>-linux-<arch>-cli.tar.gz` with the command-line tool alone, a static program for servers and containers that also runs on Alpine Linux. It does not update itself; `pail update --check` says when a newer version is out.
+- **Settings › Network › Use HTTP/2**, on by default. Turn it off if requests fail or stall through a proxy or with a service whose HTTP/2 misbehaves. On the command line: `pail settings set http2 off`.
+- **Settings › Appearance › Software rendering** draws the window without the graphics card. Pail then uses less memory and avoids graphics driver problems; large windows can scroll less smoothly. It takes effect the next time Pail starts. On the command line: `pail settings set software-rendering on`.
+
+### Changed
+
+- The desktop app and `pail` are now one program, and `pail` starts it in command-line mode. The downloads and the installed files are about a third smaller. Keep `pail` and `pail-desktop` in the same folder; an update replaces both, as before.
+- Listing a folder or a bucket with many objects takes less time and memory, in the app and in `pail ls`.
+- Folder sizes are calculated faster for a folder with several large sub-folders: the sub-folders are listed at the same time, as many as **Bulk workers per task**, up to 8.
+- Uploads to services that use HTTP/2 are faster, most of all on connections with high latency.
+- Uploading a folder with `pail` takes about half the time when it holds many small files, and less memory.
+- Downloads use about half the processor time.
+- The preview of a sync job that downloads many files appears in a fraction of the time.
+- The transfer list and the diagnostic log slow Pail down less while thousands of tasks run.
+
 ## [0.7.6] - 2026-12-03
 
 ### Changed

@@ -7,6 +7,8 @@ import (
 	"os"
 )
 
+const reparsePoints = false
+
 func isReparsePoint(fs.FileInfo) bool { return false }
 
 // SyncDir flushes the directory entry to disk, best effort.

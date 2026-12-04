@@ -166,7 +166,7 @@ func TestDocsPageStructure(t *testing.T) {
 		}
 	}
 	// Tables are wrapped, labelled and use column headers.
-	if page := get("docs/install"); !strings.Contains(page, `<div class="table-wrap" role="group" aria-label="Table: Choose an archive" tabindex="0"><table>`) ||
+	if page := get("docs/install"); !strings.Contains(page, `<div class="table-wrap" role="group" aria-label="Table: Choose a download" tabindex="0"><table>`) ||
 		!strings.Contains(page, `<th scope="col">System</th>`) {
 		t.Error("install table is not wrapped and labelled")
 	}

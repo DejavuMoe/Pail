@@ -54,12 +54,14 @@ func (s *Service) RunSync(p SyncPreview) (string, error) {
 	up := job.Direction == syUp
 	prefix := job.Remote.Prefix
 	var ups, downs, dels []SyncAction
+	var upLocal []string // the local path of each upload, as validated
 	for _, a := range p.Actions {
 		if a.Op == "skip" {
 			continue
 		}
+		local := ""
 		if !up || a.Op != "delete" {
-			if _, err := safepath.Join(job.LocalDir, a.Path); err != nil {
+			if local, err = safepath.Join(job.LocalDir, a.Path); err != nil {
 				return "", invalid(op, "action %q: %v", a.Path, err)
 			}
 		}
@@ -74,7 +76,7 @@ func (s *Service) RunSync(p SyncPreview) (string, error) {
 			if len(a.Key) > maxKeyBytes || a.LocalSize < 0 {
 				return "", invalid(op, "upload action %q is malformed", a.Path)
 			}
-			ups = append(ups, a)
+			ups, upLocal = append(ups, a), append(upLocal, local)
 		case "download":
 			if up {
 				return "", invalid(op, "download action %q in an upload job", a.Path)
@@ -109,8 +111,8 @@ func (s *Service) RunSync(p SyncPreview) (string, error) {
 		spec.Info, info = info, nil
 		return spec
 	}
-	for _, a := range ups {
-		local, _ := safepath.Join(job.LocalDir, a.Path) // validated above
+	for i, a := range ups {
+		local := upLocal[i]
 		meta := map[string]string{syMetaSize: strconv.FormatInt(a.LocalSize, 10)}
 		if a.SHA256 != "" {
 			meta[syMetaSHA] = a.SHA256

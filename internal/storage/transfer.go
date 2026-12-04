@@ -8,6 +8,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	tm "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
@@ -103,20 +104,138 @@ var errRangeIgnored = errors.New("the service ignored the Range header")
 
 // rangeCheckClient stops a ranged download at the first response that carries
 // more bytes than the range asked for. Without it the SDK writes the first part
-// from that response, hits the end of its buffer and reports a bare EOF.
+// from that response, hits the end of its buffer and reports a bare EOF. The
+// bodies it hands out are gathered (see gatherBody).
 type rangeCheckClient struct{ *s3.Client }
 
 func (r rangeCheckClient) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	out, err := r.Client.GetObject(ctx, in, opts...)
-	if err != nil || in.Range == nil || out.ContentRange != nil || out.ContentLength == nil {
+	if err != nil {
 		return out, err
 	}
-	var start, end int64
-	if _, e := fmt.Sscanf(*in.Range, "bytes=%d-%d", &start, &end); e != nil || *out.ContentLength <= end-start+1 {
-		return out, err
+	if in.Range != nil && out.ContentRange == nil && out.ContentLength != nil {
+		var start, end int64
+		if _, e := fmt.Sscanf(*in.Range, "bytes=%d-%d", &start, &end); e == nil && *out.ContentLength > end-start+1 {
+			out.Body.Close()
+			return nil, errRangeIgnored
+		}
 	}
-	out.Body.Close()
-	return nil, errRangeIgnored
+	out.Body = gatherBody{out.Body}
+	return out, nil
+}
+
+// downloadGather is how many bytes of a response body are collected before
+// they are written to the destination. A read returns what one TCP segment or
+// TLS record brought (16 to 32 KiB at most), and writing each of them
+// separately costs a system call, a progress report and a pass through the
+// file system per read: over loopback that is 40 to 60% of the CPU time of a
+// download.
+const downloadGather = 256 << 10
+
+// downloadFlushAfter bounds how long collected bytes wait for more: on a slow
+// or throttled connection every read is written (and reported as progress)
+// about as soon as before. Only a read that blocks holds back what was
+// collected before it, less than downloadGather bytes per range.
+var downloadFlushAfter = 100 * time.Millisecond
+
+// gatherBuffers lends the buffers. It keeps at most gatherKeep idle ones and
+// frees them once no download has returned one for gatherIdle, so a finished
+// transfer leaves nothing behind (a sync.Pool would hold one buffer per
+// processor while transfers run).
+var gatherBuffers bufferPool
+
+const (
+	gatherKeep = 8
+	gatherIdle = 10 * time.Second
+)
+
+type bufferPool struct {
+	mu    sync.Mutex
+	free  [][]byte
+	timer *time.Timer
+}
+
+func (p *bufferPool) get() []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if n := len(p.free); n > 0 {
+		b := p.free[n-1]
+		p.free[n-1] = nil
+		p.free = p.free[:n-1]
+		return b
+	}
+	return make([]byte, downloadGather)
+}
+
+func (p *bufferPool) put(b []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.free) < gatherKeep {
+		p.free = append(p.free, b)
+	}
+	if p.timer == nil {
+		p.timer = time.AfterFunc(gatherIdle, p.drop)
+	} else {
+		p.timer.Reset(gatherIdle)
+	}
+}
+
+func (p *bufferPool) drop() {
+	p.mu.Lock()
+	p.free = nil
+	p.mu.Unlock()
+}
+
+// gatherBody is a response body that io.Copy drains in large writes: the
+// transfer manager copies every range with io.Copy, which prefers the
+// source's WriteTo over its own 32 KiB buffer.
+type gatherBody struct{ io.ReadCloser }
+
+func (b gatherBody) WriteTo(w io.Writer) (int64, error) {
+	buf := gatherBuffers.get()
+	defer gatherBuffers.put(buf)
+	var total int64
+	for {
+		n, rerr := b.fill(buf)
+		if n > 0 {
+			m, werr := w.Write(buf[:n])
+			total += int64(m)
+			if werr != nil {
+				return total, werr
+			}
+			if m != n {
+				return total, io.ErrShortWrite
+			}
+		}
+		if rerr == io.EOF {
+			return total, nil
+		}
+		if rerr != nil {
+			return total, rerr
+		}
+	}
+}
+
+// fill reads until buf is full, the body ends or fails, or the bytes read so
+// far have waited downloadFlushAfter.
+func (b gatherBody) fill(buf []byte) (n int, err error) {
+	var first time.Time
+	for n < len(buf) {
+		m, err := b.Read(buf[n:])
+		n += m
+		if err != nil {
+			return n, err
+		}
+		if m == 0 || n == len(buf) {
+			continue
+		}
+		if now := time.Now(); first.IsZero() {
+			first = now
+		} else if now.Sub(first) >= downloadFlushAfter {
+			break
+		}
+	}
+	return n, nil
 }
 
 // Download fetches an object into w with ranged parallel GETs. Progress is O(1)
@@ -195,7 +314,7 @@ func (c *Client) downloadWhole(ctx context.Context, in *s3.GetObjectInput, w io.
 		return 0, err
 	}
 	defer out.Body.Close()
-	n, err := io.Copy(io.NewOffsetWriter(w, 0), out.Body)
+	n, err := gatherBody{out.Body}.WriteTo(io.NewOffsetWriter(w, 0))
 	if err == nil && out.ContentLength != nil && n != *out.ContentLength {
 		err = io.ErrUnexpectedEOF
 	}

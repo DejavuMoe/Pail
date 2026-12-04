@@ -680,6 +680,11 @@ section { position: relative; }
 .dl:hover .ic { color: var(--text); }
 .is-mine .dl-usual { border-color: color-mix(in srgb, var(--s2) 55%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--s2) 12%, transparent); }
 /* Under the Mac buttons, in their column: the code starts where their labels do (1px border + 16px). */
+/* The other files of a system, under its buttons: text links, a format a line. */
+.dl-alt { grid-column: 2; display: grid; gap: 6px; padding: 2px 17px 0; color: var(--text-2); font-size: 0.8125rem; line-height: 1.5; }
+.dl-alt p { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0; }
+.dl-alt a { color: var(--text); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
+.dl-alt a:hover { text-decoration-color: currentColor; }
 .dl-cmd { grid-column: 2; margin-top: 4px; }
 .dl-cmd p { margin: 0 0 8px; color: var(--text); font-size: 0.875rem; font-weight: 550; line-height: 1.5; }
 .dl-cmd pre.code { padding: 12px 96px 12px 16px; }
@@ -688,6 +693,7 @@ section { position: relative; }
 @media (max-width: 760px) {
   .dl-os { grid-template-columns: minmax(0, 1fr); }
   .dl-cmd { grid-column: 1; }
+  .dl-alt { grid-column: 1; }
   .dl { grid-template-columns: 96px minmax(0, 1fr) 18px; }
 }
 .verify { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 24px 48px; align-items: center; margin-top: clamp(48px, 6vw, 72px); }

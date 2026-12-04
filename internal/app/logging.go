@@ -8,6 +8,11 @@ package app
 // touch the disk: when the channel is full the record is dropped and counted,
 // so a slow disk can neither stall the UI nor task progress.
 //
+// The writer goroutine hands the file whatever the channel holds in one write
+// and flushes as soon as the channel is empty, so a record is in the file as
+// soon as the writer has caught up with it; a burst costs one system call per
+// logFlushBytes, not one per record.
+//
 // Operation errors are logged from classify, which has no Service; they are
 // broadcast to every Service that currently has logging enabled (an
 // application has exactly one).
@@ -39,6 +44,7 @@ const (
 	logMaxBytes   = 5 << 20
 	logKeepFiles  = 3
 	logQueueLen   = 1024
+	logFlushBytes = 32 << 10 // the writer hands the file at most this much at once
 	logCloseWait  = 3 * time.Second
 	logMaxMessage = 300
 	redacted      = "[REDACTED]"
@@ -79,19 +85,88 @@ func lgAddSecret(v string) {
 	lgSecretVals.list = append(lgSecretVals.list, v)
 }
 
+// lgFoldAt reports whether lit, which is lower case, may start at s[i] in any
+// letter case. It never misses a match (a control character can pass for a
+// digit or a "-", which only costs the caller a regular expression).
+func lgFoldAt(s string, i int, lit string) bool {
+	if len(s)-i < len(lit) {
+		return false
+	}
+	for j := 1; j < len(lit); j++ { // the caller matched lit[0]
+		if s[i+j]|0x20 != lit[j] {
+			return false
+		}
+	}
+	return true
+}
+
+// lgSuspects reports which of the three expressions can match in s at all:
+// each needs a literal (reURL "://", reAuth "authorization" or
+// "aws4-hmac-sha256", reLabel the start of one of its labels followed
+// somewhere by ":" or "="), and looking for those in one pass is some hundred
+// times cheaper than running the case-insensitive expressions over a line
+// that has none of them, which is nearly every line. It errs on the side of
+// running an expression: the long s and the Kelvin sign, which fold to "s"
+// and "k" under (?i), turn all three on.
+func lgSuspects(s string) (url, auth, label bool) {
+	first := -1 // where the first label literal starts
+	for i := 0; i < len(s); i++ {
+		hit := false
+		switch s[i] | 0x20 {
+		case ':':
+			url = url || strings.HasPrefix(s[i:], "://")
+		case 'a':
+			auth = auth || lgFoldAt(s, i, "authorization") || lgFoldAt(s, i, "aws4-hmac-sha256")
+		case 'x':
+			hit = lgFoldAt(s, i, "x-amz-")
+		case 's':
+			hit = lgFoldAt(s, i, "secret") || lgFoldAt(s, i, "signature") || lgFoldAt(s, i, "ssec") || lgFoldAt(s, i, "sse-c")
+		case 't':
+			hit = lgFoldAt(s, i, "token")
+		case 'c':
+			hit = lgFoldAt(s, i, "customer") || lgFoldAt(s, i, "credential")
+		case 'p':
+			hit = lgFoldAt(s, i, "passw") || lgFoldAt(s, i, "pwd")
+		case 0xc5 | 0x20, 0xe2: // U+017F is c5 bf, U+212A is e2 84 aa
+			if strings.HasPrefix(s[i:], "\u017f") || strings.HasPrefix(s[i:], "\u212a") {
+				return true, true, true
+			}
+		}
+		if hit && first < 0 {
+			first = i
+		}
+	}
+	label = first >= 0 && strings.ContainsAny(s[first:], ":=")
+	return url, auth, label
+}
+
 // redact is the single string scrubber.
 func redact(s string) string {
 	if s == "" {
 		return s
 	}
-	s = reURL.ReplaceAllString(s, "$1")
-	s = reAuth.ReplaceAllStringFunc(s, func(m string) string {
-		if i := strings.IndexAny(m, ":="); i >= 0 && strings.HasPrefix(strings.ToLower(m), "authorization") {
-			return m[:i+1] + " " + redacted
+	// An expression that changed s runs the ones after it whatever lgSuspects
+	// said: it looked at the text before the change.
+	url, auth, label := lgSuspects(s)
+	if url {
+		if r := reURL.ReplaceAllString(s, "$1"); r != s {
+			s, auth, label = r, true, true
 		}
-		return "Authorization: " + redacted
-	})
-	s = reLabel.ReplaceAllString(s, "${1}${2}"+redacted)
+	}
+	if auth {
+		r := reAuth.ReplaceAllStringFunc(s, func(m string) string {
+			if i := strings.IndexAny(m, ":="); i >= 0 && strings.HasPrefix(strings.ToLower(m), "authorization") {
+				return m[:i+1] + " " + redacted
+			}
+			return "Authorization: " + redacted
+		})
+		if r != s {
+			s, label = r, true
+		}
+	}
+	if label {
+		s = reLabel.ReplaceAllString(s, "${1}${2}"+redacted)
+	}
 	lgSecretVals.RLock()
 	for _, v := range lgSecretVals.list {
 		if strings.Contains(s, v) {
@@ -148,12 +223,17 @@ func redactAttr(_ []string, a slog.Attr) slog.Attr {
 
 // ---- rotating file -----------------------------------------------------------
 
+// lgRotator is the log file. It collects what it is given and writes it at
+// Flush, at Close, before it rotates and when logFlushBytes have gathered;
+// size counts the collected bytes too, so a file rotates at the same record
+// as if each had been written on its own.
 type lgRotator struct {
 	path string
 	max  int64
 	keep int
 	f    *os.File
 	size int64
+	buf  []byte
 }
 
 func (r *lgRotator) open() error {
@@ -182,6 +262,7 @@ func (r *lgRotator) rotName(n int) string {
 
 func (r *lgRotator) rotate() error {
 	if r.f != nil {
+		r.Flush()
 		r.f.Close()
 		r.f = nil
 	}
@@ -208,16 +289,32 @@ func (r *lgRotator) Write(p []byte) (int, error) {
 			return 0, err
 		}
 	}
-	n, err := r.f.Write(p)
-	r.size += int64(n)
-	return n, err
+	r.buf = append(r.buf, p...)
+	r.size += int64(len(p))
+	if len(r.buf) >= logFlushBytes {
+		return len(p), r.Flush()
+	}
+	return len(p), nil
+}
+
+// Flush writes what Write collected.
+func (r *lgRotator) Flush() error {
+	if r.f == nil || len(r.buf) == 0 {
+		return nil
+	}
+	_, err := r.f.Write(r.buf)
+	r.buf = r.buf[:0]
+	return err
 }
 
 func (r *lgRotator) Close() error {
 	if r.f == nil {
 		return nil
 	}
-	err := r.f.Close()
+	err := r.Flush()
+	if e := r.f.Close(); err == nil {
+		err = e
+	}
 	r.f = nil
 	return err
 }
@@ -272,9 +369,13 @@ func (k *lgSink) loop() {
 			reported = d
 		}
 	}
+	fl, _ := k.w.(interface{ Flush() error })
 	for b := range k.ch {
 		notice()
 		k.w.Write(b)
+		if fl != nil && len(k.ch) == 0 {
+			fl.Flush() // caught up: nothing waits in memory for the next record
+		}
 	}
 	notice()
 	if c, ok := k.w.(io.Closer); ok {
@@ -341,6 +442,14 @@ func (h *lgHolder) set(k *lgSink) *lgSink {
 func (h *lgHolder) emit(level slog.Level, msg string, args []any) {
 	if k := h.p.Load(); k != nil {
 		k.log.Log(context.Background(), level, msg, args...)
+	}
+}
+
+// emitAttrs is emit for the records of the task queue, one or two per task:
+// typed attributes are not boxed one by one as the values of args are.
+func (h *lgHolder) emitAttrs(level slog.Level, msg string, attrs ...slog.Attr) {
+	if k := h.p.Load(); k != nil {
+		k.log.LogAttrs(context.Background(), level, msg, attrs...)
 	}
 }
 
@@ -508,26 +617,29 @@ func (s *Service) lgTaskDone(t *task) {
 		return
 	}
 	a := lgTaskAttrs(t.snapshot())
-	if t.err != nil || t.pub.Err != "" {
-		if t.err != nil {
-			a = append(a, lgErrFields(t.err)...)
-		} else {
-			a = append(a, "error", t.pub.Err)
+	if t.err != nil {
+		f := lgErrFields(t.err) // key, value, key, value ...
+		for i := 0; i+1 < len(f); i += 2 {
+			a = append(a, slog.Any(f[i].(string), f[i+1]))
 		}
+	} else if t.pub.Err != "" {
+		a = append(a, slog.String("error", t.pub.Err))
 	}
 	level := slog.LevelInfo
 	if t.pub.Status == StatusFailed || t.pub.Status == StatusPartiallyFailed {
 		level = slog.LevelWarn
 	}
-	s.lg.emit(level, "task finished", a)
+	s.lg.emitAttrs(level, "task finished", a...)
 }
 
 // lgTaskAttrs describes a task in a log record.
-func lgTaskAttrs(t Task) []any {
-	a := []any{"task", t.ID, "kind", t.Kind.String(), "title", t.Title, "status", t.Status.String(),
-		"bytes", t.BytesDone, "bytes_total", t.BytesTotal, "items", t.Items, "items_done", t.ItemsDone, "items_failed", t.ItemsFailed}
+func lgTaskAttrs(t Task) []slog.Attr {
+	a := make([]slog.Attr, 0, 16)
+	a = append(a, slog.String("task", t.ID), slog.String("kind", t.Kind.String()), slog.String("title", t.Title),
+		slog.String("status", t.Status.String()), slog.Int64("bytes", t.BytesDone), slog.Int64("bytes_total", t.BytesTotal),
+		slog.Int("items", t.Items), slog.Int("items_done", t.ItemsDone), slog.Int("items_failed", t.ItemsFailed))
 	if !t.Started.IsZero() && !t.Finished.IsZero() {
-		a = append(a, "duration", t.Finished.Sub(t.Started).Round(time.Millisecond).String())
+		a = append(a, slog.String("duration", t.Finished.Sub(t.Started).Round(time.Millisecond).String()))
 	}
 	return a
 }

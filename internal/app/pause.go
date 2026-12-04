@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 )
 
@@ -247,15 +246,14 @@ func (s *Service) PauseAll() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	var ts []*task
-	for _, t := range q.tasks {
-		if canPause(t.spec) && (t.pub.Status == StatusQueued || t.pub.Status == StatusRunning) {
+	for _, t := range q.order { // submission order
+		if !t.removed && canPause(t.spec) && (t.pub.Status == StatusQueued || t.pub.Status == StatusRunning) {
 			if t.pub.GroupID != "" {
 				q.pausedGroups[t.pub.GroupID] = struct{}{}
 			}
 			ts = append(ts, t)
 		}
 	}
-	sort.Slice(ts, func(i, j int) bool { return ts[i].seq < ts[j].seq })
 	s.unqueueWhereLocked(func(t *task) bool { return canPause(t.spec) })
 	for _, t := range ts {
 		s.pauseLocked(t)
@@ -271,18 +269,11 @@ func (s *Service) ResumeAll() {
 		return
 	}
 	clear(q.pausedGroups)
-	ts := make([]*task, 0, len(q.tasks))
-	for _, t := range q.tasks {
+	for _, t := range q.order { // submission order
 		if t.pausing {
 			t.resumeAfter = true
 		}
-		if t.pub.Status == StatusPaused {
-			ts = append(ts, t)
-		}
-	}
-	sort.Slice(ts, func(i, j int) bool { return ts[i].seq < ts[j].seq })
-	for _, t := range ts {
-		s.resumeLocked(t)
+		s.resumeLocked(t) // only a paused task
 	}
 	s.dispatchLocked()
 }
@@ -297,12 +288,7 @@ func (s *Service) SaveTransfers() error {
 	q.mu.Lock()
 	byGroup := map[string]*savedTransferG{}
 	var order []string
-	ts := make([]*task, 0, len(q.tasks))
-	for _, t := range q.tasks {
-		ts = append(ts, t)
-	}
-	sort.Slice(ts, func(i, j int) bool { return ts[i].seq < ts[j].seq })
-	for _, t := range ts {
+	for _, t := range q.order { // submission order
 		st := t.pub.Status
 		if st != StatusQueued && st != StatusRunning && st != StatusPaused {
 			continue

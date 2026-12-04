@@ -52,6 +52,26 @@ type trView struct {
 	// pausable and paused say whether "Pause all" and "Resume all" do anything.
 	pausable, paused bool
 	progress         mygo.ProgressBar
+
+	// units is rebuildTransfers' own: the list it sorts, kept for the next
+	// rebuild like the lists of finished, which are filled in place: a frame
+	// copies what it draws of them. It draws active as it is, and a button of
+	// one of its rows may cause a rebuild while it does, so a rebuild fills
+	// spare, the list active was before the last one, and leaves the list on
+	// screen alone.
+	units []trUnit
+	spare []trRow
+}
+
+// trUnit is what the Active tab is sorted by: a task that stands alone, or a
+// group with its members under it. It names its task or group by position, so
+// that sorting many of them moves no task around.
+type trUnit struct {
+	rank    int
+	created time.Time
+	seq     int
+	ti      int // index in a.tasks, -1 for a group
+	gi      int // index in groups, -1 for a task
 }
 
 // isScanTask reports whether t is the scan of a folder transfer: a task that
@@ -121,14 +141,7 @@ func (a *app) rebuildTransfers() {
 		}
 	}
 	members := make([][]Task, len(groups))
-	type unit struct {
-		rank    int
-		created time.Time
-		seq     int
-		row     trRow
-		gi      int // index in groups, -1 for a task
-	}
-	var units []unit
+	units := v.units[:0]
 	v.n, v.up, v.down = [3]int{}, 0, 0
 	v.pausable, v.paused = false, false
 	for i, t := range a.tasks {
@@ -164,7 +177,7 @@ func (a *app) rebuildTransfers() {
 			continue
 		}
 		v.n[0]++
-		units = append(units, unit{rank: statusRank(t.Status), created: t.Created, seq: i, row: trRow{kind: trTask, t: t}, gi: -1})
+		units = append(units, trUnit{rank: statusRank(t.Status), created: t.Created, seq: i, ti: i, gi: -1})
 	}
 	for _, gi := range rowOf {
 		g := groups[gi]
@@ -181,9 +194,9 @@ func (a *app) rebuildTransfers() {
 		if g.Pausable {
 			v.pausable = true
 		}
-		units = append(units, unit{rank: groupRank(g), created: g.Created, seq: len(a.tasks) + gi, row: trRow{kind: trGroup, g: g}, gi: gi})
+		units = append(units, trUnit{rank: groupRank(g), created: g.Created, seq: len(a.tasks) + gi, ti: -1, gi: gi})
 	}
-	slices.SortFunc(units, func(x, y unit) int {
+	slices.SortFunc(units, func(x, y trUnit) int {
 		switch {
 		case x.rank != y.rank:
 			return x.rank - y.rank
@@ -192,35 +205,52 @@ func (a *app) rebuildTransfers() {
 		}
 		return x.seq - y.seq
 	})
-	rows := make([]trRow, 0, len(units))
+	// Only the rows that are shown are made; the rest is counted.
+	rows, more := v.spare[:0], 0
 	for _, u := range units {
-		rows = append(rows, u.row)
-		if u.gi < 0 {
+		if len(rows) >= maxTaskRows && u.gi < 0 {
+			more++
 			continue
 		}
+		add := func(r trRow) {
+			if len(rows) < maxTaskRows {
+				rows = append(rows, r)
+			} else {
+				more++
+			}
+		}
+		if u.gi < 0 {
+			add(trRow{kind: trTask, t: a.tasks[u.ti]})
+			continue
+		}
+		g := groups[u.gi]
+		add(trRow{kind: trGroup, g: g})
 		// A group paused as a whole says how many files wait in one line: its
 		// own button resumes them, and a row each would bury the other groups.
-		g := u.row.g
 		for _, t := range members[u.gi] {
 			if g.Paused && t.Status == core.StatusPaused && t.Kind != core.KindOther {
 				continue
 			}
-			rows = append(rows, trRow{kind: trTask, t: t, member: true})
+			add(trRow{kind: trTask, t: t, member: true})
 		}
 		if g.Paused && g.FilesPaused > 0 {
-			rows = append(rows, trRow{kind: trPaused, g: g, n: g.FilesPaused, member: true})
+			add(trRow{kind: trPaused, g: g, n: g.FilesPaused, member: true})
 		}
 		if g.FilesQueued > 0 {
-			rows = append(rows, trRow{kind: trQueued, g: g, n: g.FilesQueued, member: true})
+			add(trRow{kind: trQueued, g: g, n: g.FilesQueued, member: true})
 		}
 	}
-	v.active, v.activeMore = rows, 0
-	if len(rows) > maxTaskRows {
-		v.active, v.activeMore = rows[:maxTaskRows], len(rows)-maxTaskRows
-	}
+	clear(rows[len(rows):cap(rows)]) // rows of an earlier rebuild that are gone
+	v.active, v.spare, v.activeMore = rows, v.active, more
+	clear(units[len(units):cap(units)])
+	v.units = units
 	// Completed and failed: newest first. A scan that succeeded says nothing
 	// the group's files do not say better, so it is neither listed nor counted.
-	v.finished, v.finishedMore = [2][]Task{}, [2]int{}
+	for i := range v.finished {
+		l := v.finished[i]
+		clear(l)
+		v.finished[i], v.finishedMore[i] = l[:0], 0
+	}
 	for i := len(a.tasks) - 1; i >= 0; i-- {
 		t := a.tasks[i]
 		tab := taskGroup(t)

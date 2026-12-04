@@ -9220,6 +9220,116 @@ func (msgs Messages) SettingsQuitIdleHelp() string {
 	return Catalog.Format(msgs.locale, "settingsQuitIdleHelp", nil)
 }
 
+// SettingsHttp2 says "Use HTTP/2"
+// in the language the app shows.
+func SettingsHttp2() string { return In(i18n.Locale()).SettingsHttp2() }
+
+// SettingsHttp2 says "Use HTTP/2"
+// in the language of msgs.
+func (msgs Messages) SettingsHttp2() string {
+	return Catalog.Format(msgs.locale, "settingsHttp2", nil)
+}
+
+// SettingsHttp2Help says "Uses HTTP/2 with services that offer it. Turn it off if requests fail or stall through a proxy or a service whose HTT…"
+// in the language the app shows.
+func SettingsHttp2Help() string { return In(i18n.Locale()).SettingsHttp2Help() }
+
+// SettingsHttp2Help says "Uses HTTP/2 with services that offer it. Turn it off if requests fail or stall through a proxy or a service whose HTT…"
+// in the language of msgs.
+func (msgs Messages) SettingsHttp2Help() string {
+	return Catalog.Format(msgs.locale, "settingsHttp2Help", nil)
+}
+
+// SettingsSoftwareRendering says "Software rendering"
+// in the language the app shows.
+func SettingsSoftwareRendering() string { return In(i18n.Locale()).SettingsSoftwareRendering() }
+
+// SettingsSoftwareRendering says "Software rendering"
+// in the language of msgs.
+func (msgs Messages) SettingsSoftwareRendering() string {
+	return Catalog.Format(msgs.locale, "settingsSoftwareRendering", nil)
+}
+
+// SettingsSoftwareRenderingHelp says "Draws the window on the processor instead of the graphics card. Pail then uses less memory and avoids graphics driver…"
+// in the language the app shows.
+func SettingsSoftwareRenderingHelp() string { return In(i18n.Locale()).SettingsSoftwareRenderingHelp() }
+
+// SettingsSoftwareRenderingHelp says "Draws the window on the processor instead of the graphics card. Pail then uses less memory and avoids graphics driver…"
+// in the language of msgs.
+func (msgs Messages) SettingsSoftwareRenderingHelp() string {
+	return Catalog.Format(msgs.locale, "settingsSoftwareRenderingHelp", nil)
+}
+
+// SettingsCommand says "pail command"
+// in the language the app shows.
+func SettingsCommand() string { return In(i18n.Locale()).SettingsCommand() }
+
+// SettingsCommand says "pail command"
+// in the language of msgs.
+func (msgs Messages) SettingsCommand() string {
+	return Catalog.Format(msgs.locale, "settingsCommand", nil)
+}
+
+// SettingsCommandDone says "The pail command is installed: {path}"
+// in the language the app shows.
+func SettingsCommandDone(path string) string { return In(i18n.Locale()).SettingsCommandDone(path) }
+
+// SettingsCommandDone says "The pail command is installed: {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandDone(path string) string {
+	return Catalog.Format(msgs.locale, "settingsCommandDone", map[string]any{"path": path})
+}
+
+// SettingsCommandFail says "Could not install the pail command: {detail}"
+// in the language the app shows.
+func SettingsCommandFail(detail string) string { return In(i18n.Locale()).SettingsCommandFail(detail) }
+
+// SettingsCommandFail says "Could not install the pail command: {detail}"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandFail(detail string) string {
+	return Catalog.Format(msgs.locale, "settingsCommandFail", map[string]any{"detail": detail})
+}
+
+// SettingsCommandHelp says "Adds the pail command to /usr/local/bin, so that you can run it in Terminal. macOS may ask for your password. Do it a…"
+// in the language the app shows.
+func SettingsCommandHelp() string { return In(i18n.Locale()).SettingsCommandHelp() }
+
+// SettingsCommandHelp says "Adds the pail command to /usr/local/bin, so that you can run it in Terminal. macOS may ask for your password. Do it a…"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandHelp() string {
+	return Catalog.Format(msgs.locale, "settingsCommandHelp", nil)
+}
+
+// SettingsCommandInstall says "Install"
+// in the language the app shows.
+func SettingsCommandInstall() string { return In(i18n.Locale()).SettingsCommandInstall() }
+
+// SettingsCommandInstall says "Install"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandInstall() string {
+	return Catalog.Format(msgs.locale, "settingsCommandInstall", nil)
+}
+
+// SettingsCommandInstalled says "Installed"
+// in the language the app shows.
+func SettingsCommandInstalled() string { return In(i18n.Locale()).SettingsCommandInstalled() }
+
+// SettingsCommandInstalled says "Installed"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandInstalled() string {
+	return Catalog.Format(msgs.locale, "settingsCommandInstalled", nil)
+}
+
+// SettingsCommandMoveFirst says "Move Pail to the Applications folder first, then open it from there"
+// in the language the app shows.
+func SettingsCommandMoveFirst() string { return In(i18n.Locale()).SettingsCommandMoveFirst() }
+
+// SettingsCommandMoveFirst says "Move Pail to the Applications folder first, then open it from there"
+// in the language of msgs.
+func (msgs Messages) SettingsCommandMoveFirst() string {
+	return Catalog.Format(msgs.locale, "settingsCommandMoveFirst", nil)
+}
+
 // SettingsLog says "Write diagnostic log"
 // in the language the app shows.
 func SettingsLog() string { return In(i18n.Locale()).SettingsLog() }
