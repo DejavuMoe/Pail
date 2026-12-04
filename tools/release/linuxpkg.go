@@ -122,7 +122,7 @@ Architecture: %s
 Maintainer: %s
 Installed-Size: %d
 Depends: libgtk-3-0t64 | libgtk-3-0
-Recommends: libayatana-appindicator3-1
+Recommends: libayatana-appindicator3-1, ca-certificates
 Section: net
 Priority: optional
 Homepage: %s
@@ -211,6 +211,7 @@ URL: ` + pkgHomepage + `
 AutoReqProv: no
 Requires: libgtk-3.so.0()(64bit)
 Recommends: libayatana-appindicator3.so.1()(64bit)
+Recommends: ca-certificates
 
 %description
 ` + pkgDescription + `
