@@ -40,6 +40,7 @@ import (
 	"time"
 
 	"github.com/DejavuMoe/Pail/internal/rules"
+	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
 // Service is the application facade. Create it with New; it is safe for
@@ -49,19 +50,20 @@ type Service struct {
 	// kr is what the package reads and writes secrets through: a secretStore
 	// that forwards to osKr (the OS keychain) or vlt (the encrypted vault)
 	// according to Settings.SecretBackend. See secretbackend.go.
-	kr   Keyring
-	osKr Keyring
-	vlt  *vault
-	now  func() time.Time
+	kr             Keyring
+	osKr           Keyring
+	vlt            *vault
+	now            func() time.Time
+	awsConfigStamp storage.SharedConfigStampCache
 
 	// backendMu is held shared around every backend call and exclusively only
 	// while the setting that selects the backend changes.
-	backendMu sync.RWMutex
-	// vaultLast is the UnixNano of the last vault activity (0 = locked);
-	// vaultStop ends the idle watcher goroutine.
-	vaultLast     atomic.Int64
-	vaultStop     chan struct{}
-	vaultStopOnce sync.Once
+	backendMu      sync.RWMutex
+	vaultLast      atomic.Int64 // UnixNano of last vault activity (0 = locked)
+	vaultWatchOnce sync.Once
+	vaultChanged   chan struct{}
+	vaultStop      chan struct{}
+	vaultStopOnce  sync.Once
 
 	// Writer locks; see the package comment.
 	acctMu, refMu, wmu sync.Mutex
@@ -120,6 +122,7 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		dir:          dir,
 		now:          opts.Now,
+		vaultChanged: make(chan struct{}, 1),
 		vaultStop:    make(chan struct{}),
 		acctEpoch:    map[string]uint64{},
 		clients:      map[string]*clientEntry{},
@@ -141,7 +144,6 @@ func New(opts Options) (*Service, error) {
 	if err := s.load(); err != nil {
 		return nil, err
 	}
-	go s.vaultWatch()
 	s.initQueue(s.settings.Limits)
 	applyBandwidth(s.settings)
 	os.MkdirAll(s.LogDir(), 0o700)
@@ -149,8 +151,7 @@ func New(opts Options) (*Service, error) {
 		s.applyLogging(true)
 	}
 	s.lgInfo("service start", "log_dir", s.LogDir())
-	// Compressed-upload spool files orphaned by a crash (never swept before).
-	sweepSpoolFiles(os.TempDir(), 24*time.Hour, time.Now())
+	startupSpoolSweep()
 	return s, nil
 }
 

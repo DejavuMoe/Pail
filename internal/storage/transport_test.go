@@ -16,6 +16,8 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+
+	"github.com/DejavuMoe/Pail/internal/s3test"
 )
 
 // directClient is a client on the production transport (bandwidth limits and
@@ -24,7 +26,8 @@ func directClient(t *testing.T, h http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	c, err := New(context.Background(), Config{Endpoint: srv.URL, Region: "us-east-1", AccessKeyID: "a", SecretAccessKey: "s", UsePathStyle: true, ProxyURL: DirectConnection})
+	c, err := New(context.Background(), Config{Endpoint: srv.URL, Region: "us-east-1", AccessKeyID: "a", SecretAccessKey: "s",
+		UsePathStyle: true, ProxyURL: DirectConnection, S3Retryer: s3test.ZeroBackoffRetryer()})
 	if err != nil {
 		t.Fatal(err)
 	}

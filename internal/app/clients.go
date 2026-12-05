@@ -21,7 +21,7 @@ type clientEntry struct {
 	mu       sync.Mutex // guards st, cl and awsStamp
 	st       *storage.Client
 	cl       *cloud.Client
-	awsStamp string // storage.SharedConfigStamp when the clients were built
+	awsStamp string
 
 	// region is storage.Client.Region of the last built st. It is atomic so
 	// AccountRegion never waits for a client being built.
@@ -170,17 +170,16 @@ func (s *Service) entry(ctx context.Context, id string) (*clientEntry, error) {
 // refreshLocked drops the built clients of an account that reads the local AWS
 // configuration (profile or default chain) when the AWS shared config or
 // credentials files changed on disk, for example after `aws login --profile`,
-// so the next request reloads them. It returns the stamp to record with a
-// newly built client. Caller holds e.mu.
-func (e *clientEntry) refreshLocked() string {
+// so the next request reloads them. Caller holds e.mu.
+func (s *Service) refreshClientsLocked(e *clientEntry) {
 	if !e.cfg.UseDefaultCredentials {
-		return ""
+		return
 	}
-	stamp := storage.SharedConfigStamp()
+	stamp := s.awsConfigStamp.Stamp(s.now())
 	if stamp != e.awsStamp {
 		e.st, e.cl = nil, nil
+		e.awsStamp = stamp
 	}
-	return stamp
 }
 
 // storageClient returns the (cached) S3 client of an account.
@@ -191,13 +190,13 @@ func (s *Service) storageClient(ctx context.Context, id string) (*storage.Client
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	stamp := e.refreshLocked()
+	s.refreshClientsLocked(e)
 	if e.st == nil {
 		c, err := storage.New(ctx, e.cfg)
 		if err != nil {
 			return nil, err
 		}
-		e.st, e.awsStamp = c, stamp
+		e.st = c
 		r := c.Region()
 		e.region.Store(&r)
 	}
@@ -212,13 +211,13 @@ func (s *Service) cloudClient(ctx context.Context, id string) (*cloud.Client, er
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	stamp := e.refreshLocked()
+	s.refreshClientsLocked(e)
 	if e.cl == nil {
 		c, err := cloud.New(ctx, e.cfg)
 		if err != nil {
 			return nil, err
 		}
-		e.cl, e.awsStamp = c, stamp
+		e.cl = c
 	}
 	return e.cl, nil
 }

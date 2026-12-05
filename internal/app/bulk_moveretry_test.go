@@ -13,6 +13,7 @@ import (
 // it is retried: the destination that is already there is the copy, not a
 // conflict.
 func TestMoveRetryAfterSourceDeleteFailureFinishesTheMove(t *testing.T) {
+	t.Parallel()
 	failDelete := func(e *s3Env, on *atomic.Bool) {
 		e.srv.Inject(func(r *http.Request) *s3test.Fault {
 			if on.Load() && r.Method == http.MethodDelete {
@@ -53,6 +54,7 @@ func TestMoveRetryAfterSourceDeleteFailureFinishesTheMove(t *testing.T) {
 }
 
 func TestRenameRetryAfterSourceDeleteFailureFinishesTheRename(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	bkSeed(e, "bkt", false, "docs/old.txt")
 	var on atomic.Bool

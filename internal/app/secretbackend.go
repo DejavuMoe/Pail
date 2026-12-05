@@ -171,6 +171,7 @@ func (s *Service) lockVault(reason string) {
 		return
 	}
 	s.vaultLast.Store(0)
+	s.notifyVaultChanged()
 	s.mu.Lock()
 	if s.settings.SecretBackend == SecretBackendVault {
 		for id := range s.clients {
@@ -186,15 +187,40 @@ func (s *Service) lockVault(reason string) {
 
 // vaultWatch locks an idle vault even when nobody calls the Service.
 func (s *Service) vaultWatch() {
-	t := time.NewTicker(10 * time.Second)
-	defer t.Stop()
 	for {
+		if s.SecretBackend() != SecretBackendVault || !s.vlt.unlocked() {
+			select {
+			case <-s.vaultStop:
+				return
+			case <-s.vaultChanged:
+				continue
+			}
+		}
+		t := time.NewTimer(10 * time.Second)
 		select {
 		case <-s.vaultStop:
+			t.Stop()
 			return
+		case <-s.vaultChanged:
+			t.Stop()
 		case <-t.C:
 			s.autoLockIfIdle()
 		}
+	}
+}
+
+func (s *Service) notifyVaultChanged() {
+	select {
+	case s.vaultChanged <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Service) vaultOpened() {
+	s.vaultTouch()
+	if s.SecretBackend() == SecretBackendVault {
+		s.vaultWatchOnce.Do(func() { go s.vaultWatch() })
+		s.notifyVaultChanged()
 	}
 }
 
@@ -207,7 +233,7 @@ func (s *Service) UnlockVault(password string) error {
 	if err := s.vlt.unlock(password); err != nil {
 		return classify(op, err)
 	}
-	s.vaultTouch()
+	s.vaultOpened()
 	s.lgInfo("vault unlocked")
 	return nil
 }
@@ -225,7 +251,7 @@ func (s *Service) ChangeVaultPassword(oldPassword, newPassword string) error {
 	if err := s.vlt.changePassword(oldPassword, newPassword); err != nil {
 		return classify(op, err)
 	}
-	s.vaultTouch()
+	s.vaultOpened()
 	s.lgInfo("vault password changed")
 	return nil
 }
@@ -407,7 +433,9 @@ func (s *Service) SetSecretBackend(ctx context.Context, backend, password string
 	}
 	s.lgInfo("secret backend switched", "from", from, "to", backend, "entries", len(entries), "missing", missing)
 	if backend == SecretBackendVault {
-		s.vaultTouch()
+		s.vaultOpened()
+	} else {
+		s.notifyVaultChanged()
 	}
 
 	// Cleanup of the source; the switch itself is done.
@@ -493,6 +521,7 @@ func (s *Service) ResetVault() (VaultReset, error) {
 		return res, classify(op, fmt.Errorf("vault.json could not be removed: %w", err))
 	}
 	s.vaultLast.Store(0)
+	s.notifyVaultChanged()
 	s.lgInfo("vault reset", "accounts", len(res.Accounts), "refs", len(res.Refs))
 	return res, nil
 }

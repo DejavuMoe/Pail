@@ -864,7 +864,18 @@ func TestNewSweepsOldSpoolFiles(t *testing.T) {
 	}
 	os.Chtimes(dlTmp, past, past)
 
+	previous := startupSpoolSweep
+	var sweepDone <-chan struct{}
+	startupSpoolSweep = sync.OnceValue(func() <-chan struct{} {
+		sweepDone = startSpoolSweep()
+		return sweepDone
+	})
+	t.Cleanup(func() { startupSpoolSweep = previous })
 	newTestService(t, nil)
+	if sweepDone == nil {
+		t.Fatal("startup did not schedule a spool sweep")
+	}
+	<-sweepDone
 
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Errorf("old spool file survived: %v", err)

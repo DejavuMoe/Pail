@@ -7,6 +7,9 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 )
@@ -71,6 +74,32 @@ func firstEnv(keys ...string) string {
 // such as `aws login --profile` or `aws configure` update those files on disk.
 func SharedConfigStamp() string {
 	return fileStamp(sharedConfigFilename()) + ";" + fileStamp(sharedCredentialsFilename())
+}
+
+// SharedConfigStampCache shares a two-second filesystem check across accounts.
+// Its zero value is ready to use.
+type SharedConfigStampCache struct {
+	mu      sync.Mutex
+	current atomic.Pointer[sharedConfigCheck]
+}
+
+type sharedConfigCheck struct {
+	stamp string
+	until time.Time
+}
+
+func (c *SharedConfigStampCache) Stamp(now time.Time) string {
+	if check := c.current.Load(); check != nil && now.Before(check.until) {
+		return check.stamp
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if check := c.current.Load(); check != nil && now.Before(check.until) {
+		return check.stamp
+	}
+	stamp := SharedConfigStamp()
+	c.current.Store(&sharedConfigCheck{stamp: stamp, until: now.Add(2 * time.Second)})
+	return stamp
 }
 
 func fileStamp(path string) string {

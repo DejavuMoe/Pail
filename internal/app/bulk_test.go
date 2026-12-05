@@ -381,6 +381,7 @@ func TestMoveIntoSubfolderKeepsRelativePath(t *testing.T) {
 }
 
 func TestMoveNeverDeletesSourceWhenCopyFails(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	bkSeed(e, "bkt", false, "src/a.txt")
 	e.srv.Inject(func(r *http.Request) *s3test.Fault {
@@ -431,6 +432,7 @@ func TestMoveNeverDeletesSourceWhenCopyFails(t *testing.T) {
 }
 
 func TestMoveSourceDeleteFailureIsReported(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	bkSeed(e, "bkt", false, "a.txt")
 	e.srv.Inject(func(r *http.Request) *s3test.Fault {
@@ -627,6 +629,7 @@ func TestDeleteFolderAndKeys(t *testing.T) {
 }
 
 func TestDeleteMoreThanOneChunk(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	e.srv.CreateBucket("bkt", false)
 	const n = 2300

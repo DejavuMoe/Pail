@@ -111,7 +111,8 @@ func TestAWSLoginProfileTestAccountBucketsAndReload(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := newTestService(t, nil)
+	clk := newFakeClock()
+	s := newClockService(t, "", NewMemoryKeyring(), clk)
 	acct := Account{
 		Name:        "Work AWS",
 		Provider:    ProviderS3,
@@ -148,6 +149,16 @@ func TestAWSLoginProfileTestAccountBucketsAndReload(t *testing.T) {
 	future := time.Now().Add(2 * time.Second)
 	_ = os.Chtimes(cfgPath, future, future)
 
+	if _, err := s.Buckets(testCtx(t), saved.ID); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	cachedAuth := auths[len(auths)-1]
+	mu.Unlock()
+	if !strings.Contains(cachedAuth, "Credential=ASIAFIRSTKEY/") {
+		t.Fatalf("client refreshed before the config check interval: auth=%q", cachedAuth)
+	}
+	clk.Advance(2 * time.Second)
 	if _, err := s.Buckets(testCtx(t), saved.ID); err != nil {
 		t.Fatalf("Buckets after aws login refresh failed: %v", err)
 	}

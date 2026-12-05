@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -599,6 +600,18 @@ const (
 	spoolPrefix = "pail-upload-"
 	spoolSuffix = ".tmp"
 )
+
+var startupSpoolSweep = sync.OnceValue(startSpoolSweep)
+
+func startSpoolSweep() <-chan struct{} {
+	dir := os.TempDir()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sweepSpoolFiles(dir, 24*time.Hour, time.Now())
+	}()
+	return done
+}
 
 // sweepSpoolFiles removes spool files of earlier runs that were killed before
 // they could clean up: regular files in dir named like a spool file whose

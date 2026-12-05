@@ -125,7 +125,7 @@ func init() {
 		{"storage-class", "storage-class s3://bucket/key CLASS [-r]", "change the storage class of objects", true, setupStorageClass},
 		{"archive-restore", "archive-restore s3://bucket/key [-r] [--days N] [--tier standard|bulk|expedited]", "restore objects from Glacier Flexible Retrieval or Deep Archive for N days", true, setupArchiveRestore},
 		{"multipart", "multipart ls s3://bucket[/prefix/]\nmultipart abort s3://bucket[/prefix/] [--older-than D]", "list or abort unfinished multipart uploads", true, setupMultipart},
-		{"cloudfront", "cloudfront invalidate DISTRIBUTION PATH...", "invalidate CloudFront paths (AWS accounts)", true, setupCloudFront},
+		{"cloudfront", "cloudfront ls [--bucket B]\ncloudfront invalidate DISTRIBUTION PATH...", "list CloudFront distributions or invalidate paths (AWS accounts)", true, setupCloudFront},
 		{"settings", "settings get [KEY]\nsettings set KEY VALUE", "read or change the settings shared with the desktop app", false, setupSettings},
 		{"update", "update [--check]", "check for and install a newer version of Pail (the desktop app and this command)", false, setupUpdate},
 		{"sync", "sync LOCAL s3://b/prefix/ | s3://b/prefix/ LOCAL | --job NAME\nsync job ls\nsync job add NAME LOCAL s3://b/prefix/ | s3://b/prefix/ LOCAL [--mode M] [--compare C] [--exclude GLOB] [--no-rules]\nsync job rm NAME", "one-way synchronisation and saved jobs", false, setupSync},

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -971,6 +972,37 @@ func TestVaultAutoLockWithFakeClock(t *testing.T) {
 	if !s.VaultState().Unlocked {
 		t.Fatal("auto-lock 0 must never lock")
 	}
+}
+
+func TestVaultWatchLocksWithoutServiceCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Service{
+			vlt:          newVault(filepath.Join(t.TempDir(), vaultFileName)),
+			now:          time.Now,
+			settings:     Settings{VaultAutoLockMinutes: 1, SecretBackend: SecretBackendVault},
+			vaultChanged: make(chan struct{}, 1),
+			vaultStop:    make(chan struct{}),
+		}
+		defer close(s.vaultStop)
+		if err := s.vlt.create(testPW); err != nil {
+			t.Fatal(err)
+		}
+		s.vaultOpened()
+		// Query the vault directly so its lazy auto-lock can't satisfy the test.
+		for range 2 {
+			if !s.vlt.unlocked() {
+				t.Fatal("vault failed to unlock")
+			}
+			time.Sleep(70 * time.Second)
+			synctest.Wait()
+			if s.vlt.unlocked() {
+				t.Fatal("watcher left an idle vault unlocked")
+			}
+			if err := s.UnlockVault(testPW); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
 }
 
 func TestChangeVaultPasswordService(t *testing.T) {

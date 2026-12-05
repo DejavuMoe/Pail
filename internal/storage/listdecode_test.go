@@ -583,6 +583,7 @@ var fixtureKeys = []string{
 // The fixture's listings, over a real connection: every page is decoded by
 // the fast decoder itself and gives what the SDK gives.
 func TestListDecodeFixtureListings(t *testing.T) {
+	t.Parallel()
 	srv := s3test.New()
 	t.Cleanup(srv.Close)
 	srv.CreateBucket("plain", false)
@@ -827,6 +828,7 @@ func FuzzListValues(f *testing.F) {
 // and enough of them are decoded by the fast decoder itself for that to mean
 // something.
 func TestListDecodeGeneratedDocuments(t *testing.T) {
+	t.Parallel()
 	n := 4000
 	if testing.Short() {
 		n = 500

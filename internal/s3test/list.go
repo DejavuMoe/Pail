@@ -2,6 +2,7 @@ package s3test
 
 import (
 	"encoding/base64"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -59,8 +60,13 @@ func (c *call) listObjects(v2 bool) *resp {
 	last, lastKind := "", byte(0)
 	items := 0
 	if maxKeys > 0 {
-		for _, k := range c.b.sortedKeys() {
-			if !strings.HasPrefix(k, prefix) || (after != "" && k <= after) || (skipPrefix != "" && strings.HasPrefix(k, skipPrefix)) {
+		keys := c.b.sortedKeys()
+		start := sort.SearchStrings(keys, max(prefix, after))
+		for _, k := range keys[start:] {
+			if !strings.HasPrefix(k, prefix) {
+				break
+			}
+			if (after != "" && k == after) || (skipPrefix != "" && strings.HasPrefix(k, skipPrefix)) {
 				continue
 			}
 			cur := c.b.current(k)
@@ -171,10 +177,14 @@ func (c *call) listVersions() *resp {
 	lastKey, lastVer := "", ""
 	count := 0
 	if maxKeys > 0 {
+		sorted := c.b.sortedKeys()
+		start := sort.SearchStrings(sorted, max(prefix, km))
 	keys:
-		for _, k := range c.b.sortedKeys() {
-			if !strings.HasPrefix(k, prefix) || (km != "" && k < km) || (km != "" && k == km && vm == "") ||
-				(skipPrefix != "" && strings.HasPrefix(k, skipPrefix)) {
+		for _, k := range sorted[start:] {
+			if !strings.HasPrefix(k, prefix) {
+				break
+			}
+			if (km != "" && k == km && vm == "") || (skipPrefix != "" && strings.HasPrefix(k, skipPrefix)) {
 				continue
 			}
 			skipping := km != "" && k == km && vm != ""

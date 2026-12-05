@@ -353,6 +353,12 @@ func TestHelpAndUsageErrors(t *testing.T) {
 	if r := h.want(h.run("help", "version"), 0); !strings.Contains(r.out, "usage: pail version") {
 		t.Fatal(r.out)
 	}
+	r = h.want(h.run("help", "cloudfront"), 0)
+	for _, want := range []string{"pail cloudfront ls [--bucket B]", "pail cloudfront invalidate DISTRIBUTION PATH..."} {
+		if !strings.Contains(r.out, want) {
+			t.Fatalf("help cloudfront lacks %q:\n%s", want, r.out)
+		}
+	}
 	h.want(h.run("help", "nosuch"), 2)
 	// The list of commands names every new command.
 	r = h.want(h.run("help"), 0)
