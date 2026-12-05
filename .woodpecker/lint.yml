@@ -1,0 +1,44 @@
+# Advisory checks of the Go sources on Forgejo. A failing step is shown in the
+# pipeline and never blocks anything: the checks a release needs run in GitHub
+# Actions, and website deployment is .woodpecker/site.yml.
+labels:
+  platform: linux/amd64
+  backend: docker
+  role: netcup-vps500
+  server: netcup-vps500
+
+when:
+  - event: [push, manual]
+
+clone:
+  - name: clone
+    image: woodpeckerci/plugin-git:2.12.1@sha256:b8d2401997be68ec25d62bd753fe5d30236e029fe007a5e823177e0e485ae205
+
+steps:
+  - name: gofmt
+    image: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+    failure: ignore
+    environment:
+      GOTOOLCHAIN: local
+    commands:
+      - 'unformatted="$(gofmt -l .)"'
+      - 'if [ -n "$unformatted" ]; then printf "%s\n" "$unformatted"; exit 1; fi'
+
+  - name: vet
+    image: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+    failure: ignore
+    environment:
+      CGO_ENABLED: "0"
+      GOTOOLCHAIN: local
+      GOFLAGS: -mod=readonly
+    # Caches of its own: the website build's are not shared with checks of
+    # every branch.
+    volumes:
+      - /var/cache/woodpecker/pail/lint-go-mod:/go/pkg/mod
+      - /var/cache/woodpecker/pail/lint-go-build:/root/.cache/go-build
+    commands:
+      - go vet ./...
+
+concurrency:
+  limit: 1
+  group: pail-lint

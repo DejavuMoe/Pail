@@ -8,7 +8,9 @@ export const requiredJobs = {
     'Test linux/amd64', 'Test linux/arm64',
     'Test darwin/amd64 core', 'Test darwin/amd64 desktop-1', 'Test darwin/amd64 desktop-2',
     'Test darwin/arm64',
-    'Quality', 'Race core', 'Race desktop-1', 'Race desktop-2', 'Race desktop-3', 'MinIO',
+    'Quality', 'Staticcheck linux', 'Staticcheck linux_demo', 'Staticcheck windows', 'Staticcheck darwin',
+    'Deadcode', 'Vulnerabilities',
+    'Race core', 'Race desktop-1', 'Race desktop-2', 'Race desktop-3', 'MinIO',
   ],
   'codeql.yml': [
     'Analyze go (linux)', 'Analyze go (windows)', 'Analyze go (darwin)',

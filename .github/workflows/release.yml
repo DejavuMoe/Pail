@@ -158,7 +158,7 @@ jobs:
         run: |
           cat dist/SHA256SUMS-* | LC_ALL=C sort > dist/SHA256SUMS
           rm dist/SHA256SUMS-*
-          go run ./tools/verify-release -dir dist -version "$VERSION" -require-installers -require-dmg
+          go run ./tools/verify-release -dir dist -version "$VERSION" -require-installers -require-dmg -budget tools/verify-release/budget.json
       - name: Sign updates and make delta updates
         env:
           VERSION: ${{ needs.preflight.outputs.version }}

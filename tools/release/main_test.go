@@ -264,3 +264,34 @@ func TestInstallScript(t *testing.T) {
 	}
 	run(filepath.Join(dest, "install.sh"))
 }
+
+// The targets are built at the same time; what the release lists is in the
+// order of -targets, and each archive holds its own target's program.
+func TestTargetsBuiltTogetherAreListedInOrder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds programs")
+	}
+	list := "windows/arm64,linux/amd64,darwin/arm64,linux/arm64"
+	out := t.TempDir()
+	if err := release("9.8.7", list, out, true, false); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "9.8.7", "SHA256SUMS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		_, name, _ := strings.Cut(line, "  ")
+		names = append(names, name)
+	}
+	want := []string{"Pail-v9.8.7-windows-arm64.zip", "Pail-v9.8.7-linux-amd64.tar.gz", "Pail-v9.8.7-darwin-arm64.zip", "Pail-v9.8.7-linux-arm64.tar.gz"}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Errorf("SHA256SUMS lists %q, want %q", names, want)
+	}
+	for _, name := range want {
+		if _, err := os.Stat(filepath.Join(out, "9.8.7", name)); err != nil {
+			t.Error(err)
+		}
+	}
+}

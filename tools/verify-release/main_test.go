@@ -49,7 +49,7 @@ func TestRejectsMissingAndUnsafeArchiveEntries(t *testing.T) {
 }
 
 func TestRequiresChecksums(t *testing.T) {
-	err := verify(t.TempDir(), "1.2.3", []string{"linux/amd64"}, false, false)
+	err := verify(t.TempDir(), "1.2.3", []string{"linux/amd64"}, false, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "SHA256SUMS") {
 		t.Fatalf("missing checksum manifest: %v", err)
 	}
@@ -86,7 +86,7 @@ func TestWindowsAndUnixChecksumLines(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte(sums), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		err := verify(dir, "1.2.3", []string{"windows/amd64"}, false, false)
+		err := verify(dir, "1.2.3", []string{"windows/amd64"}, false, false, nil)
 		if err == nil || !strings.Contains(err.Error(), "not a valid zip") {
 			t.Fatalf("checksum with %q line endings: %v", newline, err)
 		}
@@ -103,6 +103,7 @@ func releaseInfo(settings ...debug.BuildSetting) *debug.BuildInfo {
 }
 
 func TestBuildInfoMustCarryReleaseVersion(t *testing.T) {
+	t.Parallel()
 	ld := func(v string) debug.BuildSetting { return debug.BuildSetting{Key: "-ldflags", Value: v} }
 	body := versionFixture(t, "linux/amd64", "1.2.3", "-s -w")
 	if err := checkBuildInfo(releaseInfo(ld("-s -w "+buildstamp.LDFlag("1.2.3"))), body, "pail", false, "1.2.3", "linux", "amd64"); err != nil {
@@ -130,6 +131,7 @@ func TestBuildInfoMustCarryReleaseVersion(t *testing.T) {
 // Go does not record -ldflags for -trimpath builds, which is how releases are
 // built; the version must then come from the stamp in the binary.
 func TestTrimpathBuildInfoFallsBackToBinaryContents(t *testing.T) {
+	t.Parallel()
 	trim := releaseInfo(debug.BuildSetting{Key: "-trimpath", Value: "true"})
 	body := versionFixture(t, "linux/amd64", "1.2.3", "-s -w")
 	if err := checkBuildInfo(trim, body, "pail", false, "1.2.3", "linux", "amd64"); err != nil {

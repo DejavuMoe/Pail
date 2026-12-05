@@ -35,13 +35,21 @@ func TestToolchainPinsAgree(t *testing.T) {
 		t.Errorf("mise.toml Go pin = %q, want %q (from go.mod)", miseMatch, wantGo)
 	}
 
-	woodpecker, err := os.ReadFile(filepath.Join(root, ".woodpecker", "site.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The website build and the advisory lint use the same builder image.
 	wantImg := "image: golang:" + wantGo + "-bookworm@"
-	if !strings.Contains(string(woodpecker), wantImg) {
-		t.Errorf(".woodpecker/site.yml missing pinned builder image prefix %q", wantImg)
+	for _, name := range []string{"site.yml", "lint.yml"} {
+		woodpecker, err := os.ReadFile(filepath.Join(root, ".woodpecker", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(woodpecker), wantImg) {
+			t.Errorf(".woodpecker/%s missing pinned builder image prefix %q", name, wantImg)
+		}
+		for i, line := range strings.Split(string(woodpecker), "\n") {
+			if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "image: golang:"); ok && !strings.HasPrefix("image: golang:"+rest, wantImg) {
+				t.Errorf(".woodpecker/%s:%d: Go image %q does not match go.mod %s", name, i+1, strings.TrimSpace(line), wantGo)
+			}
+		}
 	}
 }
 

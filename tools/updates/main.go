@@ -21,6 +21,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -40,6 +41,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DejavuMoe/Pail/internal/selfupdate"
@@ -131,15 +133,43 @@ func sign(dir, version string, targets []string, key ed25519.PrivateKey, feed, r
 		return err
 	}
 	defer os.RemoveAll(work)
-	for _, target := range targets {
-		if err := signTarget(dir, version, target, key, pub, feed, release, filepath.Join(work, target)); err != nil {
-			return fmt.Errorf("%s: %w", target, err)
+	// The targets are signed together, and the deltas, the slow part (a diff
+	// of the apps, then a check that applying it makes the new one), run on
+	// as many cores as there are. Everything written is in the order of the
+	// targets and of the versions, however long each one takes.
+	slots := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
+	logs := make([]bytes.Buffer, len(targets))
+	errs := inParallel(len(targets), func(i int) error {
+		return signTarget(&logs[i], dir, version, targets[i], key, pub, feed, release, filepath.Join(work, targets[i]), slots)
+	})
+	for i, target := range targets {
+		os.Stdout.Write(logs[i].Bytes())
+		if errs[i] != nil {
+			return fmt.Errorf("%s: %w", target, errs[i])
 		}
 	}
 	return nil
 }
 
-func signTarget(dir, version, target string, key ed25519.PrivateKey, pub ed25519.PublicKey, feed, release, work string) error {
+// inParallel runs f(0) to f(n-1) at the same time and returns their errors,
+// by index.
+func inParallel(n int, f func(i int) error) []error {
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = f(i)
+		}()
+	}
+	wg.Wait()
+	return errs
+}
+
+// signTarget signs the archive of target and makes its deltas, at most as many
+// at a time as slots has room for; it writes what it did to log.
+func signTarget(log io.Writer, dir, version, target string, key ed25519.PrivateKey, pub ed25519.PublicKey, feed, release, work string, slots chan struct{}) error {
 	name := selfupdate.ArchiveName(version, target)
 	archive := filepath.Join(dir, name)
 	size, sum, err := hashFile(archive)
@@ -157,7 +187,7 @@ func signTarget(dir, version, target string, key ed25519.PrivateKey, pub ed25519
 	published, err := fetchManifest(feed + selfupdate.ManifestName(target))
 	switch {
 	case errors.Is(err, errNotFound):
-		fmt.Printf("%s: no delta updates, as no version is published yet\n", target)
+		fmt.Fprintf(log, "%s: no delta updates, as no version is published yet\n", target)
 	case err != nil:
 		return fmt.Errorf("reading the published manifest: %w", err)
 	default:
@@ -176,18 +206,26 @@ func signTarget(dir, version, target string, key ed25519.PrivateKey, pub ed25519
 			if err := extract(archive, newDir); err != nil {
 				return err
 			}
+			deltas := make([]updatefmt.Delta, len(bases))
+			errs := inParallel(len(bases), func(i int) error {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				d, err := writeDelta(dir, version, target, key, pub, bases[i], newDir, filepath.Join(work, fmt.Sprint(i)), release)
+				deltas[i] = d
+				return err
+			})
 			for i, base := range bases {
-				d, err := writeDelta(dir, version, target, key, pub, base, newDir, filepath.Join(work, fmt.Sprint(i)), release)
-				if err != nil {
-					return fmt.Errorf("the delta update from %s: %w", base.Version, err)
+				if errs[i] != nil {
+					return fmt.Errorf("the delta update from %s: %w", base.Version, errs[i])
 				}
+				d := deltas[i]
 				if d.Size >= m.Size {
 					os.Remove(filepath.Join(dir, selfupdate.DeltaName(base.Version, version, target)))
-					fmt.Printf("%s: no delta update from %s, as it is not smaller than the archive\n", target, base.Version)
+					fmt.Fprintf(log, "%s: no delta update from %s, as it is not smaller than the archive\n", target, base.Version)
 					continue
 				}
 				m.Deltas = append(m.Deltas, d)
-				fmt.Printf("%s: delta update from %s: %d bytes instead of %d\n", target, base.Version, d.Size, m.Size)
+				fmt.Fprintf(log, "%s: delta update from %s: %d bytes instead of %d\n", target, base.Version, d.Size, m.Size)
 			}
 		}
 	}
@@ -202,6 +240,8 @@ func signTarget(dir, version, target string, key ed25519.PrivateKey, pub ed25519
 // delta from it to the app in newDir and checks that applying the delta makes
 // that app.
 func writeDelta(dir, version, target string, key ed25519.PrivateKey, pub ed25519.PublicKey, base updatefmt.Archive, newDir, work, release string) (updatefmt.Delta, error) {
+	// Several run at once: each gives its files back when it is done.
+	defer os.RemoveAll(work)
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return updatefmt.Delta{}, err
 	}
