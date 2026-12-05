@@ -4,7 +4,7 @@ Pail is a desktop app and a command-line tool for Amazon S3 and other S3-compati
 
 ## What you download
 
-Every download holds two programs that share the same accounts, saved sync jobs and settings:
+Every download holds one program with two entry points that share the same accounts, saved sync jobs and settings. The Linux command-line-only archive holds `pail` alone.
 
 - **The desktop app** (`pail-desktop`) browses buckets, uploads and downloads, edits object properties, versions and bucket settings, and runs sync jobs and upload rules. On macOS it is `Pail.app`.
 - **The command-line tool** (`pail`) does the same work from a terminal or a script, with JSON output and fixed exit codes. See the [command-line reference](../cli.md).

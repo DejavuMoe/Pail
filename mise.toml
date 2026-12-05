@@ -11,3 +11,6 @@ run = "go test ./..."
 
 [tasks.vet]
 run = "go vet ./..."
+
+[tasks.check]
+depends = ["vet", "test"]
