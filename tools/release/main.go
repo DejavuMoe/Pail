@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/DejavuMoe/Pail/internal/buildstamp"
 	"github.com/DejavuMoe/Pail/internal/dist"
@@ -134,135 +135,31 @@ func release(version, targetList, outDir string, cliOnly, requireInstallers bool
 		}
 		fmt.Println("rpmbuild is not installed: making no RPM package")
 	}
+	// The targets are built at the same time: each has its own folders under
+	// stage, and the archives are told apart by name. The Windows resources are
+	// written once, above, before any build reads them. What is written, below,
+	// is in the order of the targets.
+	b := &builder{root: root, stage: stage, out: out, packer: packer, makensis: makensis, rpmbuild: rpmbuild, version: version, cliOnly: cliOnly}
+	built := make([][]string, len(ts))
+	errs := make([]error, len(ts))
+	slots := make(chan struct{}, max(1, min(len(ts), runtime.GOMAXPROCS(0))))
+	var wg sync.WaitGroup
+	for i, target := range ts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			built[i], errs[i] = b.target(target)
+		}()
+	}
+	wg.Wait()
 	var sums strings.Builder
-	for _, target := range ts {
-		osName, arch, _ := strings.Cut(target, "/")
-		base := "Pail-v" + version + "-" + osName + "-" + arch
-		dir := filepath.Join(stage, base)
-		if err := os.Mkdir(dir, 0o755); err != nil {
-			return err
+	for i := range ts {
+		if errs[i] != nil {
+			return errs[i]
 		}
-		var executables []string
-		for _, app := range []string{"pail-desktop", "pail"} {
-			if cliOnly && app == "pail-desktop" {
-				continue
-			}
-			name := executable(app, osName)
-			executables = append(executables, name)
-			// The command line tool is part of the desktop program. pail starts
-			// it: a script, and on Windows a console program, as shells neither
-			// give a program of the GUI subsystem a console nor wait for it.
-			if app == "pail" && !cliOnly {
-				if osName != "windows" {
-					if err := os.WriteFile(filepath.Join(dir, name), []byte(dist.CLIScript), 0o755); err != nil {
-						return err
-					}
-					continue
-				}
-				if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(dir, name), "./cmd/pail-launcher"); err != nil {
-					return fmt.Errorf("%s pail-launcher: %w", target, err)
-				}
-				continue
-			}
-			args := []string{"build", "-trimpath"}
-			ld := "-s -w " + buildstamp.LDFlag(version)
-			if app == "pail-desktop" {
-				// A production build: no developer tools (mygo.IsDev is false).
-				ld += " " + mygoProduction
-				if osName == "windows" {
-					ld += " -H windowsgui"
-				}
-				args = append(args, "-tags", desktopTags)
-			}
-			args = append(args, "-ldflags", ld, "-o", filepath.Join(dir, name), "./cmd/"+app)
-			if err := goRun(root, osName, arch, args...); err != nil {
-				return fmt.Errorf("%s %s: %w", target, app, err)
-			}
-		}
-		if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(dir, "LICENSE")); err != nil {
-			return err
-		}
-		if !cliOnly {
-			if err := launchAssets(root, dir, version, osName, arch); err != nil {
-				return err
-			}
-		}
-		if osName == "linux" && !cliOnly {
-			executables = append(executables, "install.sh")
-		}
-		// What this version installs, from which an update knows what to
-		// remove; app bundles are replaced whole.
-		if osName != "darwin" {
-			if err := writeFileList(dir); err != nil {
-				return err
-			}
-		}
-		archive := base + ".zip"
-		if osName == "linux" {
-			archive = base + ".tar.gz"
-		}
-		file := filepath.Join(out, archive)
-		if err := runPacker(packer, "-C", dir, "-o", file, "-prefix", archiveRoot, "-exec", strings.Join(executables, ",")); err != nil {
-			return fmt.Errorf("pack %s: %w", target, err)
-		}
-		if !cliOnly {
-			// The update archive: the app at its root, signed in the release
-			// workflow (tools/updates).
-			update := []string{"-C", dir, "-o", filepath.Join(out, updateArchive(version, osName, arch)), "-exec", strings.Join(executables, ",")}
-			if osName == "darwin" {
-				update = append(update, "-entries", "Pail.app")
-			}
-			if err := runPacker(packer, update...); err != nil {
-				return fmt.Errorf("pack the update of %s: %w", target, err)
-			}
-		}
-		built := []string{archive}
-		if osName == "windows" && !cliOnly && makensis != "" {
-			entries, err := os.ReadDir(dir)
-			if err != nil {
-				return err
-			}
-			var files []string
-			for _, e := range entries {
-				files = append(files, e.Name())
-			}
-			name, err := buildInstaller(makensis, root, stage, dir, out, version, arch, files)
-			if err != nil {
-				return fmt.Errorf("installer of %s: %w", target, err)
-			}
-			built = append(built, name)
-		}
-		if osName == "linux" && !cliOnly {
-			// The command line tool alone, a static program for servers and
-			// containers, where the desktop program and its libraries are not.
-			cliDir := filepath.Join(stage, base+"-cli")
-			if err := os.Mkdir(cliDir, 0o755); err != nil {
-				return err
-			}
-			if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w "+buildstamp.LDFlag(version), "-o", filepath.Join(cliDir, "pail"), "./cmd/pail"); err != nil {
-				return fmt.Errorf("%s pail: %w", target, err)
-			}
-			if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(cliDir, "LICENSE")); err != nil {
-				return err
-			}
-			cli := cliArchiveName(version, arch)
-			if err := runPacker(packer, "-C", cliDir, "-o", filepath.Join(out, cli), "-exec", "pail"); err != nil {
-				return fmt.Errorf("pack the command line tool of %s: %w", target, err)
-			}
-			deb, err := writeDeb(dir, out, version, arch)
-			if err != nil {
-				return fmt.Errorf("the Debian package of %s: %w", target, err)
-			}
-			built = append(built, cli, deb)
-			if rpmbuild != "" {
-				rpm, err := buildRpm(rpmbuild, stage, dir, out, version, arch)
-				if err != nil {
-					return fmt.Errorf("the RPM package of %s: %w", target, err)
-				}
-				built = append(built, rpm)
-			}
-		}
-		for _, name := range built {
+		for _, name := range built[i] {
 			sum, err := fileSum(filepath.Join(out, name))
 			if err != nil {
 				return err
@@ -275,7 +172,9 @@ func release(version, targetList, outDir string, cliOnly, requireInstallers bool
 		return err
 	}
 	if !cliOnly {
-		verifyArgs := []string{"run", "./tools/verify-release", "-dir", out, "-version", version, "-targets", strings.Join(ts, ",")}
+		// The size budget catches a build that has grown before it is published.
+		budget := filepath.Join(root, "tools", "verify-release", "budget.json")
+		verifyArgs := []string{"run", "./tools/verify-release", "-dir", out, "-version", version, "-targets", strings.Join(ts, ","), "-budget", budget}
 		if requireInstallers {
 			verifyArgs = append(verifyArgs, "-require-installers")
 		}
@@ -290,6 +189,149 @@ func release(version, targetList, outDir string, cliOnly, requireInstallers bool
 	}
 	fmt.Println("output directory:", filepath.Join(outDir, version))
 	return nil
+}
+
+// builder builds the targets of a release into stage.
+type builder struct {
+	root, stage, out, packer string
+	makensis, rpmbuild       string
+	version                  string
+	cliOnly                  bool
+}
+
+// target builds a target into its folder under b.stage, packs it into b.out,
+// and returns the names of the files it wrote there. It may run at the same
+// time as other targets: it touches only files named for its OS and
+// architecture.
+func (b *builder) target(target string) ([]string, error) {
+	root, stage, out, packer, makensis, rpmbuild, version, cliOnly := b.root, b.stage, b.out, b.packer, b.makensis, b.rpmbuild, b.version, b.cliOnly
+	osName, arch, _ := strings.Cut(target, "/")
+	base := "Pail-v" + version + "-" + osName + "-" + arch
+	dir := filepath.Join(stage, base)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		return nil, err
+	}
+	var executables []string
+	for _, app := range []string{"pail-desktop", "pail"} {
+		if cliOnly && app == "pail-desktop" {
+			continue
+		}
+		name := executable(app, osName)
+		executables = append(executables, name)
+		// The command line tool is part of the desktop program. pail starts
+		// it: a script, and on Windows a console program, as shells neither
+		// give a program of the GUI subsystem a console nor wait for it.
+		if app == "pail" && !cliOnly {
+			if osName != "windows" {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(dist.CLIScript), 0o755); err != nil {
+					return nil, err
+				}
+				continue
+			}
+			if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w", "-o", filepath.Join(dir, name), "./cmd/pail-launcher"); err != nil {
+				return nil, fmt.Errorf("%s pail-launcher: %w", target, err)
+			}
+			continue
+		}
+		args := []string{"build", "-trimpath"}
+		ld := "-s -w " + buildstamp.LDFlag(version)
+		if app == "pail-desktop" {
+			// A production build: no developer tools (mygo.IsDev is false).
+			ld += " " + mygoProduction
+			if osName == "windows" {
+				ld += " -H windowsgui"
+			}
+			args = append(args, "-tags", desktopTags)
+		}
+		args = append(args, "-ldflags", ld, "-o", filepath.Join(dir, name), "./cmd/"+app)
+		if err := goRun(root, osName, arch, args...); err != nil {
+			return nil, fmt.Errorf("%s %s: %w", target, app, err)
+		}
+	}
+	if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(dir, "LICENSE")); err != nil {
+		return nil, err
+	}
+	if !cliOnly {
+		if err := launchAssets(root, dir, version, osName, arch); err != nil {
+			return nil, err
+		}
+	}
+	if osName == "linux" && !cliOnly {
+		executables = append(executables, "install.sh")
+	}
+	// What this version installs, from which an update knows what to
+	// remove; app bundles are replaced whole.
+	if osName != "darwin" {
+		if err := writeFileList(dir); err != nil {
+			return nil, err
+		}
+	}
+	archive := base + ".zip"
+	if osName == "linux" {
+		archive = base + ".tar.gz"
+	}
+	file := filepath.Join(out, archive)
+	if err := runPacker(packer, "-C", dir, "-o", file, "-prefix", archiveRoot, "-exec", strings.Join(executables, ",")); err != nil {
+		return nil, fmt.Errorf("pack %s: %w", target, err)
+	}
+	if !cliOnly {
+		// The update archive: the app at its root, signed in the release
+		// workflow (tools/updates).
+		update := []string{"-C", dir, "-o", filepath.Join(out, updateArchive(version, osName, arch)), "-exec", strings.Join(executables, ",")}
+		if osName == "darwin" {
+			update = append(update, "-entries", "Pail.app")
+		}
+		if err := runPacker(packer, update...); err != nil {
+			return nil, fmt.Errorf("pack the update of %s: %w", target, err)
+		}
+	}
+	built := []string{archive}
+	if osName == "windows" && !cliOnly && makensis != "" {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		var files []string
+		for _, e := range entries {
+			files = append(files, e.Name())
+		}
+		name, err := buildInstaller(makensis, root, stage, dir, out, version, arch, files)
+		if err != nil {
+			return nil, fmt.Errorf("installer of %s: %w", target, err)
+		}
+		built = append(built, name)
+	}
+	if osName == "linux" && !cliOnly {
+		// The command line tool alone, a static program for servers and
+		// containers, where the desktop program and its libraries are not.
+		cliDir := filepath.Join(stage, base+"-cli")
+		if err := os.Mkdir(cliDir, 0o755); err != nil {
+			return nil, err
+		}
+		if err := goRun(root, osName, arch, "build", "-trimpath", "-ldflags", "-s -w "+buildstamp.LDFlag(version), "-o", filepath.Join(cliDir, "pail"), "./cmd/pail"); err != nil {
+			return nil, fmt.Errorf("%s pail: %w", target, err)
+		}
+		if err := copyFile(filepath.Join(root, "LICENSE"), filepath.Join(cliDir, "LICENSE")); err != nil {
+			return nil, err
+		}
+		cli := cliArchiveName(version, arch)
+		if err := runPacker(packer, "-C", cliDir, "-o", filepath.Join(out, cli), "-exec", "pail"); err != nil {
+			return nil, fmt.Errorf("pack the command line tool of %s: %w", target, err)
+		}
+		deb, err := writeDeb(dir, out, version, arch)
+		if err != nil {
+			return nil, fmt.Errorf("the Debian package of %s: %w", target, err)
+		}
+		built = append(built, cli, deb)
+		if rpmbuild != "" {
+			rpm, err := buildRpm(rpmbuild, stage, dir, out, version, arch)
+			if err != nil {
+				return nil, fmt.Errorf("the RPM package of %s: %w", target, err)
+			}
+			built = append(built, rpm)
+		}
+	}
+	return built, nil
 }
 
 // fileSum is the SHA-256 of a file.

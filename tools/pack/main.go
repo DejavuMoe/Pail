@@ -10,6 +10,7 @@ package main
 import (
 	"archive/tar"
 	"archive/zip"
+	"compress/flate"
 	"compress/gzip"
 	"flag"
 	"fmt"
@@ -126,8 +127,15 @@ func pack(dir, out, prefix string, execs, only []string) error {
 	return err
 }
 
+// compressionLevel is the strongest deflate level (9): archives are built once and
+// downloaded many times, and any deflate reader extracts them as before.
+const compressionLevel = flate.BestCompression
+
 func writeZip(w io.Writer, es []entry) error {
 	zw := zip.NewWriter(w)
+	zw.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) {
+		return flate.NewWriter(w, compressionLevel)
+	})
 	for _, e := range es {
 		h, err := zip.FileInfoHeader(e.info)
 		if err != nil {
@@ -155,7 +163,10 @@ func writeZip(w io.Writer, es []entry) error {
 }
 
 func writeTarGz(w io.Writer, es []entry) error {
-	gz := gzip.NewWriter(w)
+	gz, err := gzip.NewWriterLevel(w, compressionLevel)
+	if err != nil {
+		return err
+	}
 	tw := tar.NewWriter(gz)
 	for _, e := range es {
 		h := &tar.Header{Name: e.name, Mode: int64(e.mode), ModTime: e.info.ModTime(), Format: tar.FormatPAX}

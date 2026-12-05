@@ -30,15 +30,26 @@ func main() {
 	targets := flag.String("targets", "windows/amd64,windows/arm64,linux/amd64,linux/arm64,darwin/amd64,darwin/arm64", "comma-separated targets")
 	installers := flag.Bool("require-installers", false, "fail when a Windows target has no installer or a Linux target no RPM package")
 	dmg := flag.Bool("require-dmg", false, "fail when a macOS target has no disk image")
+	budgetFile := flag.String("budget", "", "size budget file (tools/verify-release/budget.json): fail when a target weighs more than it allows")
 	flag.Parse()
-	if err := verify(*dir, *version, strings.Split(*targets, ","), *installers, *dmg); err != nil {
+	var bud *budget
+	if *budgetFile != "" {
+		var err error
+		if bud, err = loadBudget(*budgetFile); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	if err := verify(*dir, *version, strings.Split(*targets, ","), *installers, *dmg, bud); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	fmt.Println("Verified release archives, checksums, binary targets and executable permissions")
 }
 
-func verify(dir, version string, targets []string, requireInstallers, requireDmg bool) error {
+// verify checks the release in dir. With a budget, it also checks that no target
+// weighs more than the budget allows.
+func verify(dir, version string, targets []string, requireInstallers, requireDmg bool, bud *budget) error {
 	installers := 0
 	if dir == "" || version == "" {
 		return fmt.Errorf("-dir and -version are required")
@@ -76,14 +87,21 @@ func verify(dir, version string, targets []string, requireInstallers, requireDmg
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+		measured := sizes{archive: int64(len(data)), desktop: files[desktopRel(osName)].size}
 		update := selfupdate.ArchiveName(version, osName+"-"+arch)
 		expected[update] = true
 		data, err = os.ReadFile(filepath.Join(dir, update))
 		if err != nil {
 			return err
 		}
+		measured.update = int64(len(data))
 		if err := verifyUpdateArchive(data, files, osName); err != nil {
 			return fmt.Errorf("%s: %w", update, err)
+		}
+		if bud != nil {
+			if err := bud.check(target, measured); err != nil {
+				return err
+			}
 		}
 		for _, x := range extras(version, osName, arch, files, requireInstallers, requireDmg) {
 			data, err := os.ReadFile(filepath.Join(dir, x.name))
@@ -187,6 +205,7 @@ const archiveRoot = "Pail"
 type archiveFile struct {
 	mode fs.FileMode
 	sum  [32]byte
+	size int64
 }
 
 // verifyArchive checks a user archive, whose entries are all under base, and
@@ -234,7 +253,7 @@ func verifyArchive(data []byte, base, version, osName, arch string) (map[string]
 			return fmt.Errorf("invalid file contents %q: %v", rel, err)
 		}
 		required[rel] = true
-		files[rel] = archiveFile{mode.Perm(), sha256.Sum256(body)}
+		files[rel] = archiveFile{mode.Perm(), sha256.Sum256(body), int64(len(body))}
 		executable := rel == cliPath || rel == desktopPath || rel == "install.sh"
 		if want := fs.FileMode(0o644); executable && mode.Perm() != 0o755 || !executable && mode.Perm() != want {
 			return fmt.Errorf("%s: mode is %o", rel, mode.Perm())
@@ -328,7 +347,7 @@ func verifyUpdateArchive(data []byte, user map[string]archiveFile, osName string
 		if err != nil {
 			return err
 		}
-		got[name] = archiveFile{mode.Perm(), sha256.Sum256(body)}
+		got[name] = archiveFile{mode.Perm(), sha256.Sum256(body), int64(len(body))}
 		return nil
 	})
 	if err != nil {

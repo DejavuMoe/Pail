@@ -38,8 +38,19 @@ test('requires the job names the CI workflow produces', () => {
     names.push(`Test ${m[1]}${m[2] ? ` ${m[2]}` : ''}`);
   }
   for (const part of ci.match(/^ {8}part: \[([^\]]+)\]$/m)[1].split(/,\s*/)) names.push(`Race ${part}`);
+  for (const config of ci.match(/^ {8}config: \[([^\]]+)\]$/m)[1].split(/,\s*/)) names.push(`Staticcheck ${config}`);
   assert.deepEqual([...names].sort(), [...requiredJobs['ci.yml']].sort());
   assert.equal(shards.length, 10);
+});
+
+// Each Staticcheck job runs one line of the matrix file, by its name, and
+// staticcheck accepts only plain names there.
+test('has a Staticcheck job for every line of the staticcheck matrix', () => {
+  const matrix = readFileSync(new URL('../.github/staticcheck.matrix', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const lines = matrix.split('\n').filter(Boolean).map(line => line.split(':')[0]);
+  const jobs = requiredJobs['ci.yml'].filter(name => name.startsWith('Staticcheck ')).map(name => name.slice('Staticcheck '.length));
+  assert.deepEqual([...lines].sort(), [...jobs].sort());
+  for (const line of lines) assert.match(line, /^[A-Za-z_][A-Za-z0-9_]*$/);
 });
 
 for (const name of shards) {

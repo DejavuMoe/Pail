@@ -42,11 +42,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The parts of a runner share one cache: the Go build cache is keyed by
+      # content, so a cache per part stored the same packages again, and the
+      # copies together crowded other caches out of the 10 GB the repository
+      # may keep.
       - name: Select native build cache
         shell: bash
-        env:
-          TEST_PART: ${{ matrix.part }}
-        run: printf '%s\n' "native${TEST_PART:+-$TEST_PART}" > .ci-go-cache-scope
+        run: printf '%s\n' native > .ci-go-cache-scope
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -109,10 +111,77 @@ jobs:
           node --test scripts/*.test.mjs
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
           sh scripts/test-publish-site.sh
+
+  # One job per line of .github/staticcheck.matrix, so that the platforms are
+  # checked at the same time.
+  staticcheck:
+    name: Staticcheck ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [linux, linux_demo, windows, darwin]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: Staticcheck
         env:
           CGO_ENABLED: "0"
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -matrix ./... < .github/staticcheck.matrix
+          CONFIG: ${{ matrix.config }}
+        run: grep "^$CONFIG:" .github/staticcheck.matrix | go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 -matrix ./...
+
+  # Functions that no program and no test reaches. The baseline is none: a new
+  # one is deleted, or used, in the change that adds it. deadcode exits 0
+  # whatever it finds, so its output is what fails the job. It runs for each
+  # platform, as a function only one platform calls is dead on the others.
+  deadcode:
+    name: Deadcode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Unreachable functions
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go install golang.org/x/tools/cmd/deadcode@v0.53.0
+          deadcode="$(go env GOPATH)/bin/deadcode"
+          found=0
+          for config in "linux:" "linux:pail_demo,pail_pprof" "windows:" "darwin:"; do
+            goos="${config%%:*}"
+            tags="${config#*:}"
+            echo "== deadcode GOOS=$goos tags=${tags:-none}"
+            args=(-test)
+            if [ -n "$tags" ]; then args+=(-tags "$tags"); fi
+            out="$(GOOS="$goos" "$deadcode" "${args[@]}" ./...)"
+            if [ -n "$out" ]; then
+              printf '%s\n' "$out"
+              found=1
+            fi
+          done
+          exit "$found"
+
+  vulnerabilities:
+    name: Vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: Known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
@@ -128,10 +197,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The four parts share one cache, for the reason the native jobs do.
       - name: Select race build cache
-        env:
-          CACHE_SCOPE: race-${{ matrix.part }}
-        run: printf '%s\n' "$CACHE_SCOPE" > .ci-go-cache-scope
+        run: printf '%s\n' race > .ci-go-cache-scope
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
