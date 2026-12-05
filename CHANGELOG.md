@@ -4,6 +4,21 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.1] - 2026-12-05
+
+### Changed
+
+- Closing Pail to the system tray releases the window and its graphics memory until you open it again, restoring the window at its previous position and size.
+- Scrolling, hovering, and sorting large folders use less memory, and memory freed after closing large listings is returned to the system sooner.
+- Previewing a picture larger than 16 megapixels scales the preview to 4096 pixels on the longer side, cutting preview memory roughly in half while still showing the picture's full dimensions.
+- Starting Pail no longer blocks on temporary-file cleanup, and the app does not poll the vault in the background while the vault is locked or unused.
+- Portable `.zip` and `.tar.gz` downloads use tighter compression, making archives slightly smaller.
+- Linux `.deb` and `.rpm` packages recommend `ca-certificates` so HTTPS works out of the box on minimal systems.
+
+### Fixed
+
+- `pail help cloudfront` did not list `cloudfront ls`; it now shows both `cloudfront ls` and `cloudfront invalidate`.
+
 ## [0.8.0] - 2026-12-05
 
 ### Added
