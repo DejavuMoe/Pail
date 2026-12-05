@@ -68,6 +68,8 @@ type Config struct {
 	HTTP1Only bool
 	// HTTPClient overrides the transport (tests). When nil NewHTTPClient is used.
 	HTTPClient aws.HTTPClient
+	// S3Retryer overrides the SDK retryer, for example to skip backoff in tests.
+	S3Retryer aws.Retryer
 }
 
 // NormalizeProxy checks a proxy address, scheme://[user[:password]@]host[:port],
@@ -270,6 +272,9 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 	}
 	c.sdk = s3.NewFromConfig(ac, func(o *s3.Options) {
 		o.UsePathStyle = cfg.UsePathStyle
+		if cfg.S3Retryer != nil {
+			o.Retryer = cfg.S3Retryer
+		}
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(strings.TrimRight(cfg.Endpoint, "/"))
 		}
@@ -295,7 +300,7 @@ func New(ctx context.Context, cfg Config) (*Client, error) {
 func (c *Client) Region() string { return c.region }
 
 // S3 returns the underlying SDK client for simple calls (Head, List, Put, Tagging, ...).
-// It uses the standard SDK retryer (3 attempts).
+// It uses the standard SDK retryer (3 attempts) unless overridden in Config.
 func (c *Client) S3() *s3.Client { return c.sdk }
 
 // ErrorCode returns the S3/smithy error code, or "" when err carries none.

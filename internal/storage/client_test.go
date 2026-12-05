@@ -17,6 +17,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
+
+	"github.com/DejavuMoe/Pail/internal/s3test"
 )
 
 func testConfig(server *httptest.Server) Config {
@@ -28,6 +30,7 @@ func testClient(t *testing.T, h http.HandlerFunc) *Client {
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
 	cfg := testConfig(server)
+	cfg.S3Retryer = s3test.ZeroBackoffRetryer()
 	tl := &transportLog{base: server.Client().Transport}
 	cfg.HTTPClient = &http.Client{Transport: tl}
 	// Registered after server.Close, so it runs before it.

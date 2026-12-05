@@ -103,6 +103,7 @@ func TestMissingKeyringSecretIsReported(t *testing.T) {
 }
 
 func TestConcurrentFirstUseSharesOneKeyringRead(t *testing.T) {
+	t.Parallel()
 	srv := stubS3(t, nil)
 	kr := newTestKeyring()
 	s := newTestService(t, kr)

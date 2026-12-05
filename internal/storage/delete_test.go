@@ -99,6 +99,7 @@ type xmlItem struct {
 }
 
 func TestDeleteObjectsProtocolChunksAndOrder(t *testing.T) {
+	t.Parallel()
 	for _, partial := range []bool{false, true} {
 		t.Run(fmt.Sprint(partial), func(t *testing.T) {
 			sel := ids(1005)
@@ -129,7 +130,8 @@ func TestDeleteObjectsProtocolChunksAndOrder(t *testing.T) {
 					w.WriteHeader(400)
 					return
 				}
-				if _, err := fmt.Sscanf(body.Objects[0].VersionID, "v-%d", &offset); err != nil || offset+len(body.Objects) > len(sel) {
+				if _, err := fmt.Sscanf(body.Objects[0].VersionID, "v-%d", &offset); err != nil ||
+					offset < 0 || offset%1000 != 0 || offset+len(body.Objects) > len(sel) {
 					t.Errorf("batch starts at %q with %d objects", body.Objects[0].VersionID, len(body.Objects))
 					w.WriteHeader(400)
 					return
@@ -162,9 +164,10 @@ func TestDeleteObjectsProtocolChunksAndOrder(t *testing.T) {
 			})
 			res := c.DeleteObjects(context.Background(), "bucket", sel)
 			mu.Lock()
+			matched := len(batches) == 2 && batches[0] == 1000 && batches[1000] == 5
 			got := fmt.Sprint(batches)
 			mu.Unlock()
-			if got != "map[0:1000 1000:5]" || len(res) != 1005 {
+			if !matched || len(res) != 1005 {
 				t.Fatalf("batches=%s results=%d, want map[0:1000 1000:5] and 1005", got, len(res))
 			}
 			fails := 0
@@ -185,6 +188,7 @@ func TestDeleteObjectsProtocolChunksAndOrder(t *testing.T) {
 }
 
 func TestDeleteObjectsBatchBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, n := range []int{0, 1, 1000, 1001, 2001} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			// Batches are keyed by their first version ID, so an SDK retry of
@@ -288,6 +292,7 @@ func TestDeleteObjectsCancellation(t *testing.T) {
 // A chunk the service refused with a 4xx is definitively failed (nothing was
 // deleted); later chunks are still attempted when not cancelled.
 func TestDeleteObjectsChunkErrorContinues(t *testing.T) {
+	t.Parallel()
 	var refusals atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -326,6 +331,7 @@ func TestDeleteObjectsChunkErrorContinues(t *testing.T) {
 
 // Transient failures use the standard SDK retryer (3 attempts) for DeleteObjects too.
 func TestDeleteObjectsRetriesTransientErrors(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)

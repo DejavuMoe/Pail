@@ -22,6 +22,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 )
 
 const (
@@ -106,6 +109,7 @@ type bucket struct {
 	location   string
 	versioning string // "", "Enabled", "Suspended"
 	objects    map[string][]*version
+	keys       []string // sorted object keys; nil after key membership changes
 	sub        map[string][]byte
 	tags       []tag
 	tagsSet    bool
@@ -135,6 +139,13 @@ func New() *Server {
 	s.ts = httptest.NewServer(http.HandlerFunc(s.serve))
 	s.URL = s.ts.URL
 	return s
+}
+
+// ZeroBackoffRetryer preserves SDK retry decisions and skips waiting between attempts.
+func ZeroBackoffRetryer() aws.Retryer {
+	return retry.NewStandard(func(o *retry.StandardOptions) {
+		o.Backoff = retry.BackoffDelayerFunc(func(int, error) (time.Duration, error) { return 0, nil })
+	})
 }
 
 // Close shuts the server down.
@@ -306,6 +317,9 @@ func (s *Server) DeleteMarker(bucketName, key string) string {
 		return ""
 	}
 	m := &version{marker: true, modified: now(), id: newID()}
+	if _, exists := b.objects[key]; !exists {
+		b.keys = nil
+	}
 	b.objects[key] = append([]*version{m}, b.objects[key]...)
 	return m.id
 }
@@ -333,6 +347,19 @@ func (s *Server) SetStorageClass(bucketName, key, class string) bool {
 	if b := s.buckets[bucketName]; b != nil {
 		if v := b.current(key); v != nil && !v.marker {
 			v.storageClass = class
+			return true
+		}
+	}
+	return false
+}
+
+// SetLastModified changes the modification time of the current version.
+func (s *Server) SetLastModified(bucketName, key string, modified time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b := s.buckets[bucketName]; b != nil {
+		if v := b.current(key); v != nil {
+			v.modified = modified
 			return true
 		}
 	}
@@ -369,6 +396,9 @@ func (b *bucket) find(key, id string) *version {
 
 // insert adds v as the newest version, applying the versioning state.
 func (b *bucket) insert(key string, v *version) {
+	if _, exists := b.objects[key]; !exists {
+		b.keys = nil
+	}
 	switch b.versioning {
 	case "Enabled":
 		v.id = newID()
@@ -407,14 +437,14 @@ func (b *bucket) hasObjects() bool {
 }
 
 func (b *bucket) sortedKeys() []string {
-	keys := make([]string, 0, len(b.objects))
-	for k, vs := range b.objects {
-		if len(vs) > 0 {
-			keys = append(keys, k)
+	if b.keys == nil {
+		b.keys = make([]string, 0, len(b.objects))
+		for k := range b.objects {
+			b.keys = append(b.keys, k)
 		}
+		sort.Strings(b.keys)
 	}
-	sort.Strings(keys)
-	return keys
+	return b.keys
 }
 
 type delResult struct {
@@ -431,6 +461,7 @@ func (b *bucket) deleteKey(key, vid string) delResult {
 				b.objects[key] = append(append([]*version(nil), vs[:i]...), vs[i+1:]...)
 				if len(b.objects[key]) == 0 {
 					delete(b.objects, key)
+					b.keys = nil
 				}
 				return delResult{versionID: vid, marker: v.marker}
 			}
@@ -438,7 +469,10 @@ func (b *bucket) deleteKey(key, vid string) delResult {
 		return delResult{versionID: vid}
 	}
 	if b.versioning == "" {
-		delete(b.objects, key)
+		if _, exists := b.objects[key]; exists {
+			delete(b.objects, key)
+			b.keys = nil
+		}
 		return delResult{}
 	}
 	m := &version{marker: true, modified: now()}
@@ -457,19 +491,27 @@ type resp struct {
 
 func newResp(status int) *resp { return &resp{status: status, h: http.Header{}, headLen: -1} }
 
-type xw struct{ strings.Builder }
+type xw struct{ bytes.Buffer }
 
-func (x *xw) open(n string)             { x.WriteString("<" + n + ">") }
-func (x *xw) end(n string)              { x.WriteString("</" + n + ">") }
+func (x *xw) open(n string) {
+	x.WriteByte('<')
+	x.WriteString(n)
+	x.WriteByte('>')
+}
+
+func (x *xw) end(n string) {
+	x.WriteString("</")
+	x.WriteString(n)
+	x.WriteByte('>')
+}
+
 func (x *xw) root(n string)             { x.WriteString("<" + n + ` xmlns="` + xmlNS + `">`) }
 func (x *xw) eli(n string, v int64)     { x.el(n, strconv.FormatInt(v, 10)) }
 func (x *xw) elb(n string, v bool)      { x.el(n, strconv.FormatBool(v)) }
 func (x *xw) elt(n string, t time.Time) { x.el(n, t.UTC().Format(isoTime)) }
 func (x *xw) el(n, v string) {
 	x.open(n)
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(v))
-	x.Write(b.Bytes())
+	_ = xml.EscapeText(&x.Buffer, []byte(v))
 	x.end(n)
 }
 func (x *xw) owner() {
@@ -492,10 +534,11 @@ type call struct {
 
 func (c *call) xmlResp(status int, build func(x *xw)) *resp {
 	x := &xw{}
+	x.WriteString(xml.Header)
 	build(x)
 	rs := newResp(status)
 	rs.h.Set("Content-Type", "application/xml")
-	rs.body = []byte(xml.Header + x.String())
+	rs.body = x.Bytes()
 	return rs
 }
 
@@ -565,11 +608,18 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if f := c.fault; f != nil {
 		if f.Delay > 0 {
+			// net/http can observe a disconnected client after it reads the body.
+			if !c.readRequestBody(w) {
+				return
+			}
 			t := time.NewTimer(f.Delay)
 			select {
 			case <-t.C:
 			case <-r.Context().Done():
 				t.Stop()
+				return
+			}
+			if r.Context().Err() != nil {
 				return
 			}
 		}
@@ -613,12 +663,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := readBody(r)
-	if err != nil {
-		s.writeResp(w, r, id, c.fail(400, "IncompleteBody", err.Error()))
+	if (c.fault == nil || c.fault.Delay <= 0) && !c.readRequestBody(w) {
 		return
 	}
-	c.body = body
 	if rs := c.checkContentMD5(); rs != nil {
 		s.writeResp(w, r, id, rs)
 		return
@@ -632,6 +679,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	rs := c.dispatch(bname)
 	s.mu.Unlock()
 	s.writeResp(w, r, id, rs)
+}
+
+func (c *call) readRequestBody(w http.ResponseWriter) bool {
+	body, err := readBody(c.r)
+	if err != nil {
+		c.s.writeResp(w, c.r, c.id, c.fail(400, "IncompleteBody", err.Error()))
+		return false
+	}
+	c.body = body
+	return true
 }
 
 // md5Subresources are the subresources of the requests that S3 has always

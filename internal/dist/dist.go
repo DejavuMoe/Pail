@@ -23,6 +23,3 @@ PAIL_CLI=1 exec "$(dirname "$self")/pail-desktop" "$@"
 // LauncherPackage is the main package of pail.exe of the Windows releases,
 // which starts pail-desktop.exe as the command line tool.
 const LauncherPackage = "github.com/DejavuMoe/Pail/cmd/pail-launcher"
-
-// DesktopPackage is the main package of the desktop program.
-const DesktopPackage = "github.com/DejavuMoe/Pail/cmd/pail-desktop"

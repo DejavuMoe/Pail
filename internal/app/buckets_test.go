@@ -162,6 +162,7 @@ func TestBucketEmptyAllVersions(t *testing.T) {
 }
 
 func TestBucketEmptyManyObjectsAcrossChunks(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	e.srv.CreateBucket("big", false)
 	for i := 0; i < 1105; i++ {

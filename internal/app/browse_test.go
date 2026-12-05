@@ -38,6 +38,11 @@ func newS3Env(t *testing.T) *s3Env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry, err := s.entry(context.Background(), acc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry.cfg.S3Retryer = s3test.ZeroBackoffRetryer()
 	return &s3Env{t: t, s: s, srv: srv, acc: acc}
 }
 
@@ -168,6 +173,7 @@ func TestListFoldersObjectsAndPlaceholders(t *testing.T) {
 }
 
 func TestListPagination(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	e.srv.CreateBucket("b", false)
 	var want []string

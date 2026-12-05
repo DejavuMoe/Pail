@@ -19,6 +19,7 @@ func bkVersionIDs(vs []s3test.VersionInfo) []string {
 }
 
 func TestVersionsListingOrderWithMarkers(t *testing.T) {
+	t.Parallel()
 	e := newS3Env(t)
 	e.srv.CreateBucket("bkt", true)
 	put := func(k, data string) string { return e.srv.PutObject("bkt", k, []byte(data), "text/plain", nil) }
@@ -27,9 +28,14 @@ func TestVersionsListingOrderWithMarkers(t *testing.T) {
 	bm := e.srv.DeleteObject("bkt", "b") // delete marker on top of b
 	put("sub/x", "x1")
 	d1 := put("d", "d1")
-	time.Sleep(1100 * time.Millisecond)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if !e.srv.SetLastModified("bkt", "d", base) {
+		t.Fatal("missing first version of d")
+	}
 	dm := e.srv.DeleteMarker("bkt", "d")
-	time.Sleep(1100 * time.Millisecond)
+	if !e.srv.SetLastModified("bkt", "d", base.Add(time.Second)) {
+		t.Fatal("missing delete marker for d")
+	}
 	d2 := put("d", "d2")
 
 	page, err := e.s.ListVersions(testCtx(t), e.loc("bkt", ""), "", "")

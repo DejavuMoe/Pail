@@ -135,6 +135,7 @@ func allProto(got []string, want string, n int) bool {
 // On an endpoint that speaks HTTP/2, the parts of a multipart upload travel
 // over HTTP/1.1 connections and every other request stays on HTTP/2.
 func TestUploadBodiesLeaveHTTP2(t *testing.T) {
+	t.Parallel()
 	sink := newUploadSink(t, true, true)
 	c := sink.client(t, nil)
 	data := make([]byte, 11<<20+123)
@@ -196,6 +197,7 @@ func TestUploadBodiesLeaveHTTP2(t *testing.T) {
 // The first request of a client may be an upload: it goes out before the
 // endpoint has shown which protocol it speaks.
 func TestUploadRouteLearnsFromTheFirstAnswer(t *testing.T) {
+	t.Parallel()
 	sink := newUploadSink(t, true, false)
 	c := sink.client(t, nil)
 	body := make([]byte, 128<<10)
@@ -221,6 +223,7 @@ func TestUploadRouteLearnsFromTheFirstAnswer(t *testing.T) {
 // An endpoint without HTTP/2 (AWS S3, most S3-compatible services) keeps one
 // connection pool for uploads and everything else.
 func TestHTTP1EndpointSharesConnections(t *testing.T) {
+	t.Parallel()
 	sink := newUploadSink(t, false, false)
 	c := sink.client(t, nil)
 	body := make([]byte, 128<<10)

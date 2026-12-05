@@ -20,12 +20,12 @@ import (
 	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
-func setup(t *testing.T) (*s3test.Server, *storage.Client, *s3.Client) {
+func setup(t testing.TB) (*s3test.Server, *storage.Client, *s3.Client) {
 	t.Helper()
 	srv := s3test.New()
 	t.Cleanup(srv.Close)
 	cl, err := storage.New(context.Background(), storage.Config{Endpoint: srv.URL, Region: "us-east-1", UsePathStyle: true,
-		AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret"})
+		AccessKeyID: "AKIDEXAMPLE", SecretAccessKey: "secret", S3Retryer: s3test.ZeroBackoffRetryer()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +33,97 @@ func setup(t *testing.T) (*s3test.Server, *storage.Client, *s3.Client) {
 }
 
 func s(v string) *string { return aws.String(v) }
+
+func BenchmarkListFlat100k(b *testing.B) {
+	srv, _, c := setup(b)
+	srv.CreateBucket("bucket", false)
+	for i := range 100000 {
+		srv.PutObject("bucket", fmt.Sprintf("key-%06d", i), nil, "", nil)
+	}
+	for b.Loop() {
+		p := s3.NewListObjectsV2Paginator(c, &s3.ListObjectsV2Input{Bucket: s("bucket")})
+		count := 0
+		for p.HasMorePages() {
+			page, err := p.NextPage(context.Background(), storage.FastList)
+			if err != nil {
+				b.Fatal(err)
+			}
+			count += len(page.Contents)
+		}
+		if count != 100000 {
+			b.Fatalf("listed %d objects", count)
+		}
+	}
+}
+
+func TestListingsSeeKeyMembershipChanges(t *testing.T) {
+	srv, cl, c := setup(t)
+	ctx := context.Background()
+	srv.CreateBucket("bucket", true)
+	old := srv.PutObject("bucket", "old", nil, "", nil)
+	versions := &s3.ListObjectVersionsInput{Bucket: s("bucket")}
+	if out, err := c.ListObjectVersions(ctx, versions); err != nil || len(out.Versions) != 1 {
+		t.Fatalf("initial listing: %+v, %v", out, err)
+	}
+	srv.PutObject("bucket", "new", nil, "", nil)
+	srv.DeleteMarker("bucket", "marker-only")
+	cl.DeleteObjects(ctx, "bucket", []storage.ObjectID{{Key: "old", VersionID: old}})
+
+	out, err := c.ListObjectVersions(ctx, versions)
+	if err != nil || len(out.Versions) != 1 || aws.ToString(out.Versions[0].Key) != "new" ||
+		len(out.DeleteMarkers) != 1 || aws.ToString(out.DeleteMarkers[0].Key) != "marker-only" {
+		t.Fatalf("versions after mutations: %+v, %v", out, err)
+	}
+	live, err := c.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: s("bucket")})
+	if err != nil || len(live.Contents) != 1 || aws.ToString(live.Contents[0].Key) != "new" {
+		t.Fatalf("live keys after mutations: %+v, %v", live, err)
+	}
+}
+
+func TestCanceledDelayedPutReleasesHandler(t *testing.T) {
+	srv, _, c := setup(t)
+	srv.CreateBucket("bucket", false)
+	started := make(chan struct{}, 1)
+	srv.Inject(func(r *http.Request) *s3test.Fault {
+		if r.Method != http.MethodPut {
+			return nil
+		}
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		return &s3test.Fault{Delay: 6 * time.Second}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	put := make(chan error, 1)
+	go func() {
+		_, err := c.PutObject(ctx, &s3.PutObjectInput{Bucket: s("bucket"), Key: s("key"), Body: bytes.NewReader(make([]byte, 1<<20))})
+		put <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("PUT did not reach the fixture")
+	}
+	cancel()
+	if err := <-put; !errors.Is(err, context.Canceled) {
+		t.Fatalf("PUT returned %v", err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		srv.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("fixture handler is still waiting on the fault delay")
+	}
+	if _, exists := srv.Object("bucket", "key"); exists {
+		t.Fatal("canceled PUT created an object")
+	}
+}
 
 func TestBucketsAndLocation(t *testing.T) {
 	srv, cl, c := setup(t)

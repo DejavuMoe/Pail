@@ -3,6 +3,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -67,7 +68,7 @@ func newEnv(t *testing.T, versioned bool) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bucket := fmt.Sprintf("pail-it-%d", time.Now().UnixNano())
+	bucket := "pail-it-" + strings.ToLower(rand.Text())
 	if _, err := c.S3().CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String(bucket)}); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +125,7 @@ func (e *env) listAll(t *testing.T, prefix string) []string {
 }
 
 func TestSpecialKeysAndCopy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, false)
 	keys := []string{"特殊 目录/a+b%25?#.txt", "特殊 目录/二号.txt", "a b/c+d/e%f.txt", "plus+/sp ace", "nested/a/b/c/d/e.bin", "100%/done", "emoji/😀.txt", "quote'\"/x", "tilde~/ampersand&.txt"}
 	payload := []byte("unicode, spaces, plus, percent, hash and question mark\n")
@@ -157,6 +159,7 @@ func TestSpecialKeysAndCopy(t *testing.T) {
 }
 
 func TestPagination1005Objects(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, false)
 	const n = 1005
 	var made atomic.Int32
@@ -206,6 +209,7 @@ func TestPagination1005Objects(t *testing.T) {
 }
 
 func TestMultipartUploadDownloadRoundTrip(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, false)
 	payload := make([]byte, 12*1024*1024+4321)
 	for i := range payload {
@@ -260,6 +264,7 @@ func TestMultipartUploadDownloadRoundTrip(t *testing.T) {
 }
 
 func TestMultipartCopy(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, false)
 	payload := bytes.Repeat([]byte("0123456789abcdef"), 700000) // 11.2 MB
 	src, dst := "copy/src.bin", "copy/dst 复制.bin"
@@ -289,6 +294,7 @@ func TestMultipartCopy(t *testing.T) {
 }
 
 func TestVersioningDeleteMarkersAndDeleteObjects(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, true)
 	key := "versions/对象 +.txt"
 	v1 := e.put(t, key, []byte("first"))
@@ -353,6 +359,7 @@ func TestVersioningDeleteMarkersAndDeleteObjects(t *testing.T) {
 }
 
 func TestPresignGetAndHead(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, true)
 	key, payload := "presign/空 格+%?#.txt", []byte("presigned payload")
 	v := e.put(t, key, payload)
@@ -425,6 +432,7 @@ func TestBucketsAndRegion(t *testing.T) {
 // Checksums against a real S3-compatible service in every mode, including the
 // multipart path that otherwise adds CRC32 on its own.
 func TestChecksumModes(t *testing.T) {
+	t.Parallel()
 	e := newEnv(t, false)
 	payload := bytes.Repeat([]byte("checksum"), 1<<20) // 8 MiB => multipart at 5 MiB parts
 	for _, mode := range []string{"", storage.ChecksumAuto, storage.ChecksumWhenRequired, storage.ChecksumWhenSupported} {

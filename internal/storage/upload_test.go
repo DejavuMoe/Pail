@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -128,18 +129,38 @@ func FuzzUploadRetryProgress(f *testing.F) {
 }
 
 func TestUploadProgressIsByteLevel(t *testing.T) {
+	t.Parallel()
 	for _, size := range []int{3 << 20, 11 << 20} { // single PutObject, multipart
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			var mu sync.Mutex
 			stored := map[string][]byte{}
-			c := testClient(t, multipartHandler(t, &mu, stored, nil))
+			handler := multipartHandler(t, &mu, stored, nil)
+			// Read the body synchronously in the transport so the assertion
+			// measures progress per read without a loopback connection retry.
+			hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Body == nil {
+					r = r.Clone(r.Context())
+					r.Body = http.NoBody
+				}
+				defer r.Body.Close()
+				w := httptest.NewRecorder()
+				handler(w, r)
+				return w.Result(), nil
+			})}
+			c, err := New(context.Background(), Config{Endpoint: "http://127.0.0.1", Region: "us-east-1",
+				AccessKeyID: "test-access", SecretAccessKey: "test-secret", UsePathStyle: true, HTTPClient: hc})
+			if err != nil {
+				t.Fatal(err)
+			}
 			var reports []int64
 			data := bytes.Repeat([]byte("pail"), size/4)
-			_, err := c.Upload(context.Background(), &s3.PutObjectInput{Bucket: aws.String("b"), Key: aws.String("k"), Body: bytes.NewReader(data)},
+			_, err = c.Upload(context.Background(), &s3.PutObjectInput{Bucket: aws.String("b"), Key: aws.String("k"), Body: bytes.NewReader(data)},
 				TransferOptions{PartSize: 5 << 20, Concurrency: 2, Progress: func(n int64) { mu.Lock(); reports = append(reports, n); mu.Unlock() }})
 			if err != nil {
 				t.Fatal(err)
 			}
+			mu.Lock()
+			defer mu.Unlock()
 			checkProgress(t, reports, int64(size))
 			if len(reports) < size/maxProgressStep {
 				t.Fatalf("only %d progress reports for %d bytes", len(reports), size)
@@ -149,8 +170,6 @@ func TestUploadProgressIsByteLevel(t *testing.T) {
 					t.Fatalf("progress jumped by %d", reports[i]-reports[i-1])
 				}
 			}
-			mu.Lock()
-			defer mu.Unlock()
 			if !bytes.Equal(stored["object"], data) {
 				t.Fatalf("stored %d bytes, want %d", len(stored["object"]), len(data))
 			}
@@ -205,6 +224,7 @@ func multipartHandler(t *testing.T, mu *sync.Mutex, stored map[string][]byte, on
 }
 
 func TestMultipartRetriedPartIsNotDoubleCounted(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stored := map[string][]byte{}
 	var reports []int64
@@ -239,6 +259,7 @@ func TestMultipartRetriedPartIsNotDoubleCounted(t *testing.T) {
 }
 
 func TestMultipartRequestFields(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{ChecksumWhenRequired, ChecksumWhenSupported} {
 		t.Run(mode, func(t *testing.T) {
 			var mu sync.Mutex
@@ -323,6 +344,7 @@ func TestSinglePutCarriesConditionsAndVersion(t *testing.T) {
 type onlyReader struct{ io.Reader }
 
 func TestStreamedUpload(t *testing.T) {
+	t.Parallel()
 	data := make([]byte, 11<<20+7)
 	for i := range data {
 		data[i] = byte(i * 31)
@@ -373,6 +395,7 @@ func TestStreamedUpload(t *testing.T) {
 }
 
 func TestAbortKeepsOwnerAndPayer(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	stored := map[string][]byte{}
 	c := testClient(t, multipartHandler(t, &mu, stored, func(r *http.Request, _ []byte) bool { return r.URL.Query().Get("partNumber") != "2" }))
