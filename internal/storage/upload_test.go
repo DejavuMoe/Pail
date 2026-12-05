@@ -152,10 +152,11 @@ func TestUploadProgressIsByteLevel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			const concurrency = 2
 			var reports []int64
 			data := bytes.Repeat([]byte("pail"), size/4)
 			_, err = c.Upload(context.Background(), &s3.PutObjectInput{Bucket: aws.String("b"), Key: aws.String("k"), Body: bytes.NewReader(data)},
-				TransferOptions{PartSize: 5 << 20, Concurrency: 2, Progress: func(n int64) { mu.Lock(); reports = append(reports, n); mu.Unlock() }})
+				TransferOptions{PartSize: 5 << 20, Concurrency: concurrency, Progress: func(n int64) { mu.Lock(); reports = append(reports, n); mu.Unlock() }})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,9 +166,13 @@ func TestUploadProgressIsByteLevel(t *testing.T) {
 			if len(reports) < size/maxProgressStep {
 				t.Fatalf("only %d progress reports for %d bytes", len(reports), size)
 			}
+			// Two concurrent part readers can both advance the shared atomic counter
+			// before the first acquires mu, so a single observed step can span up to
+			// concurrency*maxProgressStep (still far below the 5 MiB part size).
+			maxJump := int64(concurrency * maxProgressStep)
 			for i := 1; i < len(reports); i++ {
-				if reports[i]-reports[i-1] > maxProgressStep {
-					t.Fatalf("progress jumped by %d", reports[i]-reports[i-1])
+				if reports[i]-reports[i-1] > maxJump {
+					t.Fatalf("progress jumped by %d (limit %d)", reports[i]-reports[i-1], maxJump)
 				}
 			}
 			if !bytes.Equal(stored["object"], data) {
