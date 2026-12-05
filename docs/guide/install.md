@@ -182,4 +182,4 @@ go build -o build/ ./cmd/pail-desktop ./cmd/pail
 
 This builds the desktop app and the command-line tool as two programs of their own.
 
-A build from source does not update itself. Tests, release packaging and the project layout are described in [CONTRIBUTING.md](https://github.com/DejavuMoe/Pail/blob/master/CONTRIBUTING.md).
+A build from source does not update itself. Tests and release packaging are described in [CONTRIBUTING.md](https://github.com/DejavuMoe/Pail/blob/master/CONTRIBUTING.md).

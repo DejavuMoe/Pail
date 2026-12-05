@@ -12,7 +12,7 @@ The desktop app and the pail command share one configuration folder, the `Pail` 
 | macOS | `~/Library/Application Support/Pail` |
 | Linux | `~/.config/Pail` |
 
-Both programs accept `--config-dir` to use another folder instead.
+Both the desktop app and `pail` accept `--config-dir` to use another folder instead.
 
 ### What the folder holds
 

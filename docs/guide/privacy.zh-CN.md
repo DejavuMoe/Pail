@@ -12,7 +12,7 @@ Pail 把设置保存在本机的一个文件夹里，把机密存进系统钥匙
 | macOS | `~/Library/Application Support/Pail` |
 | Linux | `~/.config/Pail` |
 
-两个程序都接受 `--config-dir`，用来改用其他文件夹。
+桌面应用和 `pail` 都接受 `--config-dir`，用来改用其他文件夹。
 
 ### 文件夹里有什么
 

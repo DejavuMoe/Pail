@@ -52,7 +52,7 @@ Download the file for your system from the [latest release](https://github.com/D
 
 `<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 11 or later is needed. There are no 32-bit builds.
 
-Every download holds the desktop app `pail-desktop` and the command-line tool `pail`. On macOS the desktop app is `Pail.app`, and `pail` is inside it at `Pail.app/Contents/MacOS/pail`. The [install guide](docs/guide/install.md) covers each download, the `pail` command and uninstalling.
+Every download holds one program with two entry points, `pail-desktop` and `pail`. On macOS the desktop app is `Pail.app`, and `pail` is inside it at `Pail.app/Contents/MacOS/pail`. The Linux command-line-only archive holds `pail` alone. The [install guide](docs/guide/install.md) covers each download, the `pail` command and uninstalling.
 
 ### Check the download
 
@@ -147,7 +147,7 @@ You need Go 1.27.4. No C compiler is required.
 go build -o build/ ./cmd/pail-desktop ./cmd/pail
 ```
 
-Tests, release packaging and the project layout are described in [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests and release packaging are described in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

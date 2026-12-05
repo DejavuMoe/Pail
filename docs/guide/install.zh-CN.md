@@ -182,4 +182,4 @@ go build -o build/ ./cmd/pail-desktop ./cmd/pail
 
 这样构建出来的桌面应用和命令行工具是两个独立的程序。
 
-从源码构建的版本不会自动更新。测试、发布打包和项目结构见 [CONTRIBUTING.md](https://github.com/DejavuMoe/Pail/blob/master/CONTRIBUTING.md)（英文）。
+从源码构建的版本不会自动更新。测试和发布打包见 [CONTRIBUTING.md](https://github.com/DejavuMoe/Pail/blob/master/CONTRIBUTING.md)（英文）。
