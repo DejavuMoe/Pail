@@ -242,7 +242,7 @@ func (a *app) folderSizeCell(c *ui.Context, e *Entry) {
 	k := tk(c)
 	fs := a.folderSizeOf(e.Key)
 	box := ui.Row(c.Key("size")).FillWidth().Height(18).Gap(6).AlignItems(ui.Center).Justify(ui.End)
-	if a.dropTarget(box, a.dropDest(e)) {
+	if a.dropRow(box, e) {
 		a.mg.dropKey = e.Key
 	}
 	text := func(s string, col ui.Color) {

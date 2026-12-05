@@ -546,3 +546,39 @@ func TestVaultScreensAtBothSizes(t *testing.T) {
 		}
 	}
 }
+
+// The 5-second look at the lock runs only while the vault is the backend and
+// open: with the keychain, or a locked vault, nothing can lock by itself.
+func TestVaultTickerRunsOnlyWhileTheVaultIsOpen(t *testing.T) {
+	h := newHarness(t, "light")
+	v := &h.a.vu
+	if v.tickStop != nil || v.tickers != 0 {
+		t.Fatalf("the keychain started a vault ticker (%d)", v.tickers)
+	}
+	h.toVault() // created open
+	if v.tickStop == nil || v.tickers != 1 {
+		t.Fatalf("an open vault has no ticker (%d started)", v.tickers)
+	}
+	h.a.refreshVault()
+	if v.tickers != 1 {
+		t.Fatalf("a read of an open vault started a second ticker (%d)", v.tickers)
+	}
+	h.lockNow()
+	if v.tickStop != nil {
+		t.Fatal("a locked vault kept its ticker")
+	}
+	if err := h.a.svc.UnlockVault(vaultPW); err != nil {
+		t.Fatal(err)
+	}
+	h.a.refreshVault()
+	if v.tickStop == nil || v.tickers != 2 {
+		t.Fatalf("unlocking did not start the ticker again (%d started)", v.tickers)
+	}
+	// A lock the service makes on its own is seen by the next poll, which stops it.
+	h.a.svc.LockVault()
+	h.a.pollVault()
+	h.waitFor("the poll's answer", func() bool { return !h.a.vu.polling })
+	if v.tickStop != nil {
+		t.Fatal("the ticker outlived a lock the poll saw")
+	}
+}

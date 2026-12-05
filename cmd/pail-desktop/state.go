@@ -163,6 +163,9 @@ type appPlatform struct {
 	// langBusy: a langSave runs off the UI thread; langDirty: a newer choice waits.
 	langBusy, langDirty bool
 	langPending         string
+	// mem hands the heap back to the system when much of it was dropped
+	// (memory.go); nil in apps the tests build bare.
+	mem *memPolicy
 }
 
 // appNav is where the user is: the account, its buckets, and the bucket,
@@ -190,11 +193,19 @@ type appNav struct {
 // appListing is the open folder: what was loaded, and the rows the table
 // shows of it (listing.go, objects.go).
 type appListing struct {
-	raw       []Entry // everything loaded under the prefix
-	rows      []Entry // filtered and sorted, what the table shows
-	byKey     map[string]int
-	rowsDirty bool
-	sizeDirty bool // a folder size arrived while the rows are sorted by size
+	raw []Entry // everything loaded under the prefix
+	// rawLower, rawPos and rawBase index raw (listing.go): its names folded,
+	// and where each entry came in the listing once raw is no longer in that
+	// order. rawSettled says the listing is complete, so raw may take the
+	// sorted copy as its own (shareRaw).
+	rawLower   []string
+	rawPos     []int32
+	rawBase    *Entry
+	rawSettled bool
+	rows       []Entry // filtered and sorted, what the table shows
+	byKey      map[string]int
+	rowsDirty  bool
+	sizeDirty  bool // a folder size arrived while the rows are sorted by size
 	// rawGen and rowsGen move when raw (the listing) and rows (what is shown of
 	// it) are replaced: what is derived from them (viewcache.go) is kept until then.
 	rawGen, rowsGen, sizeGen uint64
@@ -331,6 +342,7 @@ func newApp(svc *core.Service, opts options) *app {
 		retryWatches: map[string]*watch{},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
+	a.mem = newMemPolicy()
 	a.initUpdates()
 	a.post = a.enqueue
 	a.postQuiet = a.enqueueQuiet
@@ -356,7 +368,6 @@ func newApp(svc *core.Service, opts options) *app {
 	}
 	a.vaultAtStart()
 	a.loadBuckets(true)
-	go a.vaultPoll()
 	return a
 }
 

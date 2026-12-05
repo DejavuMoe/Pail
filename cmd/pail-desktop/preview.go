@@ -52,8 +52,14 @@ const (
 	// maxImagePixels bounds what a small file can unpack to: a decoded picture
 	// is four bytes a pixel (160 MB here), however few bytes it was sent in.
 	maxImagePixels = 40_000_000
-	previewCSVRows = 200 // rows of a CSV table, header included
-	previewCSVCols = 40
+	// A picture of more than scaleImagePixels is kept at no more than
+	// scaleImageSide on its longer side: more than the inspector shows of it
+	// at its widest and zoomed in, at a quarter of the memory of a 40 MP
+	// photo or less. The size the panel states is still the picture's own.
+	scaleImagePixels = 16_000_000
+	scaleImageSide   = 4096
+	previewCSVRows   = 200 // rows of a CSV table, header included
+	previewCSVCols   = 40
 
 	zoomStep = 1.25 // a zoom button, or a notch of the wheel with Ctrl held
 	maxZoom  = 8    // times the size that fits the panel
@@ -85,7 +91,19 @@ func (a *app) resetPreview() {
 	if a.prev.cancel != nil {
 		a.prev.cancel()
 	}
+	a.mem.dropped(a.prev.heldBytes())
 	a.prev = previewState{gen: a.prev.gen + 1}
+}
+
+// heldBytes is about what the preview holds: a picture's pixels and the levels
+// drawn from them (a third more), or the text and the editor's copy of it.
+func (p *previewState) heldBytes() int64 {
+	n := 2 * int64(len(p.text))
+	if p.img != nil {
+		w, h := p.img.Size()
+		n += int64(w) * int64(h) * 4 * 4 / 3
+	}
+	return n
 }
 
 var textExts = map[string]bool{
@@ -232,7 +250,7 @@ func (a *app) ensurePreview() {
 				a.prev.state, a.prev.none = previewNone, noneHuge
 			case res.img != nil:
 				a.prev.img = res.img
-				a.prev.w, a.prev.h = res.img.Size()
+				a.prev.w, a.prev.h = res.w, res.h
 				a.prev.state = previewReady
 			default:
 				b := res.body
@@ -248,23 +266,38 @@ func (a *app) ensurePreview() {
 type previewResult struct {
 	bad, huge bool
 	img       *ui.Bitmap // image
+	w, h      int        // the picture's own size, upright: img may be smaller (scaleImagePixels)
 	body      previewBody
 	colW      []float32
 	ed        *editor.State // every kind but csv
 }
 
 // renderPreview does the work of showing data: decode a picture (refusing one
-// with more than maxImagePixels), or format, parse and load it in an editor.
+// with more than maxImagePixels, scaling down one with more than
+// scaleImagePixels), or format, parse and load it in an editor.
 func renderPreview(kind, key, contentType string, tsv bool, data []byte, truncated bool, limit int64) previewResult {
 	if kind == "image" {
-		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil && int64(cfg.Width)*int64(cfg.Height) > maxImagePixels {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		pixels := int64(cfg.Width) * int64(cfg.Height)
+		if err == nil && pixels > maxImagePixels {
 			return previewResult{huge: true}
+		}
+		if err == nil && pixels > scaleImagePixels {
+			// The full picture is decoded, scaled down and dropped here, off
+			// the UI thread; the bitmap keeps neither it nor data.
+			bm, err := ui.DecodeBitmapScaled(data, scaleImageSide)
+			if err != nil {
+				return previewResult{bad: true}
+			}
+			w, h := uprightSize(cfg.Width, cfg.Height, bm)
+			return previewResult{img: bm, w: w, h: h}
 		}
 		bm, err := ui.DecodeBitmap(data)
 		if err != nil {
 			return previewResult{bad: true}
 		}
-		return previewResult{img: bm}
+		w, h := bm.Size()
+		return previewResult{img: bm, w: w, h: h}
 	}
 	b := buildPreview(kind, tsv, data, truncated, limit)
 	res := previewResult{body: b, colW: csvWidths(b.rows)}
@@ -276,6 +309,18 @@ func renderPreview(kind, key, contentType string, tsv bool, data []byte, truncat
 		res.ed = newPreviewEditor(b.text, lang, locales.PreviewLabelOf(baseName(key)))
 	}
 	return res
+}
+
+// uprightSize is the size of a w×h picture (as its file states it) shown as
+// bm shows it: a photo its camera turned (JPEG's EXIF orientation) is upright
+// in bm, which then is taller than wide where the file is wider than tall.
+// Scaling keeps a side the longer one, so the turn shows in bm's sides.
+func uprightSize(w, h int, bm *ui.Bitmap) (int, int) {
+	bw, bh := bm.Size()
+	if w != h && bw != bh && (bw > bh) != (w > h) {
+		return h, w
+	}
+	return w, h
 }
 
 // previewBody is a fetched object ready to show.

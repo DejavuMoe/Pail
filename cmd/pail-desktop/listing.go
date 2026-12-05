@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unsafe"
 
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/ui"
@@ -55,6 +56,12 @@ func (a *app) listScope() {
 			if flat && err == nil {
 				page.Entries = flatEntries(page.Entries, scope.Prefix)
 			}
+			// The names are folded here, off the UI thread, once: every sort
+			// and filter of the listing reads them (rawIndex).
+			var lower []string
+			if err == nil {
+				lower = foldNames(page.Entries)
+			}
 			isFirst, took := first, time.Since(began)
 			a.post(func() {
 				if gen != a.listGen {
@@ -74,14 +81,15 @@ func (a *app) listScope() {
 					return
 				}
 				if isFirst {
-					a.raw = page.Entries
+					a.setRaw(page.Entries, lower, false)
 				} else {
-					a.raw = append(a.raw, page.Entries...)
+					a.appendRaw(page.Entries, lower)
 				}
 				a.rawGen++
 				a.rowsDirty = true
 				if page.NextToken == "" {
 					a.loading = false
+					a.rawSettled = true // the rows rebuilt next take raw over (shareRaw)
 					if !quiet {
 						done := base
 						done.d, done.n = took, len(a.raw)
@@ -166,6 +174,7 @@ type sortedCache struct {
 	sizeGen uint64
 	all     []Entry
 	lower   []string
+	pos     []int32        // the listing's order of all, made when raw is to share it (shareRaw)
 	byKey   map[string]int // built when the unfiltered listing is first shown
 }
 
@@ -175,9 +184,10 @@ func (a *app) rebuildRows() {
 	sc := &a.vc.srt
 	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && sc.sort == a.sort && sc.sizeGen == a.sizeGen) {
 		a.vc.builds.sorted++
-		all, lower := a.sortEntries()
-		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sort: a.sort, sizeGen: a.sizeGen, all: all, lower: lower}
+		all, lower, pos := a.sortEntries()
+		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sort: a.sort, sizeGen: a.sizeGen, all: all, lower: lower, pos: pos}
 	}
+	a.shareRaw()
 	q := strings.ToLower(strings.TrimSpace(a.search))
 	rows, byKey := sc.all, sc.byKey
 	if q == "" {
@@ -203,18 +213,33 @@ func (a *app) rebuildRows() {
 	a.rebuiltAt = time.Now()
 }
 
-// sortEntries orders indices so names are folded once and entries move once.
-func (a *app) sortEntries() ([]Entry, []string) {
+// sortEntries orders indices so entries move once. The names were folded as
+// the listing arrived (rawIndex); pos is made when raw is to share the result.
+func (a *app) sortEntries() ([]Entry, []string, []int32) {
 	if a.raw == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
+	names, place := a.rawIndex()
 	order := make([]int, len(a.raw))
-	names := make([]string, len(a.raw))
-	for i, e := range a.raw {
-		order[i], names[i] = i, strings.ToLower(e.Name)
+	for i := range order {
+		order[i] = i
+	}
+	// at is where entry i came in the listing: ties keep that order.
+	at := func(i int) int {
+		if place != nil {
+			return int(place[i])
+		}
+		return i
 	}
 	desc := a.sort.Descending
 	col := a.sort.Column
+	var exts []string // the Type column's keys, made once rather than per comparison
+	if col == "type" {
+		exts = make([]string, len(a.raw))
+		for i := range a.raw {
+			exts[i] = extOf(a.raw[i])
+		}
+	}
 	slices.SortFunc(order, func(i, j int) int {
 		x, y := &a.raw[i], &a.raw[j]
 		if x.Folder != y.Folder {
@@ -237,7 +262,7 @@ func (a *app) sortEntries() ([]Entry, []string) {
 			case "size":
 				d = cmp.Compare(x.Size, y.Size)
 			case "type":
-				d = strings.Compare(extOf(*x), extOf(*y))
+				d = strings.Compare(exts[i], exts[j])
 			case "modified":
 				d = x.Modified.Compare(y.Modified)
 			case "class":
@@ -256,16 +281,127 @@ func (a *app) sortEntries() ([]Entry, []string) {
 			}
 		}
 		if d == 0 {
-			d = cmp.Compare(i, j) // keep listing order for equal rows
+			d = cmp.Compare(at(i), at(j)) // keep listing order for equal rows
 		}
 		return d
 	})
 	rows, lower := make([]Entry, len(order)), make([]string, len(order))
+	var pos []int32
+	if a.rawSettled {
+		pos = make([]int32, len(order))
+	}
 	for i, j := range order {
 		rows[i], lower[i] = a.raw[j], names[j]
+		if pos != nil {
+			pos[i] = int32(at(j))
+		}
 	}
-	return rows, lower
+	return rows, lower, pos
 }
+
+// ---- the listing's own index ---------------------------------------------------------------
+//
+// raw is the listing as it arrived. Beside it, by raw index, rawLower holds
+// each name in lower case, folded once as its page came (foldNames), and
+// rawPos the place it came in, once raw no longer is in that order. While a
+// listing arrives, raw is in listing order and the sorted copy
+// (sortedCache.all, which rows is, unfiltered) is a second array of every
+// entry. Once it is complete, raw takes that sorted array as its own
+// (shareRaw): one array of entries serves both, rawPos keeping the order of
+// the listing that ties in a sort fall back to.
+
+// foldNames is the names of es in lower case, as the filter and the sort
+// compare them.
+func foldNames(es []Entry) []string {
+	out := make([]string, len(es))
+	for i := range es {
+		out[i] = strings.ToLower(es[i].Name)
+	}
+	return out
+}
+
+// setRaw makes es the listing, lower its folded names (nil: folded when
+// first needed). complete says no page will follow.
+func (a *app) setRaw(es []Entry, lower []string, complete bool) {
+	if n := len(a.raw); n > 0 && (len(es) == 0 || &es[0] != &a.raw[0]) {
+		a.mem.dropped(listingBytes(n))
+	}
+	a.raw, a.rawPos, a.rawSettled = es, nil, complete
+	a.rawLower, a.rawBase = nil, nil
+	if len(es) > 0 && len(lower) == len(es) {
+		a.rawLower, a.rawBase = lower, &es[0]
+	}
+}
+
+// appendRaw adds a page to the listing, lower its folded names.
+func (a *app) appendRaw(es []Entry, lower []string) {
+	known := len(a.raw) > 0 && a.rawBase == &a.raw[0] && len(a.rawLower) == len(a.raw) && (a.rawPos == nil || len(a.rawPos) == len(a.raw))
+	a.raw = append(a.raw, es...)
+	switch {
+	case len(a.raw) == 0:
+	case known && len(lower) == len(es):
+		// The entries before the page did not change in the move: their
+		// folded names and places hold.
+		a.rawLower = append(a.rawLower, lower...)
+		for i := len(a.rawPos); a.rawPos != nil && i < len(a.raw); i++ {
+			a.rawPos = append(a.rawPos, int32(i))
+		}
+		a.rawBase = &a.raw[0]
+	default:
+		a.rawBase = nil // rawIndex folds them all again
+	}
+}
+
+// rawIndex returns rawLower and rawPos made to match raw. Entries appended to
+// raw without appendRaw (tests) are folded now; a raw replaced without
+// setRaw has them all made again, in its own order.
+func (a *app) rawIndex() (lower []string, pos []int32) {
+	raw := a.raw
+	if len(raw) == 0 {
+		a.rawLower, a.rawPos, a.rawBase = nil, nil, nil
+		return nil, nil
+	}
+	if a.rawBase != &raw[0] || a.rawPos != nil && len(a.rawPos) != len(a.rawLower) {
+		a.rawLower, a.rawPos = nil, nil
+	}
+	if n := len(raw); len(a.rawLower) > n {
+		// raw was cut short where it stands: what is left holds. The capacity
+		// goes too, so that what is appended next does not write into an
+		// array the sorted cache may share.
+		a.rawLower = a.rawLower[:n:n]
+		if a.rawPos != nil {
+			a.rawPos = a.rawPos[:n:n]
+		}
+	}
+	if n := len(a.rawLower); n < len(raw) {
+		a.vc.builds.folded += len(raw) - n
+		a.rawLower = append(a.rawLower, foldNames(raw[n:])...)
+		for i := len(a.rawPos); a.rawPos != nil && i < len(raw); i++ {
+			a.rawPos = append(a.rawPos, int32(i))
+		}
+	}
+	a.rawBase = &raw[0]
+	return a.rawLower, a.rawPos
+}
+
+// shareRaw has a complete listing take the sorted copy as raw, so that its
+// entries are kept once: the array raw held until now goes. raw is in sort
+// order from then on, and rawPos says where each entry came in the listing.
+// The cache stays valid: the same entries, as many.
+func (a *app) shareRaw() {
+	sc := &a.vc.srt
+	n := len(a.raw)
+	if !a.rawSettled || n == 0 || len(sc.all) != n || len(sc.pos) != n || len(sc.lower) != n || &sc.all[0] == &a.raw[0] {
+		return
+	}
+	old := cap(a.raw)
+	a.raw, a.rawLower, a.rawPos, a.rawBase = sc.all, sc.lower, sc.pos, &sc.all[0]
+	a.mem.dropped(int64(old) * int64(unsafe.Sizeof(Entry{})))
+}
+
+// listingBytes is about what n entries of a listing hold: the entries, and the
+// text of their keys and names.
+func listingBytes(n int) int64 { return int64(n) * (int64(unsafe.Sizeof(Entry{})) + 64) }
 
 func indexRows(rows []Entry) map[string]int {
 	byKey := make(map[string]int, len(rows))

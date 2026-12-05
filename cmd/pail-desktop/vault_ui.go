@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"strconv"
@@ -59,6 +60,10 @@ type vaultUI struct {
 	polling     bool            // a pollVault is in flight
 	readGen     int             // moves when refreshVault reads: an older poll answer is stale
 	keyringDown bool            // a secret operation reported ErrKeyringUnavailable
+	// tickStop ends the ticker of vaultPoll; nil while none runs. tickers
+	// counts the tickers started (tests).
+	tickStop context.CancelFunc
+	tickers  int
 
 	create, unlock, change, toKeychain pwDialog
 	reset                              resetState
@@ -92,6 +97,7 @@ func (a *app) refreshVault() {
 	v.backend = a.svc.SecretBackend()
 	v.state = a.svc.VaultState()
 	v.at = time.Now()
+	a.syncVaultTicker()
 }
 
 // pollVault is refreshVault off the UI thread, for the reads nobody waits for
@@ -115,6 +121,7 @@ func (a *app) pollVault() {
 				return
 			}
 			v.backend, v.state, v.at = backend, state, time.Now()
+			a.syncVaultTicker()
 		}
 	})
 }
@@ -122,20 +129,42 @@ func (a *app) pollVault() {
 func (a *app) vaultMode() bool   { return a.vu.backend == core.SecretBackendVault }
 func (a *app) vaultLocked() bool { return a.vaultMode() && !a.vu.state.Unlocked }
 
+// vaultPollEvery is how often vaultPoll looks at the lock without a frame.
+const vaultPollEvery = 5 * time.Second
+
 // vaultPoll refreshes the lock indicator now and then, so an idle auto-lock
-// shows without a click. It stops with the app.
-func (a *app) vaultPoll() {
-	t := time.NewTicker(5 * time.Second)
+// shows without a click, also while no frame is drawn (the window in the
+// tray). It runs only while the vault is the backend and open, as only an
+// open vault can lock by itself (syncVaultTicker); ctx ends it, and the app's.
+func (a *app) vaultPoll(ctx context.Context) {
+	t := time.NewTicker(vaultPollEvery)
 	defer t.Stop()
 	for {
 		select {
-		case <-a.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-t.C:
-			if a.svc.SecretBackend() == core.SecretBackendVault {
-				a.post(a.pollVault)
-			}
+			a.post(a.pollVault)
 		}
+	}
+}
+
+// syncVaultTicker starts vaultPoll when the vault is the backend and open,
+// and stops it otherwise. With the keychain, or a vault that is locked, the
+// app has no timer of its own: a frame still reads the state at most once a
+// second (view), and every read comes back here. UI thread.
+func (a *app) syncVaultTicker() {
+	v := &a.vu
+	want := v.backend == core.SecretBackendVault && v.state.Unlocked
+	switch {
+	case want && v.tickStop == nil && a.ctx != nil:
+		ctx, cancel := context.WithCancel(a.ctx)
+		v.tickStop = cancel
+		v.tickers++
+		go a.vaultPoll(ctx)
+	case !want && v.tickStop != nil:
+		v.tickStop()
+		v.tickStop = nil
 	}
 }
 

@@ -5,9 +5,13 @@ import (
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
+	"image"
+	"image/jpeg"
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/ui"
 )
@@ -331,6 +335,32 @@ func TestPreviewRefusesPicturesWithTooManyPixels(t *testing.T) {
 	}
 }
 
+// A picture of more than scaleImagePixels is kept at scaleImageSide on its
+// longer side; the panel still states its own size.
+func TestPreviewScalesDownLargePictures(t *testing.T) {
+	t.Parallel()
+	res := renderPreview("image", "photo.jpg", "image/jpeg", false, benchPhoto(t, 5000, 4000), false, maxImagePreview)
+	if res.img == nil || res.w != 5000 || res.h != 4000 {
+		t.Fatalf("a 20-megapixel photo: %+v", res)
+	}
+	if w, h := res.img.Size(); w != scaleImageSide || h != 4000*scaleImageSide/5000 {
+		t.Fatalf("kept at %d×%d, want %d wide", w, h, scaleImageSide)
+	}
+	// Within the budget a picture keeps its pixels.
+	res = renderPreview("image", "small.jpg", "image/jpeg", false, benchPhoto(t, 1200, 800), false, maxImagePreview)
+	if w, h := res.img.Size(); w != 1200 || h != 800 || res.w != 1200 || res.h != 800 {
+		t.Fatalf("a small photo: %dx%d, stated %dx%d", w, h, res.w, res.h)
+	}
+	// A photo its camera turned shows upright: so does its size.
+	turned := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 30, 40)))
+	if w, h := uprightSize(4000, 3000, turned); w != 3000 || h != 4000 {
+		t.Fatalf("a turned photo states %dx%d", w, h)
+	}
+	if w, h := uprightSize(3000, 4000, turned); w != 3000 || h != 4000 {
+		t.Fatalf("an upright photo states %dx%d", w, h)
+	}
+}
+
 func TestPreviewResultIsMadeOffTheUIThread(t *testing.T) {
 	t.Parallel()
 	res := renderPreview("json", "a.json", "application/json", false, []byte(`{"a":[1,2,3]}`), false, previewLimit)
@@ -340,5 +370,199 @@ func TestPreviewResultIsMadeOffTheUIThread(t *testing.T) {
 	res = renderPreview("csv", "a.csv", "text/csv", false, []byte("a,b\n1,2\n"), false, previewLimit)
 	if res.ed != nil || len(res.body.rows) != 2 || len(res.colW) != 2 {
 		t.Fatalf("csv preview: %+v", res)
+	}
+}
+
+// ---- frames and pictures (benchmarks) ------------------------------------------------------------
+
+// benchTable is the app over the demo account with n more objects in the open
+// folder and its table drawn, for the frame benchmarks: what a frame costs is
+// read from its allocations, the headless renderer drawing it all the same.
+func benchTable(b *testing.B, n int) (*app, *ui.Tester) {
+	b.Helper()
+	env, err := newDemoEnv(b.TempDir(), true)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(env.Close)
+	a := newApp(env.Svc, options{theme: "light", width: testW, height: testH, demo: true, still: true})
+	b.Cleanup(a.close)
+	a.localAWS = nil
+	tt := ui.NewTester(a.view, testW, testH)
+	a.openBucket("acme-assets")
+	for i := 0; !a.idle() || len(a.pending) > 0; i++ {
+		if i > 5000 {
+			b.Fatal("the demo bucket never loaded")
+		}
+		tt.Frame()
+		time.Sleep(2 * time.Millisecond)
+	}
+	mod := time.Date(2026, 3, 14, 9, 26, 0, 0, time.UTC)
+	for i := range n {
+		name := fmt.Sprintf("report-%06d.json", i)
+		a.raw = append(a.raw, Entry{Key: name, Name: name, Size: int64(i) * 1337, Modified: mod.Add(time.Duration(i) * time.Minute), StorageClass: "STANDARD"})
+	}
+	a.rawGen++
+	a.rowsDirty = true
+	tt.Frame()
+	tt.Frame()
+	return a, tt
+}
+
+// BenchmarkObjectTableFrame is one frame of a table of 2,000 objects: with
+// nothing changed, with the pointer moving between two rows, and scrolled.
+func BenchmarkObjectTableFrame(b *testing.B) {
+	b.Run("idle", func(b *testing.B) {
+		_, tt := benchTable(b, 2000)
+		b.ReportAllocs()
+		for b.Loop() {
+			tt.Frame()
+		}
+	})
+	b.Run("hover", func(b *testing.B) {
+		a, tt := benchTable(b, 2000)
+		var ys []float32
+		for _, e := range a.rows {
+			if r, ok := a.rowRects[e.Key]; ok && !e.Folder && len(ys) < 2 {
+				ys = append(ys, r.Y+r.H/2)
+			}
+		}
+		if len(ys) < 2 {
+			b.Fatalf("no rows to hover: %d laid out", len(a.rowRects))
+		}
+		x := float32(a.lay.sidebarW + 200)
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			tt.Move(x, ys[i%2])
+			i++
+		}
+	})
+	b.Run("scroll", func(b *testing.B) {
+		a, tt := benchTable(b, 2000)
+		x, y := float32(a.lay.sidebarW+200), float32(testH/2)
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			dy := float32(3 * tableRowH)
+			if i%2 == 1 {
+				dy = -dy
+			}
+			tt.Scroll(x, y, 0, dy)
+			i++
+		}
+	})
+}
+
+// benchPhoto is a JPEG of w×h pixels, a smooth picture as a camera's.
+func benchPhoto(b testing.TB, w, h int) []byte {
+	b.Helper()
+	img := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
+	for y := range h {
+		for x := range w {
+			img.Y[y*img.YStride+x] = uint8((x/7 + y/5) & 0xff)
+		}
+	}
+	for y := range h / 2 {
+		for x := range w / 2 {
+			img.Cb[y*img.CStride+x], img.Cr[y*img.CStride+x] = uint8(x*255/(w/2)), uint8(y*255/(h/2))
+		}
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 70}); err != nil {
+		b.Fatal(err)
+	}
+	if out.Len() > maxImagePreview {
+		b.Fatalf("the picture is %d bytes, over the preview's %d", out.Len(), maxImagePreview)
+	}
+	return out.Bytes()
+}
+
+// BenchmarkPreviewLargeImage decodes a 24-megapixel photo for the Preview
+// tab. retained-MB is the heap the result keeps once collected: what the
+// inspector holds for as long as it shows the picture.
+func BenchmarkPreviewLargeImage(b *testing.B) {
+	data := benchPhoto(b, 6000, 4000)
+	var res previewResult
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		res = renderPreview("image", "photo.jpg", "image/jpeg", false, data, false, maxImagePreview)
+		if res.img == nil {
+			b.Fatalf("the photo did not decode: %+v", res)
+		}
+	}
+	b.StopTimer()
+	var before, after runtime.MemStats
+	res = previewResult{}
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	res = renderPreview("image", "photo.jpg", "image/jpeg", false, data, false, maxImagePreview)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/(1<<20), "retained-MB")
+	runtime.KeepAlive(res)
+}
+
+// ---- the object table's text --------------------------------------------------------------------
+
+// A frame in which nothing changed formats no text of the table's rows (the
+// sizes, types, dates, storage classes and the check boxes' labels): each row
+// shown formats its texts once, the first frame it shows. The pointer moving
+// over the rows and a click choosing one change none of them; new rows and
+// another language make them again.
+func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
+	h := newHarness(t, "light") // not parallel: it changes the language
+	a := h.a
+	h.tt.Frame()
+	shown := a.vc.builds.rowText
+	if n := len(a.vc.texts); n == 0 || n > len(a.rows) {
+		t.Fatalf("the table keeps the texts of %d rows of %d", n, len(a.rows))
+	}
+	for range 5 {
+		h.tt.Frame()
+	}
+	for _, e := range a.rows {
+		if r, ok := a.rowRects[e.Key]; ok {
+			h.tt.Move(r.X+4, r.Y+r.H/2)
+		}
+	}
+	h.mustClick("manifest.json")
+	if got := a.vc.builds.rowText; got != shown {
+		t.Fatalf("frames over unchanged rows formatted %d row texts", got-shown)
+	}
+	// The texts kept are what the formatting functions say.
+	for _, e := range a.rows {
+		if txt, ok := a.vc.texts[e.Key]; ok {
+			want := rowText{label: locales.ObjectsSelectRow(e.Name), typ: typeLabel(e), mod: folderDash(&e, formatTime(e.Modified)), class: folderDash(&e, storageLabel(e.StorageClass))}
+			if !e.Folder {
+				want.size = humanBytes(e.Size)
+			}
+			if txt != want {
+				t.Fatalf("%s: kept %+v, want %+v", e.Key, txt, want)
+			}
+		}
+	}
+	// New rows format their texts again, once.
+	a.sort = ui.SortOrder{Column: "size", Descending: true}
+	h.tt.Frame()
+	h.tt.Frame()
+	resorted := a.vc.builds.rowText
+	if resorted == shown {
+		t.Fatal("a new sort kept the texts of the rows before it")
+	}
+	h.tt.Frame()
+	if a.vc.builds.rowText != resorted {
+		t.Fatal("the frame after the sort formatted the rows again")
+	}
+	// So does another language: the labels and the class names are words.
+	h.setLocale("zh-Hans")
+	if a.vc.builds.rowText == resorted {
+		t.Fatal("a new language kept the texts of the old one")
+	}
+	for key, txt := range a.vc.texts {
+		if i, ok := a.byKey[key]; ok && txt.label != locales.ObjectsSelectRow(a.rows[i].Name) {
+			t.Fatalf("%s: label %q in the new language", key, txt.label)
+		}
 	}
 }

@@ -19,7 +19,7 @@ import (
 
 // The icon in the notification area (Windows, Linux) or the menu bar (macOS).
 // It shows unless Settings turns it off.
-// While it shows, closing the window hides it and Pail keeps running, so
+// While it shows, closing the window leaves Pail running in it (window.go), so
 // transfers finish; Quit Pail in its menu (or Quit in the app) ends it. Its
 // menu is the system's on every platform, as the system draws the menus of
 // these icons: Open Pail, the transfers' state, Show transfers, Upload
@@ -116,22 +116,24 @@ func (a *app) syncTray() {
 
 // ---- the system's icon ----------------------------------------------------------------------------
 
-// trayIcon is the icon of main.go: the mygo Tray, its menu, and the window it
-// shows. It only runs on the main thread.
+// trayIcon is the icon of main.go: the mygo Tray, its menu, and how it opens
+// the window (appWindow.open, which makes it again when it went to the tray).
+// It only runs on the main thread.
 type trayIcon struct {
 	a      *app
-	win    *mygo.Window
+	open   func()
 	redraw func()
 	tray   *mygo.Tray
 	menu   *mygo.Menu
 }
 
-// installTray makes the icon's controller and shows the icon when on.
-func installTray(a *app, win *mygo.Window, redraw func(), on bool) *trayIcon {
-	t := &trayIcon{a: a, win: win, redraw: redraw}
+// installTray makes the icon's controller and shows the icon when on. open
+// shows the window, visible tells whether it shows.
+func installTray(a *app, open func(), visible func() bool, redraw func(), on bool) *trayIcon {
+	t := &trayIcon{a: a, open: open, redraw: redraw}
 	a.tray.on = on
 	a.tray.set = t.set
-	a.tray.visible = win.IsVisible
+	a.tray.visible = visible
 	a.tray.notify = notifySystem
 	t.set(on)
 	return t
@@ -239,16 +241,6 @@ func trayTitle(p mygo.ProgressBar) string {
 		return ""
 	}
 	return fmt.Sprintf("%3d%%", int(math.Floor(p.Value*100)))
-}
-
-// open shows the window in front, restored if it was minimized.
-func (t *trayIcon) open() {
-	if t.win.IsMinimized() {
-		t.win.Restore()
-	}
-	t.win.Show()
-	t.win.Focus()
-	t.redraw()
 }
 
 // notifySystem shows msg as a system notification where the system offers

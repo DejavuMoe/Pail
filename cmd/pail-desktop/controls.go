@@ -1,6 +1,8 @@
 package main
 
 import (
+	"sync"
+
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo/ui"
 )
@@ -74,22 +76,59 @@ func checkBox(c *ui.Context, st checkState, hover, ring bool) ui.Element {
 			box.Border(1.5, k.TextMuted)
 		}
 	}
-	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if st != checkOff {
+	if paint := checkPainter(checkPaint{st: st, ring: ring, mark: k.AccentText}); paint != nil {
+		box.DrawOver(paint)
+	}
+	return box
+}
+
+// checkPaint is what checkBox draws over its box: the mark of its state, in
+// mark, and the focus ring.
+type checkPaint struct {
+	st   checkState
+	ring bool
+	mark ui.Color
+}
+
+// checkPainters are the painters of checkBox, one for each checkPaint: a
+// table's rows of boxes share a few, where a closure for each box was made
+// every frame. A mutex guards them: the tests draw windows in parallel.
+var checkPainters struct {
+	sync.Mutex
+	m map[checkPaint]func(*ui.Painter, ui.Rect)
+}
+
+// checkPainter returns the painter of cp, nil when there is nothing to draw
+// (an unchecked box without the ring).
+func checkPainter(cp checkPaint) func(*ui.Painter, ui.Rect) {
+	if cp.st == checkOff && !cp.ring {
+		return nil
+	}
+	checkPainters.Lock()
+	defer checkPainters.Unlock()
+	if f, ok := checkPainters.m[cp]; ok {
+		return f
+	}
+	f := func(p *ui.Painter, r ui.Rect) {
+		if cp.st != checkOff {
 			at := func(fx, fy float32) (float32, float32) { return r.X + r.W*fx, r.Y + r.H*fy }
 			var path ui.Path
-			if st == checkMixed {
+			if cp.st == checkMixed {
 				path.MoveTo(at(0.27, 0.5)).LineTo(at(0.73, 0.5))
 			} else {
 				path.MoveTo(at(0.24, 0.52)).LineTo(at(0.43, 0.71)).LineTo(at(0.77, 0.31))
 			}
-			p.StrokePath(&path, 1.75, k.AccentText)
+			p.StrokePath(&path, 1.75, cp.mark)
 		}
-		if ring {
+		if cp.ring {
 			p.FocusRing(r, [4]float32{4, 4, 4, 4})
 		}
-	})
-	return box
+	}
+	if checkPainters.m == nil {
+		checkPainters.m = map[checkPaint]func(*ui.Painter, ui.Rect){}
+	}
+	checkPainters.m[cp] = f
+	return f
 }
 
 // checkboxControl is a 16px check box with a label (checkBox).

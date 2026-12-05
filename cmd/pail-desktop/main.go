@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
@@ -139,6 +140,10 @@ func main() {
 		a.enqueue(func() { a.openSetupLink(raw) })
 	})
 
+	// The window made again after the tray comes back where the closed one
+	// was (window.go); nothing is kept across launches.
+	mygo.App.SetWindowStateStore(sessionWindowStates{})
+
 	mygo.App.WhenReady(func() {
 		if os.Getenv("MYGO_LOCALE") == "" {
 			mygo.App.SetLocale(a.lang) // "" follows the system again
@@ -149,57 +154,94 @@ func main() {
 			}
 			return "Pail"
 		}
-		// The window is made hidden and shows once its first frame is drawn
-		// (mygo draws it while hidden): it opens with its content on every
-		// platform, without a frame of the bare background.
-		wo := windowOptions(title(), opts.width, opts.height, lightTokens, darkTokens, ui.View(a.view))
-		wo.Hidden = true
-		win := mygo.NewWindow(wo)
-		win.OnReadyToShow(win.Show)
-		if err := win.SetIcon(appIcon); err != nil {
-			log.Printf("window icon: %v", err)
+		// The window there is, nil while Pail runs in the tray only: set on
+		// the main thread, read by goroutines too (the file dialog's parent,
+		// the smoke test's screenshot).
+		var cur atomic.Pointer[mygo.Window]
+		redraw := func() {
+			if win := cur.Load(); win != nil {
+				win.Update(func() {})
+			}
 		}
-		a.pick = pickPaths(win)
-		a.progressSet = win.SetProgressBar
-		// Background work queues closures; Window.Update runs the drain on
-		// the UI thread. Work queued before the window existed goes now.
-		wake := func() { win.Update(a.uiTurn) }
-		a.wake.Store(&wake)
+		w := &appWindow{a: a, quit: mygo.App.Quit, redraw: redraw}
+		a.pick = pickPaths(cur.Load)
 		quiet := func() { mygo.RunOnMain(a.uiTurn) }
 		a.quietWake.Store(&quiet)
-		wake()
-		redraw := func() { win.Update(func() {}) }
+		w.make = func() winHandle {
+			// The window is made hidden and shows once its first frame is
+			// drawn (mygo draws it while hidden): it opens with its content
+			// on every platform, without a frame of the bare background.
+			wo := windowOptions(title(), opts.width, opts.height, lightTokens, darkTokens, ui.View(a.view))
+			wo.Hidden = true
+			wo.StateKey = mainWindowKey
+			win := mygo.NewWindow(wo)
+			win.OnReadyToShow(win.Show)
+			if err := win.SetIcon(appIcon); err != nil {
+				log.Printf("window icon: %v", err)
+			}
+			cur.Store(win)
+			// The taskbar's progress is the window's: a new one shows it again.
+			a.progressSet = win.SetProgressBar
+			if a.progressShown != (mygo.ProgressBar{}) {
+				win.SetProgressBar(a.progressShown)
+			}
+			// Background work queues closures; Window.Update runs the drain
+			// on the UI thread. Work queued before the window existed goes now.
+			wake := func() { win.Update(a.uiTurn) }
+			a.wake.Store(&wake)
+			wake()
+			win.OnClose(func(*mygo.CloseEvent) { w.closing() })
+			win.OnClosed(func() {
+				cur.CompareAndSwap(win, nil)
+				w.closed()
+			})
+			return win
+		}
+		// In the tray, without a window, the drain still runs on the main
+		// thread as work is queued: the follow-ups of transfers, the tray's
+		// status and the notifications go on. One wake-up at a time is
+		// pending; it asks for no frame, there being none to draw.
+		var trayWake atomic.Bool
+		w.gone = func() {
+			a.progressSet = func(mygo.ProgressBar) {}
+			wake := func() {
+				if trayWake.CompareAndSwap(false, true) {
+					go mygo.RunOnMain(func() {
+						trayWake.Store(false)
+						a.uiTurn()
+					})
+				}
+			}
+			a.wake.Store(&wake)
+		}
 		installMenu(a, runtime.GOOS, mygo.App.SetMenu, redraw)
-		tray := installTray(a, win, redraw, a.tray.on)
+		tray := installTray(a, w.open, w.visible, redraw, a.tray.on)
 		// What was set once (the window title, the labels of the macOS menu
 		// and of the tray menu) is set again when the language changes.
 		mygo.App.OnLocaleChanged(func(string) {
-			win.SetTitle(title())
+			if win := cur.Load(); win != nil {
+				win.SetTitle(title())
+			}
 			installMenu(a, runtime.GOOS, mygo.App.SetMenu, redraw)
 			tray.relabel()
 		})
-		// With the tray icon, closing the window hides it: Pail keeps running
-		// and its transfers finish. A quit (the tray's Quit Pail, the app's
-		// Quit, ⌘Q, logging out) closes it for real.
-		quitting := false
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
-		win.OnClose(func(e *mygo.CloseEvent) {
-			if a.closeHides() && !quitting {
-				e.PreventDefault()
-				win.Hide()
-			}
-		})
+		// With the tray icon, closing the window destroys it and Pail keeps
+		// running: its transfers finish. A quit (the tray's Quit Pail, the
+		// app's Quit, ⌘Q, logging out) closes it for real (window.go).
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.quitting = true })
+		mygo.App.OnQuitCanceled(func() { w.quitting = false })
+		mygo.App.OnWindowAllClosed(w.allClosed)
 		// The Dock icon (macOS) and a second launch bring the window back.
 		mygo.App.OnActivate(func(visible bool) {
 			if !visible {
-				tray.open()
+				w.open()
 			}
 		})
-		mygo.App.OnSecondInstance(func([]string, string) { tray.open() })
-		showWindow = tray.open
-		win.OnClosed(a.stop)
+		mygo.App.OnSecondInstance(func([]string, string) { w.open() })
+		showWindow = w.open
+		w.open()
 		if *smokeExit > 0 {
-			go smoke(a.ctx, win, *smokeExit, *smokeShot)
+			go smoke(a.ctx, cur.Load, *smokeExit, *smokeShot)
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -283,15 +325,16 @@ func parseOptions(theme, size, tool string) (options, error) {
 	return o, nil
 }
 
-// pickPaths opens the native file or folder chooser. It blocks, so callers
-// run it on a goroutine.
-func pickPaths(win *mygo.Window) func(dir bool) []string {
+// pickPaths opens the native file or folder chooser over the window win
+// returns (none while Pail runs in the tray). It blocks, so callers run it on
+// a goroutine.
+func pickPaths(win func() *mygo.Window) func(dir bool) []string {
 	return func(dir bool) []string {
 		title := locales.MainPickFiles()
 		if dir {
 			title = locales.MainPickFolder()
 		}
-		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: title, Directory: dir, Multiple: !dir})
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win(), Title: title, Directory: dir, Multiple: !dir})
 		if err != nil {
 			log.Printf("file dialog: %v", err)
 			return nil
@@ -300,8 +343,8 @@ func pickPaths(win *mygo.Window) func(dir bool) []string {
 	}
 }
 
-// smoke closes the window after d, saving a PNG of it first when asked.
-func smoke(ctx context.Context, win *mygo.Window, d time.Duration, shot string) {
+// smoke quits after d, saving a PNG of the window win returns first when asked.
+func smoke(ctx context.Context, win func() *mygo.Window, d time.Duration, shot string) {
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -309,8 +352,8 @@ func smoke(ctx context.Context, win *mygo.Window, d time.Duration, shot string) 
 		return
 	case <-t.C:
 	}
-	if shot != "" {
-		if err := capture(win, shot); err != nil {
+	if w := win(); shot != "" && w != nil {
+		if err := capture(w, shot); err != nil {
 			log.Printf("smoke screenshot failed: %v", err)
 		} else {
 			log.Printf("smoke screenshot saved: %s", shot)

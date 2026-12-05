@@ -97,7 +97,8 @@ func (a *app) clearListing() {
 		a.cancelList()
 	}
 	a.listGen++
-	a.raw, a.rows, a.byKey = nil, nil, nil
+	a.setRaw(nil, nil, false)
+	a.rows, a.byKey = nil, nil
 	a.vc.srt = sortedCache{}
 	a.rawGen++
 	a.rowsGen++
