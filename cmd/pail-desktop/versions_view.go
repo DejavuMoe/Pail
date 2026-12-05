@@ -425,7 +425,7 @@ func (a *app) reloadDeleted() {
 				}
 			}
 			a.mg.del.keys = keys
-			a.raw = entries
+			a.setRaw(entries, nil, true)
 			a.rawGen++
 			a.rowsDirty = true
 			a.pruneSelection()

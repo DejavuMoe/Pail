@@ -216,3 +216,68 @@ func BenchmarkClearObjectFilter(b *testing.B) {
 		})
 	}
 }
+
+// A listing that arrives in pages has its names folded as they come, and once
+// it is complete raw takes the sorted copy as its own: one array of entries
+// for raw and the rows, sorted and filtered as a listing kept in its order.
+func TestCompleteListingKeepsOneArrayOfEntries(t *testing.T) {
+	t.Parallel()
+	pages := [][]Entry{
+		{{Key: "z", Name: "Zoo", Size: 9}, {Key: "k1", Name: "K", Size: 2, StorageClass: "GLACIER"}, {Key: "a1.txt", Name: "ALPHA", Size: 2}},
+		{{Key: "dir/", Name: "Zulu", Folder: true}, {Key: "k2", Name: "k", Size: 2}, {Key: "a2.TXT", Name: "alpha", Size: 2}, {Key: "cjk.md", Name: "报告", Size: 3}},
+	}
+	a := &app{sort: ui.SortOrder{Column: "name"}}
+	a.setRaw(pages[0], foldNames(pages[0]), false)
+	a.rawGen++
+	a.rebuildRows()
+	a.appendRaw(pages[1], foldNames(pages[1]))
+	a.rawGen++
+	a.rawSettled = true // the last page
+	a.rebuildRows()
+	if a.vc.builds.folded != 0 {
+		t.Fatalf("the UI thread folded %d names the pages brought folded", a.vc.builds.folded)
+	}
+	if &a.raw[0] != &a.rows[0] || len(a.raw) != 7 {
+		t.Fatal("a complete listing keeps its entries twice")
+	}
+	// The same listing kept in listing order is what every sort must match.
+	ref := &app{raw: slices.Concat(pages...)}
+	for _, s := range []ui.SortOrder{
+		{Column: "name", Descending: true}, {Column: "size"}, {Column: "size", Descending: true},
+		{Column: "type"}, {Column: "class", Descending: true}, {Column: "name"},
+	} {
+		for _, q := range []string{"", "a", " K "} {
+			a.sort, ref.sort, a.search, ref.search = s, s, q, q
+			a.rebuildRows()
+			ref.rebuildRows()
+			if !slices.Equal(a.rows, ref.rows) {
+				t.Fatalf("sort %+v, filter %q: rows %v, want %v", s, q, keysOf(a.rows), keysOf(ref.rows))
+			}
+			if q == "" && &a.raw[0] != &a.rows[0] {
+				t.Fatalf("sort %+v: raw and the rows are two arrays again", s)
+			}
+		}
+	}
+	if f, n, b := a.folderSummary(); f != 1 || n != 6 || b != 20 {
+		t.Fatalf("summary %d folders, %d files, %d bytes", f, n, b)
+	}
+	if a.vc.builds.folded != 0 {
+		t.Fatalf("sorting folded %d names again", a.vc.builds.folded)
+	}
+	// A new listing starts over in its own order.
+	a.search = ""
+	a.setRaw([]Entry{{Key: "new", Name: "NEW"}}, nil, false)
+	a.rawGen++
+	a.rebuildRows()
+	if len(a.rows) != 1 || a.rows[0].Key != "new" || a.vc.builds.folded != 1 || a.rawPos != nil {
+		t.Fatalf("a new listing: rows %v, folded %d, positions %v", keysOf(a.rows), a.vc.builds.folded, a.rawPos)
+	}
+}
+
+func keysOf(rows []Entry) []string {
+	keys := make([]string, len(rows))
+	for i, e := range rows {
+		keys[i] = e.Key
+	}
+	return keys
+}

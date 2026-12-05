@@ -133,11 +133,18 @@ func (a *app) table(c *ui.Context) {
 	inset := func(col int) float32 { return lastColInset * b2f(col == len(cols)-1) }
 	chosen := a.selectedCount()
 	everyBox := chosen >= 2 // the selection bar is up: every row shows its box
+	a.syncRowTexts()
+	// The cells of a row are built one after the other: its texts are looked
+	// up once for them all.
+	textRow, text := -1, rowText{}
 	cell := func(row, col int) {
 		e := &rows[row]
+		if row != textRow {
+			textRow, text = row, a.rowTexts(e)
+		}
 		switch cols[col].ID {
 		case "check":
-			if a.rowCheck(c, row, e, everyBox) {
+			if a.rowCheck(c, row, e, everyBox, text.label) {
 				a.extendKey = e.Key
 			}
 		case "name":
@@ -146,7 +153,7 @@ func (a *app) table(c *ui.Context) {
 			cell := ui.Row(c.Key("name")).Height(18).Gap(8).MinWidth(0).AlignItems(ui.Center)
 			// Rows dragged over a folder move into it; over a file they are
 			// swallowed so the table shows no reorder marker.
-			hover := a.dropTarget(cell, a.dropDest(e))
+			hover := a.dropRow(cell, e)
 			if hover {
 				a.mg.dropKey = e.Key
 			}
@@ -177,14 +184,14 @@ func (a *app) table(c *ui.Context) {
 			if e.Folder {
 				a.folderSizeCell(c, e)
 			} else {
-				a.dataCell(c, e, "size", humanBytes(e.Size), true, ui.End, 0, false)
+				a.dataCell(c, e, "size", text.size, true, ui.End, 0, false)
 			}
 		case "type":
-			a.dataCell(c, e, "type", typeLabel(*e), true, ui.Start, inset(col), false)
+			a.dataCell(c, e, "type", text.typ, true, ui.Start, inset(col), false)
 		case "modified":
-			a.dataCell(c, e, "modified", folderDash(e, formatTime(e.Modified)), true, ui.Start, inset(col), e.Folder)
+			a.dataCell(c, e, "modified", text.mod, true, ui.Start, inset(col), e.Folder)
 		case "class":
-			a.dataCell(c, e, "class", folderDash(e, storageLabel(e.StorageClass)), true, ui.Start, inset(col), e.Folder)
+			a.dataCell(c, e, "class", text.class, true, ui.Start, inset(col), e.Folder)
 		}
 	}
 	// The table and, over the empty header of its check box column, the
@@ -276,10 +283,10 @@ func (a *app) dropHint(c *ui.Context) {
 // as a Ctrl/Cmd-click does, and leaves the other rows as they are; it reports
 // a Shift-click, which the table extends the choice to once it is built. The
 // box takes no focus: the press lands on the table, which keeps the keys.
-func (a *app) rowCheck(c *ui.Context, i int, e *Entry, every bool) (extend bool) {
+func (a *app) rowCheck(c *ui.Context, i int, e *Entry, every bool, label string) (extend bool) {
 	on := a.sel.Has(e.Key)
 	hit := ui.Row(c.Key("check")).Width(checkColW).Height(tableRowH).Margin(-cellPadY, -cellPadX).Center().
-		Role(ui.RoleCheckBox).Checked(on).Label(locales.ObjectsSelectRow(e.Name))
+		Role(ui.RoleCheckBox).Checked(on).Label(label)
 	if b := hit.Bounds(); b.H > 0 {
 		a.rowTops[e.Key] = b.Y
 	}
@@ -378,14 +385,32 @@ func (a *app) emptyState(c *ui.Context) {
 	})
 }
 
-// dropDest is the folder rows dropped on e move into, nil for anything that is
-// not a folder (a drop is then swallowed).
-func (a *app) dropDest(e *Entry) *Scope {
+// dropDest is the folder rows dropped on e move into; false for anything that
+// is not a folder (a drop is then swallowed).
+func (a *app) dropDest(e *Entry) (Scope, bool) {
 	if !e.Folder || a.mg.del.on {
-		return nil
+		return Scope{}, false
 	}
-	s := a.folderScope(e.Key)
-	return &s
+	return a.folderScope(e.Key), true
+}
+
+// dropRow is dropTarget for a cell of e's row: the folder the rows move into
+// is worked out only while rows are dragged over the cell or dropped on it,
+// not for every folder cell of every frame.
+func (a *app) dropRow(cell ui.Element, e *Entry) bool {
+	_, over := ui.DragOver[any](cell)
+	_, dropped := ui.Drop[any](cell)
+	if !over && !dropped {
+		return false
+	}
+	dest, ok := a.dropDest(e)
+	if !ok {
+		return false
+	}
+	if dropped && a.sel.Len() > 0 {
+		a.dropMove(dest)
+	}
+	return over
 }
 
 // dataCell is a secondary table cell that, like the name, takes rows dropped
@@ -396,7 +421,7 @@ func (a *app) dataCell(c *ui.Context, e *Entry, id, text string, show bool, alig
 	if align == ui.End {
 		box.Justify(ui.End)
 	}
-	if a.dropTarget(box, a.dropDest(e)) {
+	if a.dropRow(box, e) {
 		a.mg.dropKey = e.Key
 	}
 	box.Children(func() {
