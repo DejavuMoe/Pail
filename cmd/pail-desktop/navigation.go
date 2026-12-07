@@ -19,6 +19,7 @@ func (a *app) refreshAccounts() {
 			a.selectAccount(a.accounts[0].ID)
 		}
 	}
+	a.notifyNav()
 }
 
 // selectAccount makes id the current account and loads its buckets.
@@ -35,6 +36,8 @@ func (a *app) selectAccount(id string) {
 	a.clearListing()
 	a.bucketsGen++
 	a.bucketsLoad = false
+	a.notifyTool()
+	a.notifyNav()
 	if id != "" {
 		a.loadBuckets(true)
 	}
@@ -53,8 +56,10 @@ func (a *app) loadBuckets(openFirst bool) {
 	if a.account().SecretMissing { // nothing to connect with until the secret is entered
 		a.bucketsLoad, a.buckets = false, nil // none of them can be opened without it
 		a.bucketsErr, a.bucketsFix = locales.StateBucketsSecretMissing(), fixSecret
+		a.notifyNav()
 		return
 	}
+	a.notifyNav()
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	began, acct := time.Now(), a.account()
 	a.bg(func() func() {
@@ -81,10 +86,12 @@ func (a *app) loadBuckets(openFirst bool) {
 				}
 				op.state, op.err = opFailed, a.bucketsErr
 				a.noteOp(op)
+				a.notifyNav()
 				return
 			}
 			a.buckets = bs
 			a.noteOp(op)
+			a.notifyNav()
 			if openFirst && len(bs) > 0 && a.scope.Bucket == "" && a.tool == "" {
 				a.openBucket(bs[0].Name)
 			}
@@ -104,9 +111,10 @@ func (a *app) clearListing() {
 	a.rowsGen++
 	a.loading, a.listErr, a.rowsDirty = false, "", false
 	a.selectAfter = ""
-	a.sel.Clear()
+	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
+	a.notifyListing()
 }
 
 // cannotListBuckets reports the refusal a key without s3:ListAllMyBuckets gets
@@ -143,6 +151,8 @@ func (a *app) openBucket(name string) {
 	a.tool = ""
 	a.objOps.flat = false
 	a.navSel = "b:" + name
+	a.notifyTool()
+	a.notifyNav()
 	a.openScope(a.bucketRoot(name))
 }
 
@@ -150,6 +160,7 @@ func (a *app) openBucket(name string) {
 func (a *app) openScope(s Scope) {
 	a.scope = s
 	a.search = ""
+	a.notifyNav()
 	a.clearListing()
 	a.listScope()
 }

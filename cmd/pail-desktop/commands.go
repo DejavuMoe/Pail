@@ -125,6 +125,7 @@ func (a *app) run(id, from string) {
 	}
 	a.lastCmd, a.lastCmdFrom, a.lastCmdAt = id, from, now
 	cmd.Run(a)
+	a.syncMenu()
 }
 
 var (
@@ -298,9 +299,9 @@ func commandTable() []command {
 		{ID: "invalidate", Label: locales.Messages.CmdInvalidate, Icon: "cloud", Visible: awsBrowsing, Enabled: liveSelection,
 			Run: func(a *app) { a.openInvalidation(invalidationPaths(a.selectedKeys())) }},
 		{ID: "inspector", Label: locales.Messages.CmdInspector, Icon: "panel-right", Chords: []chord{{ui.Cmd, ui.KeyI, "Ctrl+I"}}, Accel: "CmdOrCtrl+I",
-			Run: func(a *app) { a.inspectorOpen = !a.inspectorOpen }},
+			Run: func(a *app) { a.toggleInspector() }},
 		{ID: "transfers", Label: locales.Messages.CmdTransfers, Icon: "panel-bottom", Chords: []chord{{ui.Cmd, ui.KeyJ, "Ctrl+J"}}, Accel: "CmdOrCtrl+J",
-			Run: func(a *app) { a.transfersOpen = !a.transfersOpen }},
+			Run: func(a *app) { a.toggleTransfers() }},
 		{ID: "search", Label: locales.Messages.CmdSearch, Icon: "search", Chords: []chord{{ui.Cmd, ui.KeyF, "Ctrl+F"}}, Accel: "CmdOrCtrl+F",
 			Enabled: (*app).browsing, Run: (*app).openFilter},
 		{ID: "newbucket", Label: locales.Messages.CmdNewBucket, Icon: "plus", Enabled: (*app).hasAccount, Run: func(a *app) { a.openNewBucket() }},
@@ -324,9 +325,9 @@ func commandTable() []command {
 		langCmd(""),
 		langCmd("en"),
 		langCmd("zh-Hans"),
-		{ID: "shortcuts", Label: locales.Messages.CmdShortcuts, Icon: "keyboard", Run: func(a *app) { a.keys.open = true }},
+		{ID: "shortcuts", Label: locales.Messages.CmdShortcuts, Icon: "keyboard", Run: func(a *app) { a.setKeysOpen(true) }},
 		{ID: "docs", Label: locales.Messages.CmdDocs, Icon: "book-open", Run: func(a *app) { a.openExternal(docsURL) }},
-		{ID: "about", Label: locales.Messages.CmdAbout, Icon: "info", Run: func(a *app) { a.about.open = true }},
+		{ID: "about", Label: locales.Messages.CmdAbout, Icon: "info", Run: func(a *app) { a.setAboutOpen(true) }},
 		{ID: "quit", Label: locales.Messages.CmdQuit, Icon: "power", Run: func(a *app) { a.quit() }},
 	}
 	for i := range cmds {
@@ -374,7 +375,7 @@ func (a *app) buildMenu(m *menuBuilder) {
 	// A right click on a row outside the selection selects it first, as file
 	// managers do (hoverKey is the row under the pointer, "" over blank space).
 	// From the keyboard the menu is for the selection as it is.
-	if !m.keyboard && a.hoverKey != "" && !a.sel.Has(a.hoverKey) {
+	if !m.keyboard && a.hoverKey != "" && !a.selSet.PeekHas(a.hoverKey) {
 		a.setSingle(a.hoverKey)
 	}
 	chosen := a.selectedCount() > 0
@@ -423,49 +424,57 @@ func (a *app) cursorCorner() (x, y float32, ok bool) {
 	return r.X, r.Y + r.H, true
 }
 
-// pollShortcuts runs the in-window shortcuts of the command table. Keys
-// that a text field uses are ignored while one has the focus; modal
-// dialogs hold the keyboard themselves.
-func (a *app) pollShortcuts(c *ui.Context) {
-	if a.modalOpen() || a.popup.open {
-		return
-	}
-	typing := a.searchH.Focused(c) || a.filterH.Focused(c) || a.mgTyping()
+// bindShortcuts registers the in-window shortcuts of the command table. Keys
+// that a text field uses are ignored while one has the focus; modal dialogs
+// hold the keyboard themselves.
+func (a *app) bindShortcuts() {
 	for i := range a.commands {
 		cmd := &a.commands[i]
+		id := cmd.ID
 		for _, ch := range cmd.Chords {
-			if !c.Shortcut(ch.Mods, ch.Key) {
-				continue
-			}
-			if typing && (ch.Mods == 0 || ch.Key == ui.KeyA || ch.Key == ui.KeyC || ch.Key == ui.KeyV || ch.Key == ui.KeyX) {
-				continue
-			}
-			a.run(cmd.ID, "key")
+			chord := ch
+			ui.Shortcut(chord.Mods, chord.Key, func() {
+				if a.modalOpen() || a.popup.open || a.popupOpenSig.Peek() {
+					return
+				}
+				typing := a.searchEl.Focused() || a.filterEl.Focused() || a.mgTyping()
+				if typing && (chord.Mods == 0 || chord.Key == ui.KeyA || chord.Key == ui.KeyC || chord.Key == ui.KeyV || chord.Key == ui.KeyX) {
+					return
+				}
+				a.run(id, "key")
+			})
 		}
 	}
 }
 
 func (a *app) selectAll() {
-	for _, e := range a.rows {
-		a.sel.Add(e.Key)
+	keys := make([]string, len(a.rows))
+	for i, e := range a.rows {
+		keys[i] = e.Key
 	}
+	a.selSet.Replace(keys...)
 	a.cursor = len(a.rows) - 1
+	a.notifyCmd()
 }
 
 // clearSelection chooses no row.
 func (a *app) clearSelection() {
-	a.sel.Clear()
+	a.selSet.Clear()
 	a.cursor = -1
+	a.notifyCmd()
 }
 
 func (a *app) openTool(id string) {
+	prev := a.tool
 	a.tool = id
 	a.navSel = "t:" + id
-	if id == "settings" {
+	if id == "settings" && prev != "settings" {
 		a.sf = settingsForm{}
 		a.vu.lastReset = nil
 		a.refreshVault()
 	}
+	a.toolSync()
+	a.notifyTool()
 }
 
 func (a *app) closeTool() {
@@ -475,4 +484,6 @@ func (a *app) closeTool() {
 	} else {
 		a.navSel = ""
 	}
+	a.toolSync()
+	a.notifyTool()
 }

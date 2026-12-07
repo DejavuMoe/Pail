@@ -8,6 +8,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,7 +48,7 @@ func windowOptions(title string, w, h int, light, dark tokens, content mygo.Cont
 	}
 }
 
-func cssHex(c ui.Color) string { return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B) }
+func cssHex(c s.Color) string { return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B) }
 
 // syncTheme tells the system which appearance the app uses, so that the window
 // buttons and the native menus and dialogs follow it. It runs on the main
@@ -80,19 +81,28 @@ func installMenu(a *app, goos string, set func(*mygo.Menu), redraw func()) bool 
 // menu. The room of the system window buttons comes after it, from the bar's
 // right padding. The inspector toggle, which only the object browser has, comes
 // first, so that the transfers toggle and "⋯" keep their place in every view.
-func (a *app) barRight(c *ui.Context) {
-	if a.tool == "" {
-		a.toggleButton(c, "inspector", a.inspectorOpen)
-	}
-	a.toggleButton(c, "transfers", a.transfersOpen)
-	a.moreMenu(c)
+func (a *app) barRight() {
+	ui.Show(func() bool { return a.toolSig.Get() == "" }, func() {
+		ui.Dynamic(func() {
+			a.langRev.Get()
+			a.toggleButton("inspector", a.inspectorOpenSig.Get())
+		})
+	})
+	ui.Dynamic(func() {
+		a.langRev.Get()
+		a.toggleButton("transfers", a.transfersOpenSig.Get())
+	})
+	ui.Dynamic(func() {
+		a.langRev.Get()
+		a.moreMenu()
+	})
 }
 
 // moreMenu is the "⋯" button and its menu: the app-level commands that the
 // native menu bar holds on macOS.
-func (a *app) moreMenu(c *ui.Context) {
-	b := ghostButton(c, icons.Get("ellipsis"), "", locales.ChromeMore(), false).Label(locales.ChromeMore())
-	a.buttonMenu(c, b, "more", locales.ChromeMore(), func(m *menuBuilder) {
+func (a *app) moreMenu() {
+	b := ghostButton(icons.Get("ellipsis"), "", locales.ChromeMore(), false).Label(locales.ChromeMore())
+	a.buttonMenu(b, "more", locales.ChromeMore(), func(m *menuBuilder) {
 		m.Command(a, "palette", "menu")
 		m.Command(a, "tool.settings", "menu")
 		m.Separator()

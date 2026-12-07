@@ -11,6 +11,7 @@ func (a *app) setTasks(ts []Task) {
 	a.tasks = append(a.tasks[:0], ts...)
 	a.reindexTasks()
 	a.refreshTransfers()
+	a.notifyTasks()
 }
 
 func (a *app) reindexTasks() {
@@ -155,6 +156,7 @@ func (a *app) applyInbox() {
 	}
 	a.syncKeepRunning()
 	a.refreshTransfers()
+	a.notifyTasks()
 	if len(gone) > 0 && len(a.retryWatches) > 0 {
 		retained := map[string]bool{}
 		for _, t := range a.tasks {
@@ -266,7 +268,8 @@ func (a *app) retryTask(id string) {
 		}
 		a.addWatch(key, w)
 	}
-	a.transTab = 0
+	a.setTransTab(0)
+	a.notifyTasks()
 }
 
 func (a *app) clearFinished() { a.svc.ClearFinished() }

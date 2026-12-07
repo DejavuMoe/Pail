@@ -102,6 +102,7 @@ func (a *app) noteOp(e opEntry) {
 	e.seq = a.opSeq
 	a.ops = append(a.ops, e)
 	a.trimOps()
+	a.notifyOps()
 }
 
 // scopeText is where something happened, as a path: "bucket/prefix". It is the
@@ -135,6 +136,7 @@ func (a *app) opsLimit() int {
 func (a *app) trimOps() {
 	if over := len(a.ops) - a.opsLimit(); over > 0 {
 		a.ops = slices.Delete(a.ops, 0, over)
+		a.notifyOps()
 	}
 }
 
@@ -142,6 +144,7 @@ func (a *app) trimOps() {
 // stays: it is the last operation, not the list.
 func (a *app) clearOps() {
 	a.ops = nil
+	a.notifyOps()
 }
 
 // accountSwitched is what choosing another account does to the operations done
@@ -152,6 +155,7 @@ func (a *app) accountSwitched() {
 	if !a.svc.Settings().KeepRecentOps {
 		a.clearOps()
 	}
+	a.notifyOps()
 }
 
 // reloadQuietly lists the open folder again without replacing the recorded time

@@ -104,6 +104,9 @@ func (a *app) setLanguage(tag string) {
 		return
 	}
 	a.lang = tag
+	if a.sf.langSig != nil {
+		a.sf.langSig.Set(tag)
+	}
 	a.localeSet(tag)
 	a.saveLanguage(tag)
 }
@@ -147,7 +150,10 @@ func (a *app) languageItems(redraw func()) []*mygo.MenuItem {
 		tag := ch.Value
 		out = append(out, &mygo.MenuItem{
 			Label: ch.Label, Type: mygo.MenuItemRadio, Checked: tag == a.lang,
-			Click: func(*mygo.MenuItem, *mygo.Window) { a.setLanguage(tag); redraw() },
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runInUI(func() { a.setLanguage(tag) })
+				redraw()
+			},
 		})
 	}
 	return out
