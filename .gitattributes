@@ -6,6 +6,7 @@
 *.mod   text eol=lf
 *.sum   text eol=lf
 *.sh    text eol=lf
+.githooks/* text eol=lf
 *.ps1   text eol=lf
 *.md    text eol=lf
 *.json  text eol=lf

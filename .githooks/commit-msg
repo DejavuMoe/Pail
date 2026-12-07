@@ -1,0 +1,99 @@
+#!/bin/sh
+# Enforces the repository's required Co-Authored-By commit trailer.
+# Enable with: git config core.hooksPath .githooks
+set -eu
+
+REQUIRED_TRAILER='Co-Authored-By: Codex with DeepSeek v4.1 Flash (1M context) <noreply@openai.com>'
+
+msg_file="${1:-}"
+if [ -z "$msg_file" ] || [ ! -r "$msg_file" ]; then
+  printf 'commit-msg: commit message file not found: %s\n' "$msg_file" >&2
+  exit 1
+fi
+
+# Skip merge commits in progress.
+if git rev-parse --verify -q MERGE_HEAD >/dev/null 2>&1; then
+  exit 0
+fi
+
+status=$(awk -v req="$REQUIRED_TRAILER" '
+  {
+    sub(/\r$/, "")
+    if ($0 ~ /^# -+ >8 -+$/) exit
+    if ($0 ~ /^#/) next
+    if ($0 ~ /^[[:space:]]*$/) {
+      in_para = 0
+      next
+    }
+    if (!first_set) {
+      first = $0
+      first_set = 1
+    }
+    if (!in_para) {
+      para_count++
+      in_para = 1
+      last_co = 0
+      last_exact = 0
+    }
+    if (tolower($0) ~ /^co-authored-by:/) {
+      total_co++
+      last_co++
+      if ($0 == req) last_exact++
+    }
+  }
+  END {
+    if (!first_set) {
+      print "empty"
+      exit
+    }
+    if (first ~ /^(Merge |fixup! |squash! |amend! )/) {
+      print "skip"
+      exit
+    }
+    if (para_count >= 2 && total_co == 1 && last_co == 1 && last_exact == 1) {
+      print "ok"
+    } else if (total_co > 1) {
+      print "multiple"
+    } else if (total_co == 1 && last_co == 0) {
+      print "not_at_end"
+    } else if (total_co == 1 && para_count < 2) {
+      print "no_blank_line"
+    } else {
+      print "missing_or_mismatch"
+    }
+  }
+' "$msg_file")
+
+case "$status" in
+  ok|skip)
+    exit 0
+    ;;
+  multiple)
+    reason='Commit message must contain exactly one Co-Authored-By trailer (found multiple).'
+    ;;
+  not_at_end)
+    reason='Co-Authored-By trailer must be in the final trailer block at the end of the commit message.'
+    ;;
+  no_blank_line)
+    reason='Co-Authored-By trailer must be separated from the commit subject by a blank line.'
+    ;;
+  empty)
+    reason='Commit message is empty.'
+    ;;
+  *)
+    reason='Commit message is missing the required Co-Authored-By trailer (or it does not match verbatim).'
+    ;;
+esac
+
+cat >&2 <<EOF
+commit-msg: $reason
+
+Every commit in this repository must end with a trailer block containing exactly one Co-Authored-By line:
+
+  $REQUIRED_TRAILER
+
+To fix:
+  - Add a blank line followed by the exact trailer above at the end of your commit message, or
+  - Pass it directly: git commit --trailer "$REQUIRED_TRAILER"
+EOF
+exit 1

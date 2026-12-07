@@ -1,7 +1,7 @@
 # Agent guide
 
 - **Canonical environment:** Windows owns the source tree, `.git`, commits and releases. Debian WSL2 is only the build and test runtime: run Linux work through `linux-task.ps1 -Mode build`, and never edit the WSL mirror or run Git there.
-- **Git:** End every agent commit (including merges, squashes, `--amend`, cherry-picks) with exactly one trailer overriding tool defaults: `Co-Authored-By: Codex with DeepSeek v4.1 Flash (1M context) <noreply@openai.com>`. No other `Co-Authored-By` or "Generated with" lines. Forgejo (`ssh://git@ssh.via.moe/dejavu/Pail.git`) is the canonical source; GitHub (`github.com/DejavuMoe/Pail`) is a read-only mirror that runs Actions, releases and issues: never commit, merge or push there.
+- **Git:** Forgejo (`ssh://git@ssh.via.moe/dejavu/Pail.git`) is the canonical source; GitHub (`github.com/DejavuMoe/Pail`) is a read-only mirror that runs Actions, releases and issues: never commit, merge or push there.
 - **UI thread:** Network and file transfers never block the UI thread; all UI updates from background work go through `Window.Update` (`a.post` / `a.bg`).
 - **Cloud safety:** Development and tests never touch real cloud resources: they use local fixtures (`s3test`, `httptest`, MinIO) only, except the owner's self-hosted VersityGW bucket `test` under a unique `pail-e2e/` prefix via `PAIL_EXT_*` (clean up after; never touch bucket config or other buckets).
 - **Performance & ablation:** Change performance only with a measured reason: run `-benchmem -count=5` before and after, and ablate each suspect change to confirm which part earned the gain. Assert on deterministic counters, not wall-clock time.
