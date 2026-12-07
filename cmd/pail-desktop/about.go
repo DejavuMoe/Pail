@@ -7,6 +7,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -33,54 +34,60 @@ func appIconBitmap() *ui.Bitmap {
 // notices of what ships inside the app. The header is two lines beside the
 // icon: the name and the version, which opens its release notes (and from
 // there the repository), then the author and license links.
-func (a *app) aboutDialog(c *ui.Context) {
-	k := tk(c)
-	dialog(c, &a.about.open, locales.AboutTitle(), func() {
-		ui.Row(c).Gap(16).AlignItems(ui.Center).Children(func() {
-			if b := appIconBitmap(); b != nil {
-				ui.Image(c, b).Size(56, 56).Radius(RadiusAbout).Shrink(0)
-			} else {
-				ui.Icon(c, icons.Get("database")).FontSize(32).TextColor(k.TextMuted)
-			}
-			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				// The version link's text starts 8px inside its hover fill, the
-				// gap between it and the name.
-				ui.Row(c).AlignItems(ui.Baseline).Children(func() {
-					ui.Text(c, "Pail").FontSize(sizeTitle).FontWeight(600).TextColor(k.Text).SingleLine()
-					a.versionLink(c, locales.AboutVersion(version), true)
-				})
-				// A link's text starts 8px inside its hover fill: -8 puts the
-				// first icon on the name's left edge.
-				ui.Row(c).Margin(0, 0, 0, -8).AlignItems(ui.Center).Children(func() {
-					a.authorLink(c, locales.AboutAuthorLink(authorName))
-					a.licenseLink(c)
+func (a *app) aboutDialog() {
+	dialog(a.aboutOpenSig, func() string {
+		a.langRev.Get()
+		return locales.AboutTitle()
+	}, func() {
+		ui.DynamicOn(a.langRev.Get, func(uint64) {
+			ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
+				if b := appIconBitmap(); b != nil {
+					ui.Image(b).Style(s.Width(56), s.Height(56), s.Radius(RadiusAbout), s.NoShrink(true))
+				} else {
+					ui.Icon(icons.Get("database")).Style(s.FontSize(32), s.TextColor(s.Palette.TextMuted))
+				}
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+					// The version link's text starts 8px inside its hover fill, the
+					// gap between it and the name.
+					ui.Row().Style(s.Align(s.Baseline)).Children(func() {
+						ui.Text("Pail").Style(s.FontSize(sizeTitle), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true))
+						a.versionLink(locales.AboutVersion(version), true)
+					})
+					// A link's text starts 8px inside its hover fill: -8 puts the
+					// first icon on the name's left edge.
+					ui.Row().Style(s.Margin(0, 0, 0, -8), s.Align(s.Center)).Children(func() {
+						a.authorLink(locales.AboutAuthorLink(authorName))
+						a.licenseLink()
+					})
 				})
 			})
-		})
-		hairline(c)
-		ui.Column(c).Gap(4).Children(func() {
-			sectionLabel(c, strings.ToUpper(locales.AboutThirdParty()))
-			// Each notice links the project and, at the right, its license
-			// text; -8 at either end puts the text on the column's edges.
-			notice := func(name, url, license, licenseURL string) {
-				ui.Row(c.Key("notice:" + url)).Height(28).Gap(12).AlignItems(ui.Center).Children(func() {
-					a.link(c, "github", name, locales.AboutOpenNotice(name), url).Margin(0, 0, 0, -8).Shrink(1).MinWidth(0)
-					ui.Spacer(c)
-					linkButton(c, icons.Get("scale"), license, locales.AboutOpenLicense(), true).Margin(0, -8, 0, 0).Shrink(0).
-						OnClick(func() { a.openExternal(licenseURL) })
+			hairline()
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				sectionLabel(strings.ToUpper(locales.AboutThirdParty()))
+				// Each notice links the project and, at the right, its license
+				// text; -8 at either end puts the text on the column's edges.
+				notice := func(name, url, license, licenseURL string) {
+					ui.Row().Key("notice:"+url).Style(s.Height(28), s.Gap(12), s.Align(s.Center)).Children(func() {
+						a.link("github", name, locales.AboutOpenNotice(name), url).Style(s.Margin(0, 0, 0, -8), s.Shrink(1), s.MinWidth(0))
+						ui.Spacer()
+						linkButton(icons.Get("scale"), license, locales.AboutOpenLicense(), true).Style(s.Margin(0, -8, 0, 0), s.NoShrink(true)).
+							OnClick(func() { a.openExternal(licenseURL) })
+					})
+				}
+				ui.Column().Children(func() {
+					notice(locales.AboutMygo(), mygoURL, locales.AboutLicense(), mygoLicenseURL)
+					notice(locales.AboutLucide(), lucideURL, locales.AboutLicenseIsc(), lucideLicenseURL)
+					notice(locales.AboutInter(), interURL, locales.AboutLicenseOfl(), interLicenseURL)
 				})
-			}
-			ui.Column(c).Children(func() {
-				notice(locales.AboutMygo(), mygoURL, locales.AboutLicense(), mygoLicenseURL)
-				notice(locales.AboutLucide(), lucideURL, locales.AboutLicenseIsc(), lucideLicenseURL)
-				notice(locales.AboutInter(), interURL, locales.AboutLicenseOfl(), interLicenseURL)
 			})
 		})
 	}, func() {
-		buttonRow(c, func() {
-			if secondaryButton(c, locales.CommonClose(), false).Clicked() {
-				a.about.open = false
-			}
+		ui.DynamicOn(a.langRev.Get, func(uint64) {
+			buttonRow(func() {
+				secondaryButton(locales.CommonClose(), false).OnClick(func() {
+					a.setAboutOpen(false)
+				})
+			})
 		})
 	})
 }
@@ -109,90 +116,96 @@ func releaseURL() string {
 // link is a text button that opens url in the browser. The Lucide icon says
 // what is behind it (a website, a repository, a release, a license) rather
 // than repeating that it opens externally; the tooltip says where it goes.
-func (a *app) link(c *ui.Context, icon, text, tip, url string) ui.Element {
-	return linkButton(c, icons.Get(icon), text, tip, false).OnClick(func() { a.openExternal(url) })
+func (a *app) link(icon, text, tip, url string) ui.Element {
+	return linkButton(icons.Get(icon), text, tip, false).OnClick(func() { a.openExternal(url) })
 }
 
 // versionLink is the button that opens the release notes of this version;
 // quiet draws it as secondary text, beside the name in the About dialog.
-func (a *app) versionLink(c *ui.Context, text string, quiet bool) ui.Element {
-	return linkButton(c, icons.Get("tag"), text, locales.AboutOpenRelease(), quiet).OnClick(func() { a.openExternal(releaseURL()) })
+func (a *app) versionLink(text string, quiet bool) ui.Element {
+	return linkButton(icons.Get("tag"), text, locales.AboutOpenRelease(), quiet).OnClick(func() { a.openExternal(releaseURL()) })
 }
 
 // authorLink is the button that opens the author's website; text is what it shows.
-func (a *app) authorLink(c *ui.Context, text string) ui.Element {
-	return a.link(c, "globe", text, locales.AboutOpenAuthor(), authorURL).Label(authorName)
+func (a *app) authorLink(text string) ui.Element {
+	return a.link("globe", text, locales.AboutOpenAuthor(), authorURL).Label(authorName)
 }
 
 // repoLink is the button that opens the repository.
-func (a *app) repoLink(c *ui.Context) ui.Element {
-	return a.link(c, "github", strings.TrimPrefix(repoURL, "https://"), locales.AboutOpenProject(), repoURL).
+func (a *app) repoLink() ui.Element {
+	return a.link("github", strings.TrimPrefix(repoURL, "https://"), locales.AboutOpenProject(), repoURL).
 		Label(locales.AboutProjectPage())
 }
 
 // licenseLink is the button that opens the license text.
-func (a *app) licenseLink(c *ui.Context) ui.Element {
-	return a.link(c, "scale", locales.AboutLicense(), locales.AboutOpenLicense(), licenseURL)
+func (a *app) licenseLink() ui.Element {
+	return a.link("scale", locales.AboutLicense(), locales.AboutOpenLicense(), licenseURL)
 }
 
 // aboutSection is the "About" block at the end of Settings: version, author,
 // repository and license, each a link: the release of this version, the
 // author's website, the repository and the license text.
-func (a *app) aboutSection(c *ui.Context) {
+func (a *app) aboutSection() {
 	// A ghost button's text starts and ends 8px inside its hover fill: the
 	// negative margin puts it on the edge the other rows' values end on.
-	a.settingsGroup(c, "about", func() {
-		a.settingsCard(c, func() {
-			a.settingsRow(c, locales.AboutVersionLabel(), "", func() {
-				a.versionLink(c, version, false).Margin(0, -8, 0, 0)
+	a.settingsGroup("about", func() {
+		a.settingsCard(func() {
+			a.settingsRow(locales.AboutVersionLabel(), "", func() {
+				a.versionLink(version, false).Style(s.Margin(0, -8, 0, 0))
 			})
-			a.settingsRow(c, locales.AboutAuthor(), "", func() {
-				a.authorLink(c, authorName).Margin(0, -8, 0, 0)
+			a.settingsRow(locales.AboutAuthor(), "", func() {
+				a.authorLink(authorName).Style(s.Margin(0, -8, 0, 0))
 			})
-			a.settingsRow(c, locales.AboutRepository(), "", func() {
-				a.repoLink(c).Margin(0, -8, 0, 0)
+			a.settingsRow(locales.AboutRepository(), "", func() {
+				a.repoLink().Style(s.Margin(0, -8, 0, 0))
 			})
-			a.settingsRow(c, locales.AboutLicenseLabel(), "", func() {
-				a.licenseLink(c).Margin(0, -8, 0, 0)
+			a.settingsRow(locales.AboutLicenseLabel(), "", func() {
+				a.licenseLink().Style(s.Margin(0, -8, 0, 0))
 			})
 		})
 	})
 }
 
 // keysDialog lists the shortcuts of the command table by heading.
-func (a *app) keysDialog(c *ui.Context) {
-	k := tk(c)
-	dialogW(c, &a.keys.open, locales.KeysTitle(), 480, func() {
-		for _, g := range paletteGroups {
-			var rows []*command
-			for i := range a.commands {
-				if cmd := &a.commands[i]; cmd.Group == g && len(cmd.Chords) > 0 {
-					rows = append(rows, cmd)
-				}
-			}
-			if len(rows) == 0 {
-				continue
-			}
-			ui.Column(c.Key("keys:" + g)).Gap(6).Children(func() {
-				sectionLabel(c, strings.ToUpper(groupName(locales.In(i18n.Locale()), g)))
-				hairline(c)
-				for _, cmd := range rows {
-					var names []string
-					for _, ch := range cmd.Chords {
-						names = append(names, ch.String())
+func (a *app) keysDialog() {
+	dialogW(a.keysOpenSig, func() string {
+		a.langRev.Get()
+		return locales.KeysTitle()
+	}, 480, func() {
+		ui.DynamicOn(a.langRev.Get, func(uint64) {
+			for _, g := range paletteGroups {
+				var rows []*command
+				for i := range a.commands {
+					if cmd := &a.commands[i]; cmd.Group == g && len(cmd.Chords) > 0 {
+						rows = append(rows, cmd)
 					}
-					ui.Row(c.Key(cmd.ID)).Height(24).Gap(12).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, strings.TrimSuffix(cmd.text(), "…")).FontSize(sizeBody).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0)
-						ui.Text(c, strings.Join(names, "  ·  ")).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(0)
-					})
 				}
-			})
-		}
-	}, func() {
-		buttonRow(c, func() {
-			if secondaryButton(c, locales.CommonClose(), false).Clicked() {
-				a.keys.open = false
+				if len(rows) == 0 {
+					continue
+				}
+				ui.Column().Key("keys:" + g).Style(s.Gap(6)).Children(func() {
+					sectionLabel(strings.ToUpper(groupName(locales.In(i18n.Locale()), g)))
+					hairline()
+					for _, cmd := range rows {
+						var names []string
+						for _, ch := range cmd.Chords {
+							names = append(names, ch.String())
+						}
+						ui.Row().Key(cmd.ID).Style(s.Height(24), s.Gap(12), s.Align(s.Center)).Children(func() {
+							ui.Text(strings.TrimSuffix(cmd.text(), "…")).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+							ui.Text(strings.Join(names, "  ·  ")).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+						})
+					}
+				})
 			}
+		})
+	}, func() {
+		ui.DynamicOn(a.langRev.Get, func(uint64) {
+			buttonRow(func() {
+				secondaryButton(locales.CommonClose(), false).OnClick(func() {
+					a.setKeysOpen(false)
+				})
+			})
 		})
 	})
 }

@@ -22,6 +22,7 @@ const (
 	trGroup                   // the summary row of a group of files
 	trQueued                  // "N more queued" under a group
 	trPaused                  // "N paused" under a group paused as a whole
+	trMore                    // "N more…" overflow footer row
 )
 
 // trRow is one row of the Active tab. member marks a row shown under its
@@ -31,7 +32,22 @@ type trRow struct {
 	g      core.GroupProgress
 	t      Task
 	member bool
-	n      int // trQueued, trPaused: how many
+	n      int // trQueued, trPaused, trMore: how many
+}
+
+func (r trRow) key() string {
+	switch r.kind {
+	case trGroup:
+		return "g:" + r.g.ID
+	case trQueued:
+		return "q:" + r.g.ID
+	case trPaused:
+		return "p:" + r.g.ID
+	case trMore:
+		return "more"
+	default:
+		return "t:" + r.t.ID
+	}
 }
 
 // trView is the derived state of the task list.

@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -10,25 +11,37 @@ import (
 // the object browser, or the header of a tool view. Empty space in it drags
 // the window and a double click maximizes it; it keeps clear of the system
 // window buttons at its right end.
-func (a *app) topBar(c *ui.Context) {
-	if a.tool != "" {
-		a.topBarRow(c, locales.ToolbarTool(), func() { a.toolHeader(c) }, func() { a.barRight(c) })
-		return
-	}
-	a.topBarRow(c, locales.ToolbarCommands(), func() { a.toolbarCommands(c) }, func() { a.barRight(c) })
+func (a *app) topBar() {
+	ui.Show(func() bool { return a.toolSig.Get() != "" }, func() {
+		a.topBarRow(func() string {
+			a.langRev.Get()
+			return locales.ToolbarTool()
+		}, func() { a.toolHeader() }, func() { a.barRight() })
+	}, func() {
+		a.topBarRow(func() string {
+			a.langRev.Get()
+			return locales.ToolbarCommands()
+		}, func() { a.toolbarCommands() }, func() { a.barRight() })
+	})
 }
 
 // topBarRow lays out left, a flexible gap, the panel toggles, the "more" menu
 // and the room of the window controls.
-func (a *app) topBarRow(c *ui.Context, label string, left, right func()) {
-	k := tk(c)
+func (a *app) topBarRow[L ui.StringValue](label L, left, right func()) {
+	c := ui.Current()
 	bar := c.TitleBar()
-	ui.Row(c).Height(topBarH).Shrink(0).Padding(0, 12+bar.Right, 0, 12).Gap(2).MinWidth(0).AlignItems(ui.Center).
-		Background(k.Background).BorderWidth(0, 0, 1, 0).BorderColor(k.Border).Label(label).DragWindow().Children(func() {
+	ui.Row().Style(
+		s.Height(topBarH), s.NoShrink(true),
+		s.Padding(0, 12, 0, 12),
+		s.PaddingRight(func() float32 { return 12 + bar.Get().Right }),
+		s.Gap(2), s.MinWidth(0), s.Align(s.Center),
+		s.Background(s.Palette.Background),
+		s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
+	).Label(label).DragWindow().Children(func() {
 		if left != nil {
 			left()
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		right()
 	})
 }
@@ -37,56 +50,111 @@ func (a *app) topBarRow(c *ui.Context, label string, left, right func()) {
 // applies (Upload, New folder), what is about the listing (folder sizes,
 // refresh), and last the commands on a selection or on the clipboard, which
 // come and go with them. The group being last, its appearing moves nothing.
-func (a *app) toolbarCommands(c *ui.Context) {
-	a.uploadMenu(c)
-	a.cmdButton(c, "newfolder", true)
-	toolbarGap(c)
-	a.cmdButton(c, "foldersizes", false)
-	a.cmdButton(c, "refresh", false)
-	selected, pasteable := a.selectedCount() > 0, a.mg.clip.has()
-	if !selected && !pasteable {
-		return // no group, no separator
-	}
-	toolbarGap(c)
-	if selected {
-		a.cmdButton(c, "download", true)
-		a.cmdButton(c, "copy", false)
-		a.cmdButton(c, "cut", false)
-	}
-	if pasteable {
-		a.cmdButton(c, "paste", false)
-	}
-	if selected {
-		a.cmdButton(c, "rename", false)
-		a.cmdButton(c, "delete", false)
-	}
+func (a *app) toolbarCommands() {
+	hasSel := ui.NewMemo(func() bool {
+		a.listingRev.Get()
+		a.selSet.Len()
+		return a.selectedCount() > 0
+	})
+	hasPaste := ui.NewMemo(func() bool {
+		a.cmdRev.Get()
+		a.scopeSig.Get()
+		return a.mg.clip.has()
+	})
+	showGroup := ui.NewMemo(func() bool {
+		return hasSel.Get() || hasPaste.Get()
+	})
+
+	a.uploadMenu()
+	a.cmdButton("newfolder", true)
+	toolbarGap()
+	a.cmdButton("foldersizes", false)
+	a.cmdButton("refresh", false)
+	ui.Show(showGroup, func() {
+		toolbarGap()
+		ui.Show(hasSel, func() {
+			a.cmdButton("download", true)
+			a.cmdButton("copy", false)
+			a.cmdButton("cut", false)
+		})
+		ui.Show(hasPaste, func() {
+			a.cmdButton("paste", false)
+		})
+		ui.Show(hasSel, func() {
+			a.cmdButton("rename", false)
+			a.cmdButton("delete", false)
+		})
+	})
 }
 
-func toolbarGap(c *ui.Context) { vline(c, 16).Margin(0, 6) }
+func toolbarGap() { vline(16).Style(s.Margin(0, 6)) }
 
 // uploadMenu is the Upload button with its file/folder menu.
-func (a *app) uploadMenu(c *ui.Context) {
-	files, folder := a.cmd("upload.files"), a.cmd("upload.folder")
-	text := locales.ToolbarUpload()
-	if a.lay.tbCompact {
-		text = ""
+func (a *app) uploadMenu() {
+	type key struct {
+		compact bool
+		lang    uint64
 	}
-	b := ghostButton(c, icons.Get(files.Icon), text, files.tooltip(), !a.enabled(files)).Label(locales.ToolbarUpload())
-	a.buttonMenu(c, b, "upload", locales.ToolbarUpload(), func(m *menuBuilder) {
-		m.Command(a, files.ID, "toolbar")
-		m.Command(a, folder.ID, "toolbar")
+	ui.DynamicOn(func() key {
+		return key{compact: a.layout().tbCompact, lang: a.langRev.Get()}
+	}, func(k key) {
+		files, folder := a.cmd("upload.files"), a.cmd("upload.folder")
+		text := locales.ToolbarUpload()
+		if k.compact {
+			text = ""
+		}
+		disabled := func() bool {
+			a.cmdRev.Get()
+			a.scopeSig.Get()
+			a.navRev.Get()
+			a.deletedModeSig.Get()
+			return !a.enabled(files)
+		}
+		b := ghostButton(icons.Get(files.Icon), text, files.tooltip(), false).
+			Disabled(disabled).
+			Label(locales.ToolbarUpload())
+		a.buttonMenu(b, "upload", locales.ToolbarUpload(), func(m *menuBuilder) {
+			m.Command(a, files.ID, "toolbar")
+			m.Command(a, folder.ID, "toolbar")
+		})
 	})
 }
 
 // cmdButton is a ghost toolbar button for a command; icon only unless label.
-func (a *app) cmdButton(c *ui.Context, id string, label bool) {
-	a.commandButton(c, id, label && !a.lay.tbCompact, "toolbar")
+func (a *app) cmdButton(id string, label bool) {
+	cmd := a.cmd(id)
+	type key struct {
+		visible bool
+		named   bool
+		lang    uint64
+	}
+	ui.DynamicOn(func() key {
+		vis := true
+		if cmd.Visible != nil {
+			a.cmdRev.Get()
+			a.scopeSig.Get()
+			a.listingRev.Get()
+			a.deletedModeSig.Get()
+			a.selSet.Len()
+			vis = cmd.Visible(a)
+		}
+		return key{
+			visible: vis,
+			named:   label && !a.layout().tbCompact,
+			lang:    a.langRev.Get(),
+		}
+	}, func(k key) {
+		if !k.visible {
+			return
+		}
+		a.commandButton(id, k.named, "toolbar")
+	})
 }
 
 // commandButton is a ghost button for a command, run from from: its icon,
 // and its name unless named is false. A command hidden here (Visible) has
 // no button: the zero Element.
-func (a *app) commandButton(c *ui.Context, id string, named bool, from string) ui.Element {
+func (a *app) commandButton(id string, named bool, from string) ui.Element {
 	cmd := a.cmd(id)
 	if cmd.Visible != nil && !cmd.Visible(a) {
 		return ui.Element{}
@@ -95,7 +163,16 @@ func (a *app) commandButton(c *ui.Context, id string, named bool, from string) u
 	if named {
 		text = cmd.text()
 	}
-	b := ghostButton(c, icons.Get(cmd.Icon), text, cmd.tooltip(), !a.enabled(cmd))
+	disabled := func() bool {
+		a.cmdRev.Get()
+		a.scopeSig.Get()
+		a.listingRev.Get()
+		a.navRev.Get()
+		a.deletedModeSig.Get()
+		a.selSet.Len()
+		return !a.enabled(cmd)
+	}
+	b := ghostButton(icons.Get(cmd.Icon), text, cmd.tooltip(), false).Disabled(disabled)
 	if text == "" {
 		b.Label(cmd.text())
 	}
@@ -103,7 +180,7 @@ func (a *app) commandButton(c *ui.Context, id string, named bool, from string) u
 }
 
 // toggleButton is an icon-only panel toggle.
-func (a *app) toggleButton(c *ui.Context, id string, on bool) {
+func (a *app) toggleButton(id string, on bool) {
 	cmd := a.cmd(id)
-	toggleIconButton(c, icons.Get(cmd.Icon), cmd.text(), cmd.tooltip(), on).OnClick(func() { a.run(id, "toolbar") })
+	toggleIconButton(icons.Get(cmd.Icon), cmd.text(), cmd.tooltip(), on).OnClick(func() { a.run(id, "toolbar") })
 }

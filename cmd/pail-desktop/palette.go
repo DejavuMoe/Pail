@@ -9,6 +9,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,25 +27,25 @@ const (
 type paletteState struct {
 	open   bool
 	query  string
-	seen   string // the query the list was last filtered with
-	cur    int    // the row Enter runs: the keyboard's, or the pointer's once it moved
-	reveal bool   // scroll the current row into view (the keyboard moved it)
-	scroll ui.ScrollState
+	cur    int // the row Enter runs: the keyboard's, or the pointer's once it moved
+	scroll *ui.ScrollState
 	// ptr is where the pointer last was in the list (relative to the list, which
 	// does not scroll); a pointer at rest does not take the cursor back from the
-	// keyboard. ptrSeen is false until the first frame of the list, so a pointer
-	// already over it as the palette opens moves nothing.
-	ptr     [2]float32
-	ptrSeen bool
+	// keyboard. ptrSeen is false until the first pointer move over the list, so
+	// a pointer already over it as the palette opens moves nothing.
+	ptr      [2]float32
+	ptrSeen  bool
+	ptrMoved bool
+	hoverIdx int
 	// scope is the choice being made ("theme", "lang") after its row was
 	// chosen: the list shows only that choice's values. "" is the whole list.
 	// toCurrent puts the cursor on the value in use once, as the scope opens.
 	scope     string
 	toCurrent bool
-	// backHeld is whether Backspace was down in the last frame: a press in the
-	// empty box of a scope goes back (the box takes the key itself, so the
-	// palette watches the key instead of asking for a shortcut).
-	backHeld bool
+
+	querySig *ui.Signal[string]
+	scopeSig *ui.Signal[string]
+	curSig   *ui.Signal[int]
 }
 
 // palEntry is one row of the palette. label is the localized text shown;
@@ -68,7 +69,22 @@ type palEntry struct {
 // paletteChoices are the choices the palette shows as a picker each.
 var paletteChoices = []string{"theme", "lang"}
 
-func (a *app) openPalette() { a.pal = paletteState{open: true} }
+func (a *app) openPalette() {
+	p := &a.pal
+	p.open = true
+	p.query = ""
+	p.scope = ""
+	p.cur = 0
+	p.toCurrent = false
+	p.ptrSeen = false
+	p.ptrMoved = false
+	p.hoverIdx = -1
+	p.scroll = ui.NewScrollState()
+	setSig(&p.querySig, "")
+	setSig(&p.scopeSig, "")
+	setSig(&p.curSig, 0)
+	a.setPalOpen(true)
+}
 
 // choiceTitle is the name of a choice of the palette ("Theme").
 func choiceTitle(m locales.Messages, choice string) string {
@@ -102,9 +118,18 @@ func paletteScoped(all []palEntry, scope, query string) []palEntry {
 // cursor; scope "" goes back to the whole list.
 func (a *app) openPaletteScope(scope string) {
 	p := &a.pal
-	p.scope, p.query, p.toCurrent = scope, "", scope != ""
-	p.seen = "\x00" // the list is a new one: pick the cursor afresh
-	p.scroll = ui.ScrollState{}
+	p.scope = scope
+	p.query = ""
+	p.toCurrent = scope != ""
+	p.ptrMoved = false
+	p.hoverIdx = -1
+	if p.scroll != nil {
+		p.scroll.ScrollTo(0, 0)
+	} else {
+		p.scroll = ui.NewScrollState()
+	}
+	setSig(&p.scopeSig, scope)
+	setSig(&p.querySig, "")
 }
 
 // paletteEntries lists what the palette can run now: the commands of the
@@ -329,161 +354,306 @@ func (a *app) runPalette(e palEntry) {
 		a.openPaletteScope(e.picker)
 		return
 	}
-	a.pal.open = false
+	a.setPalOpen(false)
 	a.post(e.run)
 }
 
-func (a *app) paletteDialog(c *ui.Context) {
-	p := &a.pal
-	if !p.open {
-		return
-	}
-	k := tk(c)
-	winW, winH := c.Size()
-	// Backspace pressed in a scope whose box was already empty goes back.
-	held := c.KeyDown(ui.KeyBackspace)
-	if held && !p.backHeld && p.scope != "" && p.query == "" {
-		a.openPaletteScope("")
-	}
-	p.backHeld = held
-	entries := filterPalette(paletteScoped(a.paletteEntries(), p.scope, p.query), p.query)
-	if p.query != p.seen {
-		p.seen, p.cur = p.query, firstEnabled(entries)
-		p.scroll = ui.ScrollState{}
-	}
-	if p.toCurrent {
-		p.toCurrent, p.reveal = false, true
-		for i, e := range entries {
-			if e.current {
-				p.cur = i
+func (a *app) paletteDialog() {
+	c := ui.Current()
+	winSize := c.Size()
+
+	modalLayer("palette", a.palOpenSig, ldScrimSoft, func(backdrop, panel ui.Element) {
+		p := &a.pal
+		querySig := ensureSig(&p.querySig, p.query)
+		scopeSig := ensureSig(&p.scopeSig, p.scope)
+		curSig := ensureSig(&p.curSig, p.cur)
+		if p.scroll == nil {
+			p.scroll = ui.NewScrollState()
+		}
+		scroll := p.scroll
+		p.ptrSeen = false
+		p.ptrMoved = false
+		p.hoverIdx = -1
+
+		entriesMemo := ui.NewMemoFunc(func() []palEntry {
+			a.cmdRev.Get()
+			a.navRev.Get()
+			a.listingRev.Get()
+			a.langRev.Get()
+			a.themeSig.Get()
+			q := querySig.Get()
+			sc := scopeSig.Get()
+			return filterPalette(paletteScoped(a.paletteEntries(), sc, q), q)
+		}, nil)
+
+		var rowEls []ui.Element
+		var inputEl *ui.TextInputElement
+		revealOnMount := false
+
+		revealRow := func(idx int) {
+			if idx >= 0 && idx < len(rowEls) && rowEls[idx] != (ui.Element{}) {
+				rowEls[idx].ScrollIntoView(ui.ScrollIntoViewOptions{})
 			}
 		}
-	}
-	p.cur = max(0, min(p.cur, len(entries)-1))
 
-	modalLayer(c, "palette", &p.open, k.ScrimSoft, func(backdrop, panel ui.Element) {
-		backdrop.Justify(ui.Start).Padding(max(24, min(96, (winH-paletteMaxH)/4)), 16, 16, 16)
-		dialogFrame(c, panel, min(paletteW, winW-32), winH)
-		panel.MaxHeight(min(paletteMaxH, max(240, winH-96)))
+		type filterKey struct {
+			query string
+			scope string
+		}
+		ui.Watch(func() filterKey {
+			return filterKey{query: querySig.Get(), scope: scopeSig.Get()}
+		}, func(v, _ filterKey) {
+			p.query = v.query
+			p.scope = v.scope
+			entries := entriesMemo.Peek()
+			nextCur := firstEnabled(entries)
+			if p.toCurrent {
+				p.toCurrent = false
+				revealOnMount = true
+				for i, e := range entries {
+					if e.current {
+						nextCur = i
+						break
+					}
+				}
+			}
+			if len(entries) == 0 {
+				nextCur = 0
+			} else {
+				nextCur = max(0, min(nextCur, len(entries)-1))
+			}
+			p.cur = nextCur
+			curSig.Set(nextCur)
+			scroll.ScrollTo(0, 0)
+		})
 
 		move := func(d int) {
-			if len(entries) > 0 {
-				p.cur, p.reveal = stepPalette(entries, p.cur, d), true
+			entries := entriesMemo.Peek()
+			if len(entries) == 0 {
+				return
 			}
-		}
-		switch {
-		case c.Shortcut(0, ui.KeyDown):
-			move(1)
-		case c.Shortcut(0, ui.KeyUp):
-			move(-1)
-		case c.Shortcut(0, ui.KeyPageDown):
-			for i := 0; i < 8; i++ {
-				move(1)
-			}
-		case c.Shortcut(0, ui.KeyPageUp):
-			for i := 0; i < 8; i++ {
-				move(-1)
-			}
-		case c.Shortcut(ui.Cmd, ui.KeyK), c.Shortcut(ui.Cmd|ui.Shift, ui.KeyP):
-			p.open = false // the key that opened it closes it
+			p.ptrMoved = false
+			next := stepPalette(entries, curSig.Peek(), d)
+			p.cur = next
+			curSig.Set(next)
+			revealRow(next)
 		}
 
-		placeholder := locales.PaletteSearch()
-		if p.scope != "" {
-			placeholder = choiceTitle(locales.In(i18n.Locale()), p.scope)
-		}
-		ui.Row(c).Height(paletteHeaderH).Padding(0, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if p.scope != "" {
-				// Back to the whole list; the arrow stands where the search icon was.
-				if iconButton(c.Key("palette-back"), icons.Get("arrow-left"), locales.PaletteBack()).Margin(0, -5).Clicked() {
-					a.openPaletteScope("")
-				}
-			} else {
-				ui.Icon(c, icons.Get("search")).FontSize(14).TextColor(k.TextMuted).Shrink(0)
+		ui.Shortcut(0, ui.KeyDown, func() { move(1) })
+		ui.Shortcut(0, ui.KeyUp, func() { move(-1) })
+		ui.Shortcut(0, ui.KeyPageDown, func() {
+			for range 8 {
+				move(1)
 			}
-			in := ui.TextInputBase(c.Key("palette-input:"+p.scope), &p.query).Label(locales.PaletteLabel()).
-				Placeholder(placeholder).FontSize(sizeBody).Grow(1).MinWidth(0).AutoFocus()
-			if in.Submitted() && len(entries) > 0 {
-				a.runPalette(entries[p.cur])
-			}
-			keycap(c, locales.PaletteEsc())
 		})
-		hairline(c).Shrink(0)
-		if len(entries) == 0 {
-			ui.Text(c, locales.PaletteNoMatch()).FontSize(sizeBody).TextColor(k.TextMuted).Padding(24, 16).TextAlign(ui.Center).Shrink(0)
-			return
-		}
-		list := ui.Scroll(c).TrackScroll(&p.scroll).Shrink(1).MinHeight(0).ScrollbarInsets(0, scrollBarInset, 0, 0).KeepFocus()
-		// The list does not scroll itself, so the pointer's place in it changes
-		// only when the pointer moves: that, and not a row scrolling under a
-		// resting pointer, hands the cursor to the row under it.
-		px, py, over := list.PointerPosition()
-		moved := over && p.ptrSeen && (px != p.ptr[0] || py != p.ptr[1])
-		if over {
-			p.ptr = [2]float32{px, py}
-		}
-		p.ptrSeen = true
-		list.Children(func() {
-			ui.Column(c).Padding(4, scrollGutter, 4, 8).Children(func() {
-				browse := strings.TrimSpace(p.query) == ""
-				for i, e := range entries {
-					// Browsing: a section label heads each group (only what can run
-					// is listed). Searching ranks across groups, so the group is
-					// shown beside the command instead.
-					// A choice's own scope has no headings: it is one group.
-					if p.scope == "" && browse && (i == 0 || entries[i-1].group != e.group) {
-						paletteLabel(c, e.heading, i == 0)
+		ui.Shortcut(0, ui.KeyPageUp, func() {
+			for range 8 {
+				move(-1)
+			}
+		})
+		ui.Shortcut(ui.Cmd, ui.KeyK, func() { a.setPalOpen(false) })
+		ui.Shortcut(ui.Cmd|ui.Shift, ui.KeyP, func() { a.setPalOpen(false) })
+
+		backdrop.Style(
+			style.Justify(style.Start),
+			style.Padding(16),
+			style.PaddingTop(func() float32 {
+				return max(24, min(96, (winSize.Get().Height-paletteMaxH)/4))
+			}),
+		)
+		sz := winSize.Peek()
+		dialogFrame(panel, min(paletteW, sz.Width-32), sz.Height)
+		panel.Style(
+			style.Width(func() float32 { return min(paletteW, winSize.Get().Width-32) }),
+			style.MaxHeight(func() float32 { return min(paletteMaxH, max(240, winSize.Get().Height-96)) }),
+		)
+
+		ui.Row().Style(style.Height(paletteHeaderH), style.Padding(0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Show(func() bool { return scopeSig.Get() != "" }, func() {
+				// Back to the whole list; the arrow stands where the search icon was.
+				iconButton(icons.Get("arrow-left"), locales.PaletteBack()).Key("palette-back").Style(style.Margin(0, -5)).OnClick(func() {
+					a.openPaletteScope("")
+					if inputEl != nil {
+						inputEl.Focus()
 					}
-					// Beside the label: the value a picker has now, or the group
-					// where the list does not show it.
-					secondary := e.detail
-					if !browse && p.scope == "" {
-						secondary = e.heading
+				})
+			}, func() {
+				ui.Icon(icons.Get("search")).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			})
+			in := ui.TextInputBase(querySig).
+				Placeholder(func() string {
+					a.langRev.Get()
+					if sc := scopeSig.Get(); sc != "" {
+						return choiceTitle(locales.In(i18n.Locale()), sc)
 					}
-					a.paletteRow(c, e, i, secondary, moved)
+					return locales.PaletteSearch()
+				}).
+				OnSubmit(func() {
+					entries := entriesMemo.Peek()
+					cur := curSig.Peek()
+					if cur >= 0 && cur < len(entries) {
+						a.runPalette(entries[cur])
+					}
+				})
+			inputEl = in
+			in.Key("palette-input").
+				Label(func() string { a.langRev.Get(); return locales.PaletteLabel() }).
+				Style(style.FontSize(sizeBody), style.Grow(1), style.MinWidth(0)).
+				AutoFocus().
+				OnKey(func(ev ui.KeyEvent) bool {
+					switch {
+					case ev.Key == ui.KeyBackspace && ev.Mods == 0 && !ev.Repeat && scopeSig.Peek() != "" && querySig.Peek() == "":
+						a.openPaletteScope("")
+						return true
+					case ev.Key == ui.KeyDown && ev.Mods == 0:
+						move(1)
+						return true
+					case ev.Key == ui.KeyUp && ev.Mods == 0:
+						move(-1)
+						return true
+					case ev.Key == ui.KeyPageDown && ev.Mods == 0:
+						for range 8 {
+							move(1)
+						}
+						return true
+					case ev.Key == ui.KeyPageUp && ev.Mods == 0:
+						for range 8 {
+							move(-1)
+						}
+						return true
+					case ev.Key == ui.KeyK && ev.Mods == ui.Cmd,
+						ev.Key == ui.KeyP && ev.Mods == ui.Cmd|ui.Shift:
+						a.setPalOpen(false)
+						return true
+					}
+					return false
+				})
+			ui.DynamicOn(a.langRev.Get, func(uint64) {
+				keycap(locales.PaletteEsc())
+			})
+		})
+		hairline().Style(style.NoShrink(true))
+
+		hasEntries := ui.NewMemo(func() bool { return len(entriesMemo.Get()) > 0 })
+		ui.Show(hasEntries, func() {
+			list := ui.ScrollView().TrackScroll(scroll).
+				Style(style.Shrink(1), style.MinHeight(0)).
+				ScrollbarInsets(style.Pad(0, scrollBarInset, 0, 0)).
+				KeepFocus()
+			// The list does not scroll itself, so the pointer's place in it changes
+			// only when the pointer moves: that, and not a row scrolling under a
+			// resting pointer, hands the cursor to the row under it.
+			list.OnPointerMove(func(x, y float32) {
+				if p.ptrSeen && x == p.ptr[0] && y == p.ptr[1] {
+					return
+				}
+				p.ptr = [2]float32{x, y}
+				p.ptrSeen = true
+				p.ptrMoved = true
+				if p.hoverIdx >= 0 {
+					entries := entriesMemo.Peek()
+					if p.hoverIdx < len(entries) && entries[p.hoverIdx].enabled && curSig.Peek() != p.hoverIdx {
+						p.cur = p.hoverIdx
+						curSig.Set(p.hoverIdx)
+					}
 				}
 			})
+			list.Children(func() {
+				ui.Dynamic(func() {
+					entries := entriesMemo.Get()
+					sc := scopeSig.Get()
+					browse := strings.TrimSpace(querySig.Get()) == ""
+					rowEls = make([]ui.Element, len(entries))
+					ui.Column().Style(style.Padding(4, scrollGutter, 4, 8)).Children(func() {
+						for i, e := range entries {
+							// Browsing: a section label heads each group (only what can run
+							// is listed). Searching ranks across groups, so the group is
+							// shown beside the command instead.
+							// A choice's own scope has no headings: it is one group.
+							if sc == "" && browse && (i == 0 || entries[i-1].group != e.group) {
+								paletteLabel(e.heading, i == 0)
+							}
+							// Beside the label: the value a picker has now, or the group
+							// where the list does not show it.
+							secondary := e.detail
+							if !browse && sc == "" {
+								secondary = e.heading
+							}
+							rowEls[i] = a.paletteRow(e, i, secondary, curSig)
+						}
+					})
+					if revealOnMount {
+						revealOnMount = false
+						revealRow(curSig.Peek())
+					}
+				})
+			})
+		}, func() {
+			ui.Text(func() string {
+				a.langRev.Get()
+				return locales.PaletteNoMatch()
+			}).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.TextMuted), style.Padding(24, 16), style.TextAlign(style.Center), style.NoShrink(true))
+		})
+
+		ui.Effect(func() {
+			cur := curSig.Get()
+			entriesMemo.Get()
+			if inputEl != nil {
+				if cur >= 0 && cur < len(rowEls) && rowEls[cur] != (ui.Element{}) {
+					inputEl.ActiveDescendant(rowEls[cur])
+				} else {
+					inputEl.ActiveDescendant(ui.Element{})
+				}
+			}
 		})
 	})
 }
 
 // paletteLabel is a section label of the list, upper case as the sidebar's
 // (in English), with 12px of room above unless it is the first.
-func paletteLabel(c *ui.Context, text string, first bool) {
+func paletteLabel(text string, first bool) {
 	top := float32(12)
 	if first {
 		top = 4
 	}
-	sectionLabel(c, strings.ToUpper(text)).Padding(top, 8, 4, 8).Shrink(0)
+	sectionLabel(strings.ToUpper(text)).Style(style.Padding(top, 8, 4, 8), style.NoShrink(true))
 }
 
 // paletteRow is one row of the list (see listRow). The cursor row is
-// highlighted with SurfaceHover whether the keyboard or the pointer put it
+// highlighted with ActiveFill whether the keyboard or the pointer put it
 // there; an active choice (the current theme or language, the open bucket)
 // is checked, which is a different cue. A command that cannot run is dimmed,
-// ignores the pointer and does not run. moved says the pointer moved in this
-// frame: the row under it takes the cursor.
-func (a *app) paletteRow(c *ui.Context, e palEntry, i int, secondary string, moved bool) {
+// ignores the pointer and does not run.
+func (a *app) paletteRow(e palEntry, i int, secondary string, curSig *ui.Signal[int]) ui.Element {
 	p := &a.pal
 	name := e.label
 	if e.name != "" {
 		name = e.name
 	}
-	row := ui.ButtonBase(c.Key("pal:" + e.group + ":" + e.english)).Label(name)
-	if moved && e.enabled && row.Hovered() && p.cur != i {
-		p.cur = i
-		c.AnimationFrame() // the row that had the cursor, above this one, was drawn before it moved
-	}
-	current := i == p.cur
-	listRow(c, row, rowSpec{
+	idx := i
+	entry := e
+	row := ui.ButtonBase().Key("pal:" + e.group + ":" + e.english).Label(name)
+	listRow(row, rowSpec{
 		Icon: icons.Get(e.icon), Label: e.label, Secondary: secondary, Shortcut: e.shortcut,
-		Checked: e.current, Disabled: !e.enabled, Highlighted: current && e.enabled, Submenu: e.picker != "",
+		Checked: e.current, Disabled: !e.enabled,
+		HighlightedFn: func() bool { return curSig.Get() == idx && entry.enabled },
+		Submenu:       e.picker != "",
 	})
-	if current && p.reveal {
-		row.ScrollIntoView()
-		p.reveal = false
-	}
-	if row.Clicked() && e.enabled {
-		a.runPalette(e)
-	}
+	row.OnHover(func(in bool) {
+		if in {
+			p.hoverIdx = idx
+			if p.ptrMoved && entry.enabled && curSig.Peek() != idx {
+				p.cur = idx
+				curSig.Set(idx)
+			}
+		} else if p.hoverIdx == idx {
+			p.hoverIdx = -1
+		}
+	})
+	row.OnClick(func() {
+		if entry.enabled {
+			a.runPalette(entry)
+		}
+	})
+	return row
 }

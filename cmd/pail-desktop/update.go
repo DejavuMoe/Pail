@@ -11,6 +11,7 @@ import (
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/DejavuMoe/Pail/internal/selfupdate"
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -94,6 +95,7 @@ func (a *app) checkUpdates(quiet bool) {
 		return
 	}
 	u.phase, u.err = updChecking, ""
+	a.notifyTool()
 	a.busyOps.Add(1)
 	go func() {
 		up, err := u.check(a.ctx)
@@ -121,6 +123,7 @@ func (a *app) checkUpdates(quiet bool) {
 					a.toastAction(locales.UpdatesAvailableToast(up.Version), locales.UpdatesView(), a.openUpdates)
 				}
 			}
+			a.notifyTool()
 		})
 	}()
 }
@@ -136,6 +139,7 @@ func (a *app) installUpdate() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	u.phase, u.err, u.cancel = updDownloading, "", cancel
 	u.done, u.total = 0, up.Size
+	a.notifyTool()
 	a.busyOps.Add(1)
 	go func() {
 		var last time.Time
@@ -146,6 +150,7 @@ func (a *app) installUpdate() {
 				a.post(func() {
 					if u.phase == updDownloading {
 						u.done, u.total = done, total
+						a.notifyTool()
 					}
 				})
 			}
@@ -167,6 +172,7 @@ func (a *app) installUpdate() {
 				u.phase = updReady
 				a.toastAction(locales.UpdatesReadyToast(up.Version), locales.UpdatesRestart(), a.restartForUpdate)
 			}
+			a.notifyTool()
 		})
 	}()
 }
@@ -195,6 +201,7 @@ func (a *app) openUpdates() {
 		a.openTool("settings")
 	}
 	a.srail.want = "updates"
+	a.notifyTool()
 }
 
 // updateError words why a check or an install failed.
@@ -245,49 +252,81 @@ func (a *app) setUpdateSource(v string) {
 	a.applySetting("updSource", func(st *core.Settings) { st.Updates.Source = selfupdate.Source(v) }, nil)
 }
 
+func updatePolicyValue(st core.UpdateSettings) string {
+	if st.Policy == "" {
+		return string(selfupdate.PolicyManual)
+	}
+	return string(st.Policy)
+}
+
+func updateSourceValue(st core.UpdateSettings) string {
+	if st.Source == "" {
+		return string(selfupdate.SourceGitHub)
+	}
+	return string(st.Source)
+}
+
 // updatesSection is the Updates group of Settings: when Pail checks, where
 // from, and the state of the update with what can be done next.
-func (a *app) updatesSection(c *ui.Context) {
-	f := &a.sf
-	u := &a.upd
-	st := a.svc.Settings().Updates
-	a.settingsGroup(c, "updates", func() {
-		a.settingsCard(c, func() {
-			a.settingsRowHelp(c, locales.UpdatesPolicy(), locales.UpdatesPolicyHelp(), f.errs["updPolicy"], func() {
-				a.savedMark(c, "updPolicy")
-				v := string(st.Policy)
-				if v == "" {
-					v = string(selfupdate.PolicyManual)
-				}
-				if selectBox(c, locales.UpdatesPolicy(), &v, updatePolicies(), settingsSelW) {
-					a.setUpdatePolicy(v)
-				}
+func (a *app) updatesSection() {
+	initSt := a.svc.Settings().Updates
+	policySig := ui.NewSignal(updatePolicyValue(initSt))
+	sourceSig := ui.NewSignal(updateSourceValue(initSt))
+	ui.Watch(a.toolRev.Get, func(_, _ uint64) {
+		st := a.svc.Settings().Updates
+		policySig.Set(updatePolicyValue(st))
+		sourceSig.Set(updateSourceValue(st))
+	})
+
+	errFor := func(key string) func() string {
+		return func() string {
+			a.toolRev.Get()
+			return a.sf.errs[key]
+		}
+	}
+
+	a.settingsGroup("updates", func() {
+		a.settingsCard(func() {
+			a.settingsRowHelp(locales.UpdatesPolicy(), locales.UpdatesPolicyHelp(), errFor("updPolicy"), func() {
+				a.savedMark("updPolicy")
+				selectBox(locales.UpdatesPolicy(), policySig, updatePolicies(), settingsSelW).OnChange(func() {
+					a.setUpdatePolicy(policySig.Peek())
+				})
 			})
-			a.settingsRowHelp(c, locales.UpdatesSource(), locales.UpdatesSourceHelp(), f.errs["updSource"], func() {
-				a.savedMark(c, "updSource")
-				v := string(st.Source)
-				if v == "" {
-					v = string(selfupdate.SourceGitHub)
-				}
-				if selectBox(c, locales.UpdatesSource(), &v, updateSources(), settingsSelW) {
-					a.setUpdateSource(v)
-				}
+			a.settingsRowHelp(locales.UpdatesSource(), locales.UpdatesSourceHelp(), errFor("updSource"), func() {
+				a.savedMark("updSource")
+				selectBox(locales.UpdatesSource(), sourceSig, updateSources(), settingsSelW).OnChange(func() {
+					a.setUpdateSource(sourceSig.Peek())
+				})
 			})
-			a.updateStatusRow(c, st.LastCheck)
-			a.settingsRow(c, locales.UpdatesChanges(), "", func() {
-				a.link(c, "file-text", locales.UpdatesChangelog(), locales.UpdatesChangelogTip(), changelogURL()).Margin(0, -8, 0, 0)
+			ui.Dynamic(func() {
+				a.toolRev.Get()
+				a.langRev.Get()
+				a.updateStatusRow(a.svc.Settings().Updates.LastCheck)
+			})
+			a.settingsRow(locales.UpdatesChanges(), "", func() {
+				a.link("file-text", locales.UpdatesChangelog(), locales.UpdatesChangelogTip(), changelogURL()).Style(s.Margin(0, -8, 0, 0))
 			})
 		})
-		if u.unsupported != nil {
-			ui.Text(c, updateError(u.unsupported)).FontSize(sizeSecondary).TextColor(tk(c).TextMuted).MarginStart(2)
-		}
+		ui.Show(func() bool {
+			a.toolRev.Get()
+			return a.upd.unsupported != nil
+		}, func() {
+			ui.Text(func() string {
+				a.toolRev.Get()
+				a.langRev.Get()
+				if a.upd.unsupported == nil {
+					return ""
+				}
+				return updateError(a.upd.unsupported)
+			}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.MarginStart(2))
+		})
 	})
 }
 
 // updateStatusRow says where the update stands and offers the next step.
-func (a *app) updateStatusRow(c *ui.Context, last time.Time) {
+func (a *app) updateStatusRow(last time.Time) {
 	u := &a.upd
-	k := tk(c)
 	label := locales.UpdatesCurrent(version)
 	var notes []string
 	checked := ""
@@ -323,45 +362,47 @@ func (a *app) updateStatusRow(c *ui.Context, last time.Time) {
 	if u.phase == updFailed {
 		err = u.err
 	}
-	a.settingsRowHelp(c, label, locales.UpdatesStatusHelp(), err, func() {
+	a.settingsRowHelp(label, locales.UpdatesStatusHelp(), err, func() {
 		if u.unsupported != nil {
 			return
 		}
 		switch u.phase {
 		case updChecking:
-			secondaryButton(c, locales.UpdatesChecking(), true)
+			secondaryButton(locales.UpdatesChecking(), true)
 		case updFound:
-			if primaryButton(c, locales.UpdatesInstall(), false).Clicked() {
+			primaryButton(locales.UpdatesInstall(), false).OnClick(func() {
 				a.installUpdate()
-			}
+			})
 		case updDownloading:
 			frac := 0.0
 			if u.total > 0 {
 				frac = float64(u.done) / float64(u.total)
 			}
-			ui.Column(c).Gap(4).AlignItems(ui.End).Shrink(0).Children(func() {
-				progressBar(c, frac, false)
-				ui.Text(c, locales.TransfersBytesOf(humanBytes(u.done), humanBytes(u.total))).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine()
+			ui.Column().Style(s.Gap(4), s.Align(s.End), s.NoShrink(true)).Children(func() {
+				progressBar(frac, false)
+				ui.Text(locales.TransfersBytesOf(humanBytes(u.done), humanBytes(u.total))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 			})
-			if secondaryButton(c, locales.CommonCancel(), false).Clicked() {
+			secondaryButton(locales.CommonCancel(), false).OnClick(func() {
 				a.cancelUpdate()
-			}
+			})
 		case updReady:
-			if primaryButton(c, locales.UpdatesRestart(), false).Clicked() {
+			primaryButton(locales.UpdatesRestart(), false).OnClick(func() {
 				a.restartForUpdate()
-			}
+			})
 		case updFailed:
 			if u.up != nil {
-				if primaryButton(c, locales.UpdatesInstall(), false).Clicked() {
+				primaryButton(locales.UpdatesInstall(), false).OnClick(func() {
 					a.installUpdate()
-				}
-			} else if secondaryButton(c, locales.UpdatesCheck(), false).Clicked() {
-				a.checkUpdates(false)
+				})
+			} else {
+				secondaryButton(locales.UpdatesCheck(), false).OnClick(func() {
+					a.checkUpdates(false)
+				})
 			}
 		default:
-			if secondaryButton(c, locales.UpdatesCheck(), false).Clicked() {
+			secondaryButton(locales.UpdatesCheck(), false).OnClick(func() {
 				a.checkUpdates(false)
-			}
+			})
 		}
 	}, notes...)
 }

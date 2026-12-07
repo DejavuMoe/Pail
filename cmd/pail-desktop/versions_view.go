@@ -9,6 +9,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -89,6 +90,7 @@ func (a *app) ensureVersions() {
 		return
 	}
 	*f = versionsForm{key: key, state: loadBusy, gen: f.gen + 1}
+	a.notifyHead()
 	gen, loc := f.gen, a.scope
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
@@ -101,14 +103,20 @@ func (a *app) ensureVersions() {
 			}
 			if err != nil {
 				f.state, f.err = loadFailed, plainError(err, locales.VersionsListWhat())
+				a.notifyHead()
 				return
 			}
 			f.state, f.rows = loadReady, rows
+			a.notifyHead()
 		}
 	})
 }
 
-func (a *app) refreshVersions() { a.mg.vers.state = loadNone }
+func (a *app) refreshVersions() {
+	a.mg.vers.state = loadNone
+	a.notifyHead()
+	a.ensureVersions()
+}
 
 // versionsShow reports whether the Versions tab lists the versions of key in
 // loc: an action on the versions of one object refreshes only its own list.
@@ -117,46 +125,74 @@ func (a *app) versionsShow(loc Scope, key string) bool {
 }
 
 // versionsTab lists every version of the selected object.
-func (a *app) versionsTab(c *ui.Context) {
-	a.ensureVersions()
-	f := &a.mg.vers
-	k := tk(c)
-	switch f.state {
-	case loadNone, loadBusy:
-		loadingLine(c, locales.VersionsLoading())
-		return
-	case loadFailed:
-		errorLine(c, f.err)
-		ghostButton(c, iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).AlignSelf(ui.Start).OnClick(a.refreshVersions)
-		return
+func (a *app) versionsTab() {
+	type verKey struct {
+		tab   int
+		key   string
+		state loadPhase
+		del   bool
 	}
-	if len(f.rows) == 0 {
-		emptyBlock(c, "history", locales.VersionsNone(), "", 200)
-		return
-	}
-	loc := a.scope
-	ui.Column(c).Gap(8).Children(func() {
-		if n := len(f.sel); n > 0 {
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, locales.VersionsSelected(n)).FontSize(sizeBody).FontWeight(500).TextColor(k.Text).Grow(1)
-				refs := a.selectedVersionRefs()
-				real := 0
-				for _, r := range f.rows {
-					if f.sel[r.VersionID] && !r.DeleteMarker {
-						real++
+	ui.Watch(func() verKey {
+		a.headRev.Get()
+		a.listingRev.Get()
+		a.selSet.Len()
+		key, ok := a.soleSelected()
+		if !ok {
+			key = ""
+		}
+		return verKey{
+			tab:   a.inspTabSig.Get(),
+			key:   key,
+			state: a.mg.vers.state,
+			del:   a.deletedModeSig.Get(),
+		}
+	}, func(_, _ verKey) {
+		a.ensureVersions()
+	})
+
+	ui.Dynamic(func() {
+		a.headRev.Get()
+		a.langRev.Get()
+		f := &a.mg.vers
+		switch f.state {
+		case loadNone, loadBusy:
+			loadingLine(locales.VersionsLoading())
+			return
+		case loadFailed:
+			errorLine(f.err)
+			ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start)).OnClick(a.refreshVersions)
+			return
+		}
+		if len(f.rows) == 0 {
+			emptyBlock("history", locales.VersionsNone(), "", 200)
+			return
+		}
+		loc := a.scope
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			if n := len(f.sel); n > 0 {
+				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					ui.Text(locales.VersionsSelected(n)).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text), s.Grow(1))
+					refs := a.selectedVersionRefs()
+					real := 0
+					for _, r := range f.rows {
+						if f.sel[r.VersionID] && !r.DeleteMarker {
+							real++
+						}
 					}
-				}
-				if real > 0 && iconButton(c, iconOf("download"), locales.VersionsDownloadChosen()).Clicked() {
-					a.downloadVersions(loc, a.downloadableRefs())
-				}
-				if iconButton(c, iconOf("trash-2"), locales.VersionsDeleteChosen()).Clicked() {
-					a.askDeleteVersions(loc, refs)
-				}
-			})
-		}
-		for _, v := range f.rows {
-			a.versionRow(c, loc, v)
-		}
+					if real > 0 {
+						iconButton(iconOf("download"), locales.VersionsDownloadChosen()).OnClick(func() {
+							a.downloadVersions(loc, a.downloadableRefs())
+						})
+					}
+					iconButton(iconOf("trash-2"), locales.VersionsDeleteChosen()).OnClick(func() {
+						a.askDeleteVersions(loc, refs)
+					})
+				})
+			}
+			for _, v := range f.rows {
+				a.versionRow(loc, v)
+			}
+		})
 	})
 }
 
@@ -182,68 +218,69 @@ func (a *app) downloadableRefs() []core.ObjectRef {
 	return out
 }
 
-func (a *app) versionRow(c *ui.Context, loc Scope, v core.Version) {
-	k := tk(c)
+func (a *app) versionRow(loc Scope, v core.Version) {
 	f := &a.mg.vers
 	on := f.sel[v.VersionID]
 	ref := core.ObjectRef{Key: v.Key, VersionID: v.VersionID}
-	row := ui.ButtonBase(c.Key("ver:"+v.VersionID)).Label(locales.VersionsVersionLabel(shortVersion(v.VersionID))).Padding(4, 8).Radius(RadiusControl).Gap(6).AlignItems(ui.Center).Shrink(0)
-	switch {
-	case on:
-		row.Background(k.Selection)
-	case row.Hovered():
-		row.Background(k.SurfaceHover)
-	}
+	row := ui.ButtonBase().Key("ver:"+v.VersionID).
+		Label(locales.VersionsVersionLabel(shortVersion(v.VersionID))).
+		Checked(on).
+		Style(
+			s.Padding(4, 8), s.Radius(RadiusControl), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Checked(s.Background(s.Palette.Selection)),
+		)
 	row.Children(func() {
-
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				col := k.Text
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				col := s.Palette.Text
 				if v.DeleteMarker {
-					col = k.TextMuted
-					ui.Icon(c, iconOf("trash-x")).FontSize(14).TextColor(k.TextMuted)
+					col = s.Palette.TextMuted
+					ui.Icon(iconOf("trash-x")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 				}
 				text := humanBytes(v.Size)
 				if v.DeleteMarker {
 					text = locales.VersionsDeleteMarker()
 				}
-				ui.Text(c, text).FontSize(sizeBody).TextColor(col).SingleLine()
+				ui.Text(text).Style(s.FontSize(sizeBody), s.TextColor(col), s.SingleLine(true))
 				if v.Latest {
-					badge(c, locales.VersionsLatest())
+					badge(locales.VersionsLatest())
 				}
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, formatTime(v.Modified)).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine()
-				mono(ui.Text(c, shortVersion(v.VersionID)).FontSize(sizeLabel).TextColor(k.TextSubtle).SingleLine())
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Text(formatTime(v.Modified)).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true))
+				mono(ui.Text(shortVersion(v.VersionID)).Style(s.FontSize(sizeLabel), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true)))
 			})
 		})
 		if !v.DeleteMarker {
-			if iconButton(c, iconOf("download"), locales.VersionsDownloadThis()).Clicked() {
+			iconButton(iconOf("download"), locales.VersionsDownloadThis()).OnClick(func() {
 				a.downloadVersions(loc, []core.ObjectRef{ref})
-			}
-			if iconButton(c, iconOf("link"), locales.VersionsSignedFor()).Clicked() {
+			})
+			iconButton(iconOf("link"), locales.VersionsSignedFor()).OnClick(func() {
 				a.openSigned([]string{v.Key}, v.VersionID)
-			}
+			})
 			if !v.Latest {
-				if iconButton(c, iconOf("undo-2"), locales.VersionsRestoreThis()).Clicked() {
+				iconButton(iconOf("undo-2"), locales.VersionsRestoreThis()).OnClick(func() {
 					a.restoreVersion(loc, ref)
-				}
+				})
 			}
 		}
-		if iconButton(c, iconOf("trash-2"), locales.VersionsDeleteThis()).Clicked() {
+		iconButton(iconOf("trash-2"), locales.VersionsDeleteThis()).OnClick(func() {
 			a.askDeleteVersions(loc, []core.ObjectRef{ref})
-		}
+		})
 	})
-	if row.Clicked() {
+	vid := v.VersionID
+	row.OnClick(func() {
 		if f.sel == nil {
 			f.sel = map[string]bool{}
 		}
-		if on {
-			delete(f.sel, v.VersionID)
+		if f.sel[vid] {
+			delete(f.sel, vid)
 		} else {
-			f.sel[v.VersionID] = true
+			f.sel[vid] = true
 		}
-	}
+		a.notifyHead()
+	})
 }
 
 // downloadVersions saves specific versions into the download folder.
@@ -269,7 +306,8 @@ func (a *app) downloadVersions(loc Scope, refs []core.ObjectRef) {
 						a.toast(locales.VersionsDownloadFailed(humanError(err)))
 						return
 					}
-					a.transfersOpen, a.transTab = true, 0
+					a.setTransfersOpen(true)
+					a.setTransTab(0)
 					a.addWatch(gid, &watch{loc: loc, kind: "download", dest: d})
 				}
 			})
@@ -346,6 +384,7 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 			})
 		},
 	}
+	a.notifyDlg()
 }
 
 // ---- deleted items ------------------------------------------------------------------------
@@ -374,9 +413,10 @@ func (a *app) toggleDeleted() {
 	if !d.on {
 		d.keys = nil
 	}
-	a.sel.Clear()
+	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
+	a.notifyListing()
 	a.reload()
 }
 
@@ -389,6 +429,7 @@ func (a *app) reloadHook() bool {
 	}
 	if d.bucket != a.scope.Bucket {
 		d.on, d.keys = false, nil
+		a.notifyListing()
 		return false
 	}
 	a.reloadDeleted()
@@ -404,6 +445,7 @@ func (a *app) reloadDeleted() {
 	a.listGen++
 	gen, scope := a.listGen, a.scope
 	a.loading, a.listErr = true, ""
+	a.notifyListing()
 	go func() {
 		entries, err := a.collectDeleted(ctx, scope)
 		if ctx.Err() != nil {
@@ -416,6 +458,7 @@ func (a *app) reloadDeleted() {
 			a.loading = false
 			if err != nil {
 				a.listErr = plainError(err, locales.VersionsListDeletedWhat())
+				a.notifyListing()
 				return
 			}
 			keys := map[string]bool{}
@@ -430,6 +473,7 @@ func (a *app) reloadDeleted() {
 			a.rowsDirty = true
 			a.pruneSelection()
 			a.applySelectAfter()
+			a.notifyListing()
 		})
 	}()
 }
@@ -545,7 +589,7 @@ func (a *app) submitRestore(sel core.Selection, loc Scope) {
 				default:
 					a.toast(locales.VersionsRestoredItems(sum.ok))
 				}
-				a.sel.Clear()
+				a.selSet.Clear()
 				a.reloadSame(loc)
 			})
 		}
@@ -553,53 +597,52 @@ func (a *app) submitRestore(sel core.Selection, loc Scope) {
 }
 
 // ghostToggle is a ghost button with a label that rests on ActiveFill while on.
-// A disabled toggle's tip says why it is off: mygo (from v0.11) shows the tip
-// of a disabled element.
-func ghostToggle(c *ui.Context, icon *ui.SVG, label, tip string, on, disabled, iconOnly bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c.Key("toggle:"+label)).Label(label).Tooltip(tip).Radius(RadiusControl).Height(28).Gap(6).Padding(0, 8).Center().Disabled(disabled)
+// A disabled toggle's tip says why it is off: mygo shows the tip of a disabled
+// element.
+func ghostToggle(icon *ui.SVG, label, tip string, on, disabled, iconOnly bool) ui.Element {
+	attrs := []s.Attr{
+		s.Radius(RadiusControl), s.Height(28), s.Gap(6),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Checked(s.Background(ldActiveFill), s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent), s.BorderWidth(0)),
+	}
 	if iconOnly {
-		b.Width(28).Padding(0)
+		attrs = append(attrs, s.Width(28), s.Padding(0))
+	} else {
+		attrs = append(attrs, s.Padding(0, 8))
 	}
-	switch {
-	case disabled:
-		b.Opacity(0.4)
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case on:
-		b.Background(k.ActiveFill)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	if on && !disabled {
-		b.Border(1, k.BorderStrong)
-	}
+	b := ui.ButtonBase().Key("toggle:" + label).Label(label).Tooltip(tip).Checked(on).Disabled(disabled).Style(attrs...)
 	return b.Children(func() {
-		col, w := k.TextMuted, 400
+		col, w := s.Palette.TextMuted, s.Weight(400)
 		if on {
-			col, w = k.Text, 500
+			col, w = s.Palette.Text, s.Weight(500)
 		}
-		ui.Icon(c, icon).FontSize(14).TextColor(col)
+		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(col))
 		if !iconOnly {
-			ui.Text(c, label).FontSize(sizeBody).FontWeight(w).TextColor(k.Text).SingleLine()
+			ui.Text(label).Style(s.FontSize(sizeBody), s.FontWeight(w), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		}
 	})
 }
 
 // deletedInspector is the detail panel while deleted items are listed.
-func (a *app) deletedInspector(c *ui.Context) {
+func (a *app) deletedInspector() {
 	keys := a.selectedKeys()
 	if len(keys) == 1 && !strings.HasSuffix(keys[0], "/") {
-		e := a.rows[a.byKey[keys[0]]]
-		a.header(c, "trash-2", e.Name, locales.VersionsDeletedLabel())
-		kvTable(c, []KV{{locales.VersionsDeletedLabel(), formatTime(e.Modified)}, {locales.CommonSize(), humanBytes(e.Size)}, {locales.CommonKey(), e.Key}}, false,
-			kvCopy{}, kvCopy{}, kvCopy{locales.InspectorCopyKey(), locales.InspectorCopiedKey()})
-	} else {
-		a.header(c, "trash-2", locales.CommonItems(len(keys)), locales.VersionsDeletedItems())
-	}
-	ui.Row(c).Gap(8).Children(func() {
-		if secondaryButton(c, locales.CommonRestore(), false).Clicked() {
-			a.restoreSelected()
+		idx, ok := a.byKey[keys[0]]
+		if ok && idx >= 0 && idx < len(a.rows) {
+			e := a.rows[idx]
+			a.header("trash-2", e.Name, locales.VersionsDeletedLabel())
+			kvTable([]KV{{locales.VersionsDeletedLabel(), formatTime(e.Modified)}, {locales.CommonSize(), humanBytes(e.Size)}, {locales.CommonKey(), e.Key}}, false,
+				kvCopy{}, kvCopy{}, kvCopy{locales.InspectorCopyKey(), locales.InspectorCopiedKey()})
 		}
+	} else {
+		a.header("trash-2", locales.CommonItems(len(keys)), locales.VersionsDeletedItems())
+	}
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		secondaryButton(locales.CommonRestore(), false).OnClick(func() {
+			a.restoreSelected()
+		})
 	})
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,71 +19,78 @@ const (
 
 // helpIcon is the "?" for text (1–2 sentences, already localized). It is a
 // focusable button without an action: Tab reaches it and shows the tip.
-func helpIcon(c *ui.Context, text string) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c).Label(text).Tooltip(text).Size(helpHitSize, helpHitSize).Radius(helpHitSize / 2).Center().Shrink(0).
-		Cursor(ui.CursorDefault)
-	col := k.TextSubtle
-	if b.Hovered() || b.FocusVisible() {
-		col = k.TextMuted
-	}
+func helpIcon(text string) ui.Element {
+	b := ui.ButtonBase().Label(text).Tooltip(text).Group().Style(
+		s.Width(helpHitSize), s.Height(helpHitSize), s.Radius(helpHitSize/2),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.Cursor(s.CursorDefault),
+	)
 	return b.Children(func() {
-		ui.Icon(c, icons.Get("circle-help")).FontSize(helpIconSize).TextColor(col)
+		ui.Icon(icons.Get("circle-help")).Style(
+			s.FontSize(helpIconSize),
+			s.TextColor(ldTextSubtle),
+			s.GroupHover(s.TextColor(s.Palette.TextMuted)),
+			s.GroupFocusWithin(s.TextColor(s.Palette.TextMuted)),
+		)
 	})
 }
 
 // labelHelp is a caption followed by its "?"; label draws the caption and
 // help is the tip ("" draws the caption alone).
-func labelHelp(c *ui.Context, help string, label func() ui.Element) {
+func labelHelp(help string, label func() ui.Element) {
 	if help == "" {
 		label()
 		return
 	}
-	ui.Row(c).Gap(2).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Style(s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 		label()
-		helpIcon(c, help)
+		helpIcon(help)
 	})
 }
 
 // fieldLabelHelp is fieldLabel with a "?" when help is not empty.
-func fieldLabelHelp(c *ui.Context, label, help string) {
-	labelHelp(c, help, func() ui.Element { return fieldLabel(c, label) })
+func fieldLabelHelp(label, help string) {
+	labelHelp(help, func() ui.Element { return fieldLabel(label) })
 }
 
 // formFieldHelp is formField with a "?" next to the label.
-func formFieldHelp(c *ui.Context, label, help, err string, control func()) {
-	ui.Column(c.Key("field:" + label)).Gap(4).Children(func() {
-		fieldLabelHelp(c, label, help)
+func formFieldHelp[E ui.StringValue](label, help string, err E, control func()) {
+	ui.Column().Key("field:" + label).Style(s.Gap(4)).Children(func() {
+		fieldLabelHelp(label, help)
 		control()
-		if err != "" {
-			ui.Text(c, err).FontSize(sizeSecondary).TextColor(tk(c).Danger)
+		if str, ok := any(err).(string); ok {
+			if str != "" {
+				ui.Text(str).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			}
+		} else {
+			ui.Show(func() bool { return readStringValue(err) != "" }, func() {
+				ui.Text(err).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			})
 		}
 	})
 }
 
 // switchRowHelp is switchRow with a "?" after the label.
-func switchRowHelp(c *ui.Context, label, help string, on *bool) bool {
-	k := tk(c)
-	var changed bool
-	ui.Row(c.Key("switch:" + label)).Height(28).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine().Shrink(1).MinWidth(0)
+func switchRowHelp(label, help string, on *ui.Signal[bool]) ui.Element {
+	var sw ui.Element
+	ui.Row().Key("switch:"+label).Style(s.Height(28), s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if help != "" {
-				helpIcon(c, help)
+				helpIcon(help)
 			}
 		})
-		changed = switchControl(c, on, label).Changed()
+		sw = switchControl(on, label)
 	})
-	return changed
+	return sw
 }
 
 // checkboxRowHelp is a checkbox with a "?" after its label.
-func checkboxRowHelp(c *ui.Context, checked *bool, label, help string) ui.Element {
+func checkboxRowHelp(checked *ui.Signal[bool], label, help string) ui.Element {
 	var cb ui.Element
-	ui.Row(c.Key("cbh:" + label)).Gap(2).AlignItems(ui.Center).Children(func() {
-		cb = checkboxControl(c, checked, label)
+	ui.Row().Key("cbh:"+label).Style(s.Gap(2), s.Align(s.Center)).Children(func() {
+		cb = checkboxControl(checked, label)
 		if help != "" {
-			helpIcon(c, help)
+			helpIcon(help)
 		}
 	})
 	return cb
