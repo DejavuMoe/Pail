@@ -16,7 +16,7 @@ func TestRestoreFromArchiveDialog(t *testing.T) {
 	h.mustHave("Restore from archive", "Days available", "Retrieval speed", "Expedited")
 	h.a.submitArchiveRestore()
 	h.waitToast("Restore requested for 1 object")
-	if h.a.objOps.ar.open {
+	if h.a.objOps.ar.isOpen() {
 		t.Error("the dialog stays open after the request")
 	}
 }

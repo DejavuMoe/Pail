@@ -5,7 +5,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -174,8 +173,8 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
 	h.mustHave("Mixed", "Not set")
 	// Content-Type differs, Cache-Control is unset on both.
-	if !h.a.mg.props.hdrBase[0].mixed || h.a.mg.props.hdrBase[4].mixed {
-		t.Fatalf("mixed flags = %+v", h.a.mg.props.hdrBase)
+	if d := h.a.mg.props.data(); !d.hdr[0].base.mixed || d.hdr[4].base.mixed {
+		t.Fatalf("mixed flags = %+v", h.a.mg.props.data().hdr)
 	}
 	h.snap("headers-multi-mixed-light")
 
@@ -185,7 +184,7 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 	h.a.rebuildRows()
 	h.settle()
 	h.expectChosen("README.txt", "manifest.json")
-	if p := &h.a.mg.props; !p.dirty() || p.hdrVal[hdrCacheControl] != "no-cache" {
+	if p := &h.a.mg.props; !p.dirty() || p.hdrVal(hdrCacheControl) != "no-cache" {
 		t.Fatal("sorting the same selected objects discarded their unsaved header")
 	}
 	// Several objects are rewritten: the button says how many, and pressing
@@ -226,49 +225,10 @@ func TestMultiSelectClearsAMixedField(t *testing.T) {
 	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
 	h.mustClick("Clear Content-Type")
 	h.mustHave("Undo Content-Type", "Update 2 items")
-	pt, msg := h.a.mg.props.patch()
+	pd := h.a.mg.props.data()
+	pt, msg := pd.patch()
 	if msg != "" || len(pt.DelHeaders) != 1 || pt.DelHeaders[0] != "Content-Type" {
 		t.Fatalf("patch = %+v %q", pt, msg)
-	}
-}
-
-func TestMultiSelectIgnoresAnEarlierLoadOfTheSameSelection(t *testing.T) {
-	ui.TakeTurn(t)
-	env, err := newDemoEnv(t.TempDir(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(env.Close)
-	posted := make(chan func(), 1)
-	a := &app{svc: env.Svc, ctx: context.Background(), post: func(f func()) { posted <- f }, appSelection: appSelection{selSet: ui.NewSet[string]()}}
-	a.scope = Scope{AccountID: env.Account.ID, Bucket: bkt}
-	a.raw = []Entry{{Key: "manifest.json"}, {Key: "README.txt"}, {Key: "report.pdf"}}
-	a.rebuildRows()
-	load := func(other string) func() {
-		t.Helper()
-		a.selSet.Clear()
-		a.selSet.Add("manifest.json")
-		a.selSet.Add(other)
-		a.ensureProps()
-		select {
-		case apply := <-posted:
-			return apply
-		case <-time.After(5 * time.Second):
-			t.Fatal("header results did not arrive")
-			return nil
-		}
-	}
-	old := load("README.txt")
-	load("report.pdf")()
-	load("README.txt")()
-	p := &a.mg.props
-	if !p.ready || !p.multi || p.count != 2 || p.readOnly != "" {
-		t.Fatalf("the new load did not fill the form: %+v", p)
-	}
-	p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-cache"
-	old()
-	if !p.hdrSet[hdrCacheControl] || p.hdrVal[hdrCacheControl] != "no-cache" {
-		t.Fatal("the earlier load overwrote a draft for the current selection")
 	}
 }
 
@@ -289,7 +249,7 @@ func TestReadOnlyObjectShowsReason(t *testing.T) {
 	h.mustClick("secret.bin")
 	h.mustClick("Headers")
 	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
-	if h.a.mg.props.readOnly == "" {
+	if h.a.mg.props.data().readOnly == "" {
 		t.Fatal("the SSE-C object is not marked read-only")
 	}
 	h.mustHave("Read-only", "Content-Type")
@@ -319,7 +279,7 @@ func TestEditTags(t *testing.T) {
 		t.Fatalf("tags on the server: %v", tags)
 	}
 	// Remove one and change the other.
-	h.waitFor("tags reloaded", func() bool { return h.a.mg.tags.ready && len(h.a.mg.tags.items) == 2 && !h.a.mg.tags.dirty() })
+	h.waitFor("tags reloaded", func() bool { d := h.a.mg.tags.data(); return d.ready && len(d.items) == 2 && !d.dirty() })
 	h.mustClick("Remove team")
 	h.mustClick("prod")
 	h.replaceAndEnter("staging")
@@ -412,11 +372,11 @@ func TestTagsLimitAndDuplicateKey(t *testing.T) {
 		h.typeAndEnter("v")
 	}
 	// The eleventh tag cannot be added: the button is disabled.
-	n := len(h.a.mg.tags.items)
+	n := len(h.a.mg.tags.data().items)
 	h.tt.Click("Add tag")
 	h.settle()
-	if len(h.a.mg.tags.items) != n {
-		t.Fatalf("an eleventh tag was added (%d items)", len(h.a.mg.tags.items))
+	if got := len(h.a.mg.tags.data().items); got != n {
+		t.Fatalf("an eleventh tag was added (%d items)", got)
 	}
 	h.mustClick("Remove kj")
 	h.mustClick("Add tag")
@@ -445,7 +405,7 @@ func TestTagSavePreservesOtherObjectDraft(t *testing.T) {
 			h := newHarness(t, "light")
 			h.mustClick("manifest.json")
 			h.mustClick("Tags")
-			h.a.mg.tags.items = []kvItem{{key: "first", val: "saved", isNew: true}}
+			h.a.mg.tags.setItems(kvItem{key: "first", val: "saved", isNew: true})
 			if fail {
 				h.env.Srv.Inject(func(r *http.Request) *s3test.Fault {
 					if r.Method == http.MethodPut && r.URL.Query().Has("tagging") {
@@ -459,13 +419,13 @@ func TestTagSavePreservesOtherObjectDraft(t *testing.T) {
 			if err := h.tt.Click("README.txt"); err != nil {
 				t.Fatal(err)
 			}
-			h.waitFor("second object's tags", func() bool { return h.a.mg.tags.ready && h.a.mg.tags.key == "README.txt" })
-			h.a.mg.tags.items = []kvItem{{key: "second", val: "unsaved", isNew: true}}
+			h.waitFor("second object's tags", func() bool { d := h.a.mg.tags.data(); return d.ready && d.key == "README.txt" })
+			h.a.mg.tags.setItems(kvItem{key: "second", val: "unsaved", isNew: true})
 			old()
 			h.settle()
 			f := &h.a.mg.tags
-			if f.key != "README.txt" || f.result()["second"] != "unsaved" || !f.dirty() || f.err != "" || f.saving {
-				t.Fatalf("old save changed another object's draft: %+v tags=%v", f, f.result())
+			if d := f.data(); d.key != "README.txt" || f.result()["second"] != "unsaved" || !f.dirty() || d.err != "" || d.saving {
+				t.Fatalf("old save changed another object's draft: %+v tags=%v", f.data(), f.result())
 			}
 			if saved := h.head(bkt, "manifest.json").Tags["first"] == "saved"; saved == fail {
 				t.Fatalf("first save outcome wrong: saved=%v fail=%v", saved, fail)
@@ -482,18 +442,19 @@ func TestTagSavePreservesLaterEditsOnSameObject(t *testing.T) {
 			h.mustClick("manifest.json")
 			h.mustClick("Tags")
 			f := &h.a.mg.tags
-			f.items = []kvItem{{key: "first", val: "submitted", isNew: true}}
+			f.setItems(kvItem{key: "first", val: "submitted", isNew: true})
+			first := f.data().items[0].id
 			h.a.saveTags()
 			old := nextCompletion(t, h.a)
 			switch edit {
 			case "value":
-				f.items[0].val = "later"
+				f.update(func(d *tagsData) { d.items[0].val = "later" })
 			case "remove":
-				f.items = nil
+				f.update(func(d *tagsData) { d.items = nil })
 			case "add":
-				f.items = append(f.items, kvItem{key: "second", val: "later", isNew: true})
+				f.addItem("second", "later")
 			case "inline":
-				f.edit.start("t0", "later typing")
+				f.edit.start(tagEditID(first), "later typing")
 			}
 			old()
 			h.settle()
@@ -514,8 +475,8 @@ func TestTagSavePreservesLaterEditsOnSameObject(t *testing.T) {
 					t.Fatalf("later addition lost: %v dirty=%v", f.result(), f.dirty())
 				}
 			case "inline":
-				if f.edit.id != "t0" || f.edit.draft != "later typing" {
-					t.Fatalf("active inline draft lost: %+v", f.edit)
+				if f.edit.cur() != tagEditID(first) || f.edit.text() != "later typing" {
+					t.Fatalf("active inline draft lost: %q %q", f.edit.cur(), f.edit.text())
 				}
 			}
 			f.revert()
@@ -575,7 +536,7 @@ func (h *harness) chooseForHeaders(key string) *propsForm {
 	h.a.setSingle(key)
 	p := &h.a.mg.props
 	h.waitFor("headers of "+key, func() bool {
-		return h.a.headKey == key && h.a.headState == loadReady && p.ready && p.sig == h.a.selectionSig() && p.gen == h.a.headGen
+		return h.a.headKey == key && h.a.headState == loadReady && p.ready && p.data().sig == h.a.selectionSig()
 	})
 	return p
 }
@@ -599,22 +560,22 @@ func TestN1PropsSavePreservesOtherObjectDraft(t *testing.T) {
 	h := newHarness(t, "light")
 	started, release := holdRequests(t, h, isCopy)
 	p := h.chooseForHeaders("manifest.json")
-	p.hdrSet[hdrContentLanguage], p.hdrVal[hdrContentLanguage] = true, "de"
+	p.setHdr(hdrContentLanguage, "de")
 	h.a.saveProps()
 	waitStarted(t, started)
 
 	p = h.chooseForHeaders("README.txt")
-	p.hdrSet[hdrContentLanguage], p.hdrVal[hdrContentLanguage] = true, "fr"
+	p.setHdr(hdrContentLanguage, "fr")
 	release()
 	h.waitToast("Saved")
 	h.settle()
 
-	if h.a.headKey != "README.txt" || p.sig != h.a.selectionSig() || !p.ready {
+	if h.a.headKey != "README.txt" || p.data().sig != h.a.selectionSig() || !p.ready {
 		t.Fatalf("the form left README.txt: headKey=%q ready=%v", h.a.headKey, p.ready)
 	}
-	if !p.hdrSet[hdrContentLanguage] || p.hdrVal[hdrContentLanguage] != "fr" || !p.dirty() || p.saving {
+	if !p.hdrSet(hdrContentLanguage) || p.hdrVal(hdrContentLanguage) != "fr" || !p.dirty() || p.saving() {
 		t.Fatalf("README.txt's unsaved draft was lost when manifest.json's save ended: set=%v val=%q dirty=%v saving=%v",
-			p.hdrSet[hdrContentLanguage], p.hdrVal[hdrContentLanguage], p.dirty(), p.saving)
+			p.hdrSet(hdrContentLanguage), p.hdrVal(hdrContentLanguage), p.dirty(), p.saving())
 	}
 	if got := headerOf(h.head(bkt, "manifest.json"), "Content-Language"); got != "de" {
 		t.Fatalf("manifest.json Content-Language = %q", got)
@@ -624,8 +585,8 @@ func TestN1PropsSavePreservesOtherObjectDraft(t *testing.T) {
 	}
 	// The saved object shows its new values when it is chosen again.
 	p = h.chooseForHeaders("manifest.json")
-	if p.hdrBase[hdrContentLanguage].baseVal != "de" || p.dirty() {
-		t.Fatalf("manifest.json shows %q dirty=%v", p.hdrBase[hdrContentLanguage].baseVal, p.dirty())
+	if p.data().hdr[hdrContentLanguage].base.baseVal != "de" || p.dirty() {
+		t.Fatalf("manifest.json shows %q dirty=%v", p.data().hdr[hdrContentLanguage].base.baseVal, p.dirty())
 	}
 }
 
@@ -638,16 +599,16 @@ func TestN1PropsSaveKeepsLaterEditsOnSameObject(t *testing.T) {
 			h := newHarness(t, "light")
 			started, release := holdRequests(t, h, isCopy)
 			p := h.chooseForHeaders("manifest.json")
-			p.hdrSet[hdrContentLanguage], p.hdrVal[hdrContentLanguage] = true, "de"
+			p.setHdr(hdrContentLanguage, "de")
 			h.a.saveProps()
 			waitStarted(t, started)
 			switch edit {
 			case "header":
-				p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "max-age=60"
+				p.setHdr(hdrCacheControl, "max-age=60")
 			case "change":
-				p.hdrSet[hdrContentLanguage], p.hdrVal[hdrContentLanguage] = true, "it"
+				p.setHdr(hdrContentLanguage, "it")
 			case "metadata":
-				p.meta = append(p.meta, kvItem{key: "owner", val: "later", isNew: true, touched: true})
+				p.addMeta("owner", "later")
 			case "inline":
 				p.edit.start("h4", "later typing")
 			}
@@ -661,40 +622,40 @@ func TestN1PropsSaveKeepsLaterEditsOnSameObject(t *testing.T) {
 			if headerOf(info, "Cache-Control") != "" || info.Metadata["owner"] != "" {
 				t.Fatalf("a later edit reached the server: %+v", info)
 			}
-			if p.sig != h.a.selectionSig() || !p.ready || p.saving {
-				t.Fatalf("form dropped: ready=%v saving=%v", p.ready, p.saving)
+			if p.data().sig != h.a.selectionSig() || !p.ready || p.saving() {
+				t.Fatalf("form dropped: ready=%v saving=%v", p.ready, p.saving())
 			}
-			if p.hdrBase[hdrContentLanguage].baseVal != "de" {
-				t.Fatalf("the saved value is not the form's base: %q", p.hdrBase[hdrContentLanguage].baseVal)
+			if p.data().hdr[hdrContentLanguage].base.baseVal != "de" {
+				t.Fatalf("the saved value is not the form's base: %q", p.data().hdr[hdrContentLanguage].base.baseVal)
 			}
 			switch edit {
 			case "header":
-				if p.hdrSet[hdrContentLanguage] || !p.hdrSet[hdrCacheControl] || p.hdrVal[hdrCacheControl] != "max-age=60" || !p.dirty() {
-					t.Fatalf("later header edit lost or saved edit still pending: set=%v vals=%q", p.hdrSet, p.hdrVal)
+				if p.hdrSet(hdrContentLanguage) || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "max-age=60" || !p.dirty() {
+					t.Fatalf("later header edit lost or saved edit still pending: %+v", p.data().hdr)
 				}
 			case "change":
-				if !p.hdrSet[hdrContentLanguage] || p.hdrVal[hdrContentLanguage] != "it" || !p.dirty() {
-					t.Fatalf("later change of the saved header lost: set=%v vals=%q", p.hdrSet, p.hdrVal)
+				if !p.hdrSet(hdrContentLanguage) || p.hdrVal(hdrContentLanguage) != "it" || !p.dirty() {
+					t.Fatalf("later change of the saved header lost: %+v", p.data().hdr)
 				}
 			case "metadata":
 				found := false
-				for _, it := range p.meta {
+				for _, it := range p.data().meta {
 					if it.isNew && it.key == "owner" && it.val == "later" {
 						found = true
 					}
 				}
-				if !found || !p.dirty() || p.hdrSet[hdrContentLanguage] {
-					t.Fatalf("later metadata lost: %+v", p.meta)
+				if !found || !p.dirty() || p.hdrSet(hdrContentLanguage) {
+					t.Fatalf("later metadata lost: %+v", p.data().meta)
 				}
 			case "inline":
-				if p.edit.id != "h4" || p.edit.draft != "later typing" {
-					t.Fatalf("open field lost: %+v", p.edit)
+				if p.edit.cur() != "h4" || p.edit.text() != "later typing" {
+					t.Fatalf("open field lost: %q %q", p.edit.cur(), p.edit.text())
 				}
 			}
 			if edit == "header" {
 				h.a.saveProps()
 				h.waitToast("Saved")
-				h.waitFor("second save", func() bool { return !p.saving && p.ready })
+				h.waitFor("second save", func() bool { return !p.saving() && p.ready })
 				h.settle()
 				info := h.head(bkt, "manifest.json")
 				if headerOf(info, "Cache-Control") != "max-age=60" || headerOf(info, "Content-Language") != "de" {
@@ -715,7 +676,7 @@ func TestN1StorageClassRewriteKeepsDrafts(t *testing.T) {
 			started, release := holdRequests(t, h, isCopy)
 			p := h.chooseForHeaders("manifest.json")
 			h.a.openRewriteSelection(false)
-			h.a.objOps.rw.class = "STANDARD_IA"
+			h.a.objOps.rw.update(func(f *rewriteData) { f.class = "STANDARD_IA" })
 			h.a.submitRewrite()
 			waitStarted(t, started)
 			key := "manifest.json"
@@ -723,18 +684,18 @@ func TestN1StorageClassRewriteKeepsDrafts(t *testing.T) {
 				key = "README.txt"
 				p = h.chooseForHeaders(key)
 			}
-			p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-store"
+			p.setHdr(hdrCacheControl, "no-store")
 			release()
 			h.waitFollows()
 			if got := h.head(bkt, "manifest.json").StorageClass; got != "STANDARD_IA" {
 				t.Fatalf("class on the server = %q", got)
 			}
-			if h.a.headKey != key || p.sig != h.a.selectionSig() || !p.hdrSet[hdrCacheControl] || p.hdrVal[hdrCacheControl] != "no-store" || !p.dirty() {
-				t.Fatalf("%s's draft lost: headKey=%q set=%v vals=%q", key, h.a.headKey, p.hdrSet, p.hdrVal)
+			if h.a.headKey != key || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "no-store" || !p.dirty() {
+				t.Fatalf("%s's draft lost: headKey=%q %+v", key, h.a.headKey, p.data().hdr)
 			}
 			if which == "same" {
 				h.waitFor("new class on show", func() bool { return h.a.head.StorageClass == "STANDARD_IA" })
-				if !p.hdrSet[hdrCacheControl] || !p.dirty() {
+				if !p.hdrSet(hdrCacheControl) || !p.dirty() {
 					t.Fatal("the fresh details dropped the draft")
 				}
 			}
@@ -751,24 +712,24 @@ func TestN1StorageClassRewriteKeepsTagDraft(t *testing.T) {
 	h.chooseForHeaders("manifest.json")
 	h.a.setInspTab(2)
 	tg := &h.a.mg.tags
-	h.waitFor("tags", func() bool { return tg.ready && tg.key == "manifest.json" })
+	h.waitFor("tags", func() bool { d := tg.data(); return d.ready && d.key == "manifest.json" })
 	h.a.openRewriteSelection(false)
-	h.a.objOps.rw.class = "STANDARD_IA"
+	h.a.objOps.rw.update(func(f *rewriteData) { f.class = "STANDARD_IA" })
 	h.a.submitRewrite()
 	waitStarted(t, started)
-	tg.items = append(tg.items, kvItem{key: "later", val: "draft", isNew: true, touched: true})
-	tg.edit.start("t"+strconv.Itoa(len(tg.items)-1), "typing")
+	later := tg.addItem("later", "draft")
+	tg.edit.start(tagEditID(later), "typing")
 	release()
 	h.waitFollows()
 	h.waitFor("new class on show", func() bool { return h.a.head.StorageClass == "STANDARD_IA" })
-	if tg.key != "manifest.json" || tg.result()["later"] != "draft" || !tg.dirty() {
-		t.Fatalf("tag draft lost: key=%q tags=%v", tg.key, tg.result())
+	if tg.data().key != "manifest.json" || tg.result()["later"] != "draft" || !tg.dirty() {
+		t.Fatalf("tag draft lost: key=%q tags=%v", tg.data().key, tg.result())
 	}
-	if want := "t" + strconv.Itoa(len(tg.items)-1); tg.edit.id != want || tg.edit.draft != "typing" {
-		t.Fatalf("open tag field moved: %+v want %s", tg.edit, want)
+	if want := tagEditID(later); tg.edit.cur() != want || tg.edit.text() != "typing" {
+		t.Fatalf("open tag field moved: %q want %s", tg.edit.cur(), want)
 	}
-	if !maps.Equal(tg.base, h.head(bkt, "manifest.json").Tags) && len(tg.base)+len(h.head(bkt, "manifest.json").Tags) > 0 {
-		t.Fatalf("tags base %v is not the server's", tg.base)
+	if base := tg.data().base; !maps.Equal(base, h.head(bkt, "manifest.json").Tags) && len(base)+len(h.head(bkt, "manifest.json").Tags) > 0 {
+		t.Fatalf("tags base %v is not the server's", tg.data().base)
 	}
 }
 
@@ -800,12 +761,12 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			waitStarted(t, started)
 
 			p := h.chooseForHeaders("report.pdf")
-			p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-store"
+			p.setHdr(hdrCacheControl, "no-store")
 			h.a.setInspTab(4)
 			f := &h.a.mg.vers
 			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.state == loadReady && len(f.rows) > 0 })
 			vid := f.rows[0].VersionID
-			f.sel = map[string]bool{vid: true}
+			f.setSel(map[string]bool{vid: true})
 			release()
 			if action == "restore" {
 				h.waitToast("Restored version " + shortVersion(ref.VersionID))
@@ -816,58 +777,46 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			if n := len(h.env.Srv.Versions(demoVersioned, "notes.txt")); (action == "restore" && n != 4) || (action == "delete" && n != 2) {
 				t.Fatalf("%s did not happen: %d versions", action, n)
 			}
-			if f.key != "report.pdf" || !f.sel[vid] {
-				t.Errorf("report.pdf's chosen versions lost: key=%q sel=%v", f.key, f.sel)
+			if f.key != "report.pdf" || !f.data().sel[vid] {
+				t.Errorf("report.pdf's chosen versions lost: key=%q sel=%v", f.key, f.data().sel)
 			}
 			h.a.setInspTab(1)
 			h.tt.Frame()
-			if h.a.headKey != "report.pdf" || p.sig != h.a.selectionSig() || !p.hdrSet[hdrCacheControl] || !p.dirty() {
-				t.Fatalf("report.pdf's draft lost: headKey=%q set=%v", h.a.headKey, p.hdrSet)
+			if h.a.headKey != "report.pdf" || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || !p.dirty() {
+				t.Fatalf("report.pdf's draft lost: headKey=%q %+v", h.a.headKey, p.data().hdr)
 			}
 		})
 	}
 }
 
 // rebaseItems keeps each kind of edit over a new base and drops what the new
-// base already holds.
+// base already holds; a pair that was there keeps its id, so its row (and an
+// open text field on it) stays.
 func TestN1RebaseItems(t *testing.T) {
 	t.Parallel()
 	items := []kvItem{
-		{key: "a", val: "1", baseVal: "1"},                  // unedited, still there: follows the base
-		{key: "b", val: "x", baseVal: "1", touched: true},   // changed, the base now holds it
-		{key: "c", val: "y", baseVal: "1", touched: true},   // changed, gone from the base: an addition
-		{key: "d", val: "1", baseVal: "1", removed: true},   // removed, still there
-		{key: "e", val: "1", baseVal: "1"},                  // unedited, gone
-		{key: "F", val: "new", isNew: true, touched: true},  // added, the base now holds it
-		{key: "g", val: "mine", isNew: true, touched: true}, // added, the base has another value
-		{isNew: true}, // a pair whose name is being typed
+		{id: 1, key: "a", val: "1", baseVal: "1"},                  // unedited, still there: follows the base
+		{id: 2, key: "b", val: "x", baseVal: "1", touched: true},   // changed, the base now holds it
+		{id: 3, key: "c", val: "y", baseVal: "1", touched: true},   // changed, gone from the base: an addition
+		{id: 4, key: "d", val: "1", baseVal: "1", removed: true},   // removed, still there
+		{id: 5, key: "e", val: "1", baseVal: "1"},                  // unedited, gone
+		{id: 6, key: "F", val: "new", isNew: true, touched: true},  // added, the base now holds it
+		{id: 7, key: "g", val: "mine", isNew: true, touched: true}, // added, the base has another value
+		{id: 8, isNew: true}, // a pair whose name is being typed
 	}
-	base := []kvItem{{key: "a", val: "2", baseVal: "2"}, {key: "b", val: "x", baseVal: "x"}, {key: "d", val: "1", baseVal: "1"},
-		{key: "f", val: "new", baseVal: "new"}, {key: "g", val: "theirs", baseVal: "theirs"}}
-	out, moved := rebaseItems(items, base, metaKey)
+	base := []kvItem{{id: 21, key: "a", val: "2", baseVal: "2"}, {id: 22, key: "b", val: "x", baseVal: "x"}, {id: 24, key: "d", val: "1", baseVal: "1"},
+		{id: 26, key: "f", val: "new", baseVal: "new"}, {id: 27, key: "g", val: "theirs", baseVal: "theirs"}}
+	out := rebaseItems(items, base, metaKey)
 	want := []kvItem{
-		{key: "a", val: "2", baseVal: "2"},
-		{key: "b", val: "x", baseVal: "x"},
-		{key: "d", val: "1", baseVal: "1", removed: true},
-		{key: "f", val: "new", baseVal: "new"},
-		{key: "g", val: "mine", baseVal: "theirs", touched: true},
-		{key: "c", val: "y", isNew: true, touched: true},
-		{isNew: true},
+		{id: 1, key: "a", val: "2", baseVal: "2"},
+		{id: 2, key: "b", val: "x", baseVal: "x"},
+		{id: 4, key: "d", val: "1", baseVal: "1", removed: true},
+		{id: 6, key: "f", val: "new", baseVal: "new"},
+		{id: 7, key: "g", val: "mine", baseVal: "theirs", touched: true},
+		{id: 3, key: "c", val: "y", isNew: true, touched: true},
+		{id: 8, isNew: true},
 	}
 	if !slices.Equal(out, want) {
 		t.Fatalf("rebased\n got %+v\nwant %+v", out, want)
-	}
-	if wantMoved := []int{0, 1, 5, 2, -1, 3, 4, 6}; !slices.Equal(moved, wantMoved) {
-		t.Fatalf("moved %v want %v", moved, wantMoved)
-	}
-	e := inlineEdit{id: "m7k", draft: "typing"}
-	remapEdit(&e, "m", moved)
-	if e.id != "m6k" {
-		t.Fatalf("edit id %q", e.id)
-	}
-	e = inlineEdit{id: "m4", draft: "x"}
-	remapEdit(&e, "m", moved)
-	if e.id != "" {
-		t.Fatalf("edit on a pair that went away stayed open: %q", e.id)
 	}
 }

@@ -32,14 +32,14 @@ func (a *app) startRename() {
 	}
 	e := a.rows[a.byKey[keys[0]]]
 	a.mg.ren = renameState{key: e.Key, name: e.Name, fresh: 3}
-	if a.listingRev != nil {
+	if a.rowsSig != nil {
 		a.notifyListing()
 	}
 }
 
 func (a *app) cancelRename() {
 	a.mg.ren = renameState{}
-	if a.listingRev != nil {
+	if a.rowsSig != nil {
 		a.notifyListing()
 	}
 }
@@ -92,7 +92,7 @@ func (a *app) commitRename(fromEnter bool) {
 		}
 		r.err = msg
 		a.toast(msg)
-		if a.listingRev != nil {
+		if a.rowsSig != nil {
 			a.notifyListing()
 		}
 		return
@@ -143,7 +143,7 @@ func (a *app) renameInput(e Entry) {
 	draftSig := ui.NewSignal(a.mg.ren.name)
 	errSig := ui.NewSignal(a.mg.ren.err)
 	invalid := ui.NewMemo(func() bool {
-		a.listingRev.Get()
+		a.rowsSig.Get()
 		if a.mg.ren.err != "" || errSig.Get() != "" {
 			return true
 		}

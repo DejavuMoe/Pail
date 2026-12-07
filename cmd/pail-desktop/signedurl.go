@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -34,9 +35,8 @@ var (
 
 type signedURL struct{ Key, URL string }
 
-type signedForm struct {
-	open    bool
-	openSig *ui.Signal[bool]
+// signedData is the form of the dialog.
+type signedData struct {
 	loc     Scope
 	keys    []string
 	method  int // index into signedMethods
@@ -46,16 +46,23 @@ type signedForm struct {
 	version string
 	busy    bool
 	err     string
-	gen     int // which opening of the dialog a reply belongs to
 
 	res     []signedURL // the answer; empty while the options show
 	expires time.Time
 	valid   time.Duration // how long the answer is valid
 }
 
+// signedGate is what decides whether the dialog may generate.
+type signedGate struct {
+	expiry int
+	amount string
+	unit   int
+	busy   bool
+}
+
 // ttl is the validity the options describe; 0 and a message when they are not
 // valid (an empty custom amount is 0 without a message).
-func (f *signedForm) ttl() (time.Duration, string) {
+func (f signedData) ttl() (time.Duration, string) {
 	if f.expiry < len(expiryPresets) {
 		return expiryPresets[f.expiry].d, ""
 	}
@@ -106,23 +113,19 @@ func (a *app) openSigned(keys []string, version string) {
 		return
 	}
 	if version == "" && len(keys) == 1 {
-		if v := &a.mg.vers; v.key == keys[0] && len(v.sel) == 1 {
-			for id := range v.sel {
-				version = id
-			}
+		if id, ok := a.mg.vers.onlyChosen(keys[0]); ok {
+			version = id
 		}
 	}
-	sig := ensureSig(&a.objOps.sg.openSig, false)
-	a.objOps.sg = signedForm{open: true, openSig: sig, loc: a.scope, keys: keys, expiry: 1, unit: 1, version: version, gen: a.objOps.sg.gen + 1}
-	sig.Set(true)
-	a.notifyDlg()
+	a.objOps.sg.show(signedData{loc: a.scope, keys: keys, expiry: 1, unit: 1, version: version})
 }
 
 // generateSigned signs every key with the chosen options.
 func (a *app) generateSigned() {
-	f := &a.objOps.sg
+	d := &a.objOps.sg
+	f := d.data()
 	ttl, _ := f.ttl()
-	if !f.open || f.busy || ttl <= 0 || len(f.res) > 0 {
+	if !d.isOpen() || f.busy || ttl <= 0 || len(f.res) > 0 {
 		return
 	}
 	method := signedMethods[f.method]
@@ -130,9 +133,8 @@ func (a *app) generateSigned() {
 	if method == "GET" && len(f.keys) == 1 {
 		ver = strings.TrimSpace(f.version)
 	}
-	loc, keys, gen := f.loc, f.keys, f.gen
-	f.busy, f.err = true, ""
-	a.notifyDlg()
+	loc, keys, formID := f.loc, f.keys, d.formID
+	d.update(func(f *signedData) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
@@ -146,25 +148,22 @@ func (a *app) generateSigned() {
 			out = append(out, signedURL{k, u})
 		}
 		return func() {
-			if f.gen != gen { // the dialog was closed and opened again
-				return
-			}
-			f.busy = false
-			if !f.open {
+			if !d.current(formID) { // the dialog was closed, or opened again
 				return
 			}
 			if err != nil {
-				f.err = locales.SignedFailed(humanError(err))
-				a.notifyDlg()
+				d.update(func(f *signedData) { f.busy, f.err = false, locales.SignedFailed(humanError(err)) })
 				return
 			}
-			f.res, f.expires, f.valid = out, time.Now().Add(ttl), ttl
-			a.notifyDlg()
+			d.update(func(f *signedData) {
+				f.busy = false
+				f.res, f.expires, f.valid = out, time.Now().Add(ttl), ttl
+			})
 		}
 	})
 }
 
-func (f *signedForm) urls() string {
+func (f signedData) urls() string {
 	parts := make([]string, len(f.res))
 	for i, r := range f.res {
 		parts[i] = r.URL
@@ -173,120 +172,111 @@ func (f *signedForm) urls() string {
 }
 
 func (a *app) signedDialog() {
-	f := &a.objOps.sg
-	openSig := dlgOpenSig(f.open, &f.openSig)
-	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
-	dialogW(openSig, func() string {
-		return locales.SignedTitle()
-	}, 480, func() {
-		methodSig := ui.NewSignal(f.method)
-		expirySig := ui.NewSignal(f.expiry)
-		amountSig := ui.NewSignal(f.amount)
-		unitSig := ui.NewSignal(f.unit)
-		versionSig := ui.NewSignal(f.version)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			methodSig.Set(f.method)
-			expirySig.Set(f.expiry)
-			amountSig.Set(f.amount)
-			unitSig.Set(f.unit)
-			versionSig.Set(f.version)
+	d := &a.objOps.sg
+	d.init()
+	hasRes := formSel(d, func(f *signedData) bool { return len(f.res) > 0 })
+	dialogW(d.open, locales.SignedTitle, 480, func() {
+		cur := d.data()
+		methodSig := ui.NewSignal(cur.method)
+		expirySig := ui.NewSignal(cur.expiry)
+		amountSig := ui.NewSignal(cur.amount)
+		unitSig := ui.NewSignal(cur.unit)
+		versionSig := ui.NewSignal(cur.version)
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			boundFieldRow(locales.CommonAccount, a.account().Name, false)
+			boundFieldRow(locales.CommonBucket, cur.loc.Bucket, false)
+			if len(cur.keys) == 1 {
+				boundFieldRow(locales.SignedObject, cur.keys[0], true)
+			} else {
+				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Text(locales.SignedObjects).Style(secondaryText, style.Width(64), style.NoShrink(true))
+					ui.Text(func() string { return locales.CommonObjects(len(cur.keys)) }).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0), style.SingleLine(true))
+				})
+			}
 		})
-		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			ui.Column().Style(style.Gap(8)).Children(func() {
-				fieldRow(locales.CommonAccount(), a.account().Name, false)
-				fieldRow(locales.CommonBucket(), f.loc.Bucket, false)
-				if len(f.keys) == 1 {
-					fieldRow(locales.SignedObject(), f.keys[0], true)
-				} else {
-					fieldRow(locales.SignedObjects(), locales.CommonObjects(len(f.keys)), false)
-				}
-			})
-		})
-		ui.Show(func() bool {
-			a.dlgRev.Get()
-			return len(f.res) == 0
-		}, func() {
-			a.signedOptions(methodSig, expirySig, amountSig, unitSig, versionSig)
+		ui.Show(func() bool { return !hasRes() }, func() {
+			a.signedOptions(cur, methodSig, expirySig, amountSig, unitSig, versionSig)
 		}, func() {
 			a.signedResult()
 		})
 	}, func() {
-		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			if f.err != "" {
-				errorLine(f.err)
-			}
-			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-				if len(f.res) > 0 {
-					if a.signedHasCDN() {
-						ghostButton(icons.Get("globe"), locales.SignedCopyCdn(), locales.SignedCopyCdnTip(), false).OnClick(func() {
-							a.copyCDNURLs()
-						})
-					} else {
-						ghostButton(icons.Get("globe"), locales.SignedCopyPublic(), locales.SignedCopyPublicTip(), false).OnClick(func() {
-							a.copyPublicURLs()
-						})
-					}
-					ui.Spacer()
-					secondaryButton(locales.CommonClose(), false).OnClick(func() {
-						f.open = false
-						openSig.Set(false)
-						a.notifyDlg()
-					})
-					label := locales.CommonCopy()
-					if len(f.res) > 1 {
-						label = locales.SignedCopyAll()
-					}
-					primaryButton(label, false).OnClick(func() {
-						a.copySecret(f.urls())
-						if len(f.res) == 1 {
-							a.toast(locales.SignedCopied())
-						} else {
-							a.toast(locales.SignedCopiedMany(len(f.res)))
-						}
-					})
-					return
+		errOf := formSel(d, func(f *signedData) string { return f.err })
+		ui.Show(func() bool { return errOf() != "" }, func() { errorLine(errOf) })
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Show(hasRes, func() {
+				res := d.data()
+				if a.signedHasCDN() {
+					g := ghostButton(icons.Get("globe"), locales.SignedCopyCdn(), locales.SignedCopyCdnTip(), false)
+					g.Label(locales.SignedCopyCdn)
+					g.Tooltip(locales.SignedCopyCdnTip)
+					g.OnClick(func() { a.copyCDNURLs() })
+				} else {
+					g := ghostButton(icons.Get("globe"), locales.SignedCopyPublic(), locales.SignedCopyPublicTip(), false)
+					g.Label(locales.SignedCopyPublic)
+					g.Tooltip(locales.SignedCopyPublicTip)
+					g.OnClick(func() { a.copyPublicURLs() })
 				}
 				ui.Spacer()
-				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
-					f.open = false
-					openSig.Set(false)
-					a.notifyDlg()
+				closeBtn := secondaryButton(locales.CommonClose(), false)
+				closeBtn.Label(locales.CommonClose)
+				closeBtn.OnClick(func() { d.close() })
+				label := func() string {
+					if len(res.res) > 1 {
+						return locales.SignedCopyAll()
+					}
+					return locales.CommonCopy()
+				}
+				cp := primaryButton(label(), false)
+				cp.Label(label)
+				cp.OnClick(func() {
+					a.copySecret(res.urls())
+					if len(res.res) == 1 {
+						a.toast(locales.SignedCopied())
+					} else {
+						a.toast(locales.SignedCopiedMany(len(res.res)))
+					}
 				})
-				ttl, _ := f.ttl()
-				primaryButton(locales.SignedGenerate(), f.busy || ttl <= 0).OnClick(func() {
-					a.generateSigned()
-				})
+			}, func() {
+				ui.Spacer()
+				cancel := secondaryButton(locales.CommonCancel(), false)
+				cancel.Label(locales.CommonCancel)
+				cancel.OnClick(func() { d.close() })
+				gate := formSel(d, func(f *signedData) signedGate { return signedGate{f.expiry, f.amount, f.unit, f.busy} })
+				gen := primaryButton(locales.SignedGenerate(), false)
+				gen.Label(locales.SignedGenerate)
+				gen.Disabled(func() bool {
+					g := gate()
+					ttl, _ := signedData{expiry: g.expiry, amount: g.amount, unit: g.unit}.ttl()
+					return g.busy || ttl <= 0
+				}).OnClick(func() { a.generateSigned() })
 			})
 		})
 	})
 }
 
-func (a *app) signedOptions(methodSig, expirySig *ui.Signal[int], amountSig *ui.Signal[string], unitSig *ui.Signal[int], versionSig *ui.Signal[string]) {
-	f := &a.objOps.sg
-	formFieldHelp(locales.SignedMethod(), locales.SignedMethodHelp(), "", func() {
+func (a *app) signedOptions(cur signedData, methodSig, expirySig *ui.Signal[int], amountSig *ui.Signal[string], unitSig *ui.Signal[int], versionSig *ui.Signal[string]) {
+	d := &a.objOps.sg
+	boundField(locales.SignedMethod, locales.SignedMethodHelp, nil, func() {
 		segmented(methodSig, locales.SignedMethod(), signedMethods...).OnChange(func() {
-			f.method = methodSig.Peek()
-			f.err = ""
-			a.notifyDlg()
+			d.update(func(f *signedData) { f.method, f.err = methodSig.Peek(), "" })
 		})
 	})
+	expGate := formSel(d, func(f *signedData) signedGate { return signedGate{f.expiry, f.amount, f.unit, false} })
 	expErr := func() string {
-		a.dlgRev.Get()
-		_, msg := f.ttl()
+		g := expGate()
+		_, msg := signedData{expiry: g.expiry, amount: g.amount, unit: g.unit}.ttl()
 		return msg
 	}
-	formFieldHelp(locales.SignedValidFor(), locales.SignedExpiryHelp(), expErr, func() {
-		labels := make([]string, 0, len(expiryPresets)+1)
-		for _, p := range expiryPresets {
-			labels = append(labels, p.label())
-		}
-		labels = append(labels, locales.SignedCustom())
-		segmented(expirySig, locales.SignedValidFor(), labels...).OnChange(func() {
-			f.expiry = expirySig.Peek()
-			f.err = ""
-			a.notifyDlg()
+	boundField(locales.SignedValidFor, locales.SignedExpiryHelp, expErr, func() {
+		ui.DynamicOn(i18n.Locale, func(string) {
+			labels := make([]string, 0, len(expiryPresets)+1)
+			for _, p := range expiryPresets {
+				labels = append(labels, p.label())
+			}
+			labels = append(labels, locales.SignedCustom())
+			segmented(expirySig, locales.SignedValidFor(), labels...).OnChange(func() {
+				d.update(func(f *signedData) { f.expiry, f.err = expirySig.Peek(), "" })
+			})
 		})
 		ui.Show(func() bool { return expirySig.Get() == expiryCustom }, func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Margin(4, 0, 0, 0)).Children(func() {
@@ -296,32 +286,27 @@ func (a *app) signedOptions(methodSig, expirySig *ui.Signal[int], amountSig *ui.
 					invalidFn: func() bool { return expErr() != "" },
 					focus:     true,
 				})
+				in.Label(locales.SignedCustomExpiry)
 				in.OnChange(func() {
-					f.amount = amountSig.Peek()
-					f.err = ""
-					a.notifyDlg()
+					d.update(func(f *signedData) { f.amount, f.err = amountSig.Peek(), "" })
 				})
 				in.OnSubmit(func() {
 					a.generateSigned()
 				})
-				segmented(unitSig, locales.SignedUnit(), locales.SignedUnitMinutes(), locales.SignedUnitHours(), locales.SignedUnitDays()).OnChange(func() {
-					f.unit = unitSig.Peek()
-					f.err = ""
-					a.notifyDlg()
+				ui.DynamicOn(i18n.Locale, func(string) {
+					segmented(unitSig, locales.SignedUnit(), locales.SignedUnitMinutes(), locales.SignedUnitHours(), locales.SignedUnitDays()).OnChange(func() {
+						d.update(func(f *signedData) { f.unit, f.err = unitSig.Peek(), "" })
+					})
 				})
 			})
 		})
 	})
-	ui.Show(func() bool {
-		a.dlgRev.Get()
-		return len(f.keys) == 1 && methodSig.Get() == 0
-	}, func() {
-		formFieldHelp(locales.SignedVersionIdOptional(), locales.SignedVersionHelp(), "", func() {
+	ui.Show(func() bool { return len(cur.keys) == 1 && methodSig.Get() == 0 }, func() {
+		boundField(locales.SignedVersionIdOptional, locales.SignedVersionHelp, nil, func() {
 			in := inputBox(versionSig, locales.SignedVersionId(), locales.SignedLatestVersion(), inputOpts{mono: true})
+			in.Label(locales.SignedVersionId)
 			in.OnChange(func() {
-				f.version = versionSig.Peek()
-				f.err = ""
-				a.notifyDlg()
+				d.update(func(f *signedData) { f.version, f.err = versionSig.Peek(), "" })
 			})
 			in.OnSubmit(func() {
 				a.generateSigned()
@@ -331,52 +316,46 @@ func (a *app) signedOptions(methodSig, expirySig *ui.Signal[int], amountSig *ui.
 }
 
 // signedResult shows the URL read-only (a list for several objects) and until
-// when it works.
+// when it works. It is made as the answer lands, which does not change after.
 func (a *app) signedResult() {
-	f := &a.objOps.sg
-	ui.Dynamic(func() {
-		a.dlgRev.Get()
-		if len(f.res) == 0 {
-			return
-		}
-		method := signedMethods[f.method]
-		if len(f.res) == 1 {
-			urlSig := ui.NewSignal(f.res[0].URL)
-			in := ui.TextAreaBase(urlSig).ReadOnly(true)
-			in.Key("signed-url").Label(locales.SignedTitle()).Style(
-				style.FontSize(sizeSecondary), style.Height(152), style.Padding(8, 10),
-				style.Radius(RadiusControl), style.Background(style.Palette.Surface),
-				style.BorderWidth(1), style.BorderColor(style.Palette.BorderStrong),
-				style.TextColor(style.Palette.Text),
-			)
-			mono(in.Element)
-		} else {
-			rows := len(f.res)
-			well(ui.ScrollView().Style(style.Height(float32(min(rows, 5))*44 + 8)).ScrollbarInsets(style.Pad(0, 2, 0, 0))).Children(func() {
-				ui.Column().Style(style.Padding(4, scrollGutter+2, 4, 8)).Children(func() {
-					for i, r := range f.res {
-						res := r
-						ui.Row().Key(i).Style(style.Height(44), style.Gap(8), style.Align(style.Center)).Children(func() {
-							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-								tipIfCut(ui.Text(res.Key).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateStart(), res.Key)
-								mono(ui.Text(res.URL).Style(style.FontSize(sizeLabel), style.TextColor(style.Palette.Text), style.SingleLine(true)))
-							})
-							iconButton(icons.Get("copy"), locales.SignedCopyUrlOf(baseName(res.Key))).OnClick(func() {
-								a.copySecret(res.URL)
-								a.toast(locales.SignedCopied())
-							})
+	f := a.objOps.sg.data()
+	method := signedMethods[f.method]
+	if len(f.res) == 1 {
+		urlSig := ui.NewSignal(f.res[0].URL)
+		in := ui.TextAreaBase(urlSig).ReadOnly(true)
+		in.Key("signed-url").Label(locales.SignedTitle).Style(
+			style.FontSize(sizeSecondary), style.Height(152), style.Padding(8, 10),
+			style.Radius(RadiusControl), style.Background(style.Palette.Surface),
+			style.BorderWidth(1), style.BorderColor(style.Palette.BorderStrong),
+			style.TextColor(style.Palette.Text),
+		)
+		mono(in.Element)
+	} else {
+		rows := len(f.res)
+		well(ui.ScrollView().Style(style.Height(float32(min(rows, 5))*44 + 8)).ScrollbarInsets(style.Pad(0, 2, 0, 0))).Children(func() {
+			ui.Column().Style(style.Padding(4, scrollGutter+2, 4, 8)).Children(func() {
+				for i, r := range f.res {
+					res := r
+					ui.Row().Key(i).Style(style.Height(44), style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							tipIfCut(ui.Text(res.Key).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).TruncateStart(), res.Key)
+							mono(ui.Text(res.URL).Style(style.FontSize(sizeLabel), style.TextColor(style.Palette.Text), style.SingleLine(true)))
 						})
-					}
-				})
+						boundIconButton("copy", func() string { return locales.SignedCopyUrlOf(baseName(res.Key)) }).OnClick(func() {
+							a.copySecret(res.URL)
+							a.toast(locales.SignedCopied())
+						})
+					})
+				}
 			})
-		}
-		mutedText(locales.SignedSummary(method, formatTime(f.expires), humanTTL(f.valid)))
-	})
+		})
+	}
+	mutedText(func() string { return locales.SignedSummary(method, formatTime(f.expires), humanTTL(f.valid)) })
 }
 
 // signedHasCDN is true when every object of the dialog has a CDN link.
 func (a *app) signedHasCDN() bool {
-	f := &a.objOps.sg
+	f := a.objOps.sg.data()
 	for _, r := range f.res {
 		if a.svc.CDNURL(f.loc, r.Key) == "" {
 			return false
@@ -397,7 +376,7 @@ func (a *app) copySecret(s string) {
 
 // copyCDNURLs copies the CDN addresses of the objects.
 func (a *app) copyCDNURLs() {
-	f := &a.objOps.sg
+	f := a.objOps.sg.data()
 	urls := make([]string, len(f.res))
 	for i, r := range f.res {
 		urls[i] = a.svc.CDNURL(f.loc, r.Key)
@@ -412,7 +391,7 @@ func (a *app) copyCDNURLs() {
 
 // copyPublicURLs copies the addresses the objects have when they are public.
 func (a *app) copyPublicURLs() {
-	f := &a.objOps.sg
+	f := a.objOps.sg.data()
 	urls := make([]string, len(f.res))
 	for i, r := range f.res {
 		urls[i] = a.svc.PublicURL(f.loc, r.Key)

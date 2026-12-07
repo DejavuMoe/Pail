@@ -7,50 +7,123 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 const maxObjectTags = 10
 
-// tagsForm is the Tags tab of a single object.
-type tagsForm struct {
-	key    string
-	gen    int
-	ready  bool
-	items  []kvItem
-	base   map[string]string
-	edit   inlineEdit
-	err    string
-	fix    bool // the tags have mistakes: the footer says so (in the language of the moment)
-	saving bool
+// tagsData is what the Tags tab holds of the selected object, with the edits
+// made to it.
+type tagsData struct {
+	key     string // the object the form is for, which Save writes to
+	loc     Scope
+	ready   bool
+	unavail string // why the object's tags could not be read ("" when they could)
+	items   []kvItem
+	base    map[string]string
+	err     string
+	fix     bool // the tags have mistakes: the footer says so (in the language of the moment)
+	saving  bool
+	saveID  int // the save last sent from this form; 0 once rebuilt
 }
 
-func (t *tagsForm) load(key string, gen int, tags map[string]string) {
-	edit := t.edit.reset()
-	*t = tagsForm{key: key, gen: gen, ready: true, base: maps.Clone(tags), items: tagItems(tags), edit: edit}
+// tagsForm is the Tags tab of a single object: its data in a store the rows
+// follow one by one, and its open text field.
+type tagsForm struct {
+	st   *ui.Store[tagsData]
+	edit inlineEdit
+	// ready mirrors the store's ready for tests that wait for the form (Wave 3
+	// deletes it).
+	ready bool
+	saves int
 }
+
+func (t *tagsForm) s() *ui.Store[tagsData] {
+	if t.st == nil {
+		t.st = ui.NewStore(tagsData{})
+	}
+	return t.st
+}
+
+func (t *tagsForm) update(fn func(d *tagsData)) {
+	t.s().Update(fn)
+	t.ready = t.st.Peek().ready
+}
+
+func (t *tagsForm) data() tagsData { return t.s().Peek() }
 
 // tagItems is tags as unedited rows, sorted by key.
 func tagItems(tags map[string]string) []kvItem {
 	items := make([]kvItem, 0, len(tags))
 	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		items = append(items, kvItem{key: k, val: tags[k], baseVal: tags[k]})
+		items = append(items, kvItem{id: newKVID(), key: k, val: tags[k], baseVal: tags[k]})
 	}
 	return items
 }
 
-func (t *tagsForm) dirty() bool {
+// reset empties the form: nothing is loaded and no edit is made.
+func (t *tagsForm) reset() {
+	t.edit.stop()
+	t.update(func(d *tagsData) { *d = tagsData{} })
+}
+
+// retarget starts the form over for the object now chosen, until its details
+// land, unless it already is the form of that object.
+func (t *tagsForm) retarget(h headTarget) {
+	if h.key == "" {
+		return
+	}
+	if d := t.data(); d.key != h.key || d.loc != h.scope {
+		t.reset()
+		t.update(func(d *tagsData) { d.key, d.loc = h.key, h.scope })
+	}
+}
+
+// fromHead takes the details of the chosen object: the form is built from its
+// tags, or, when it is that object's form already, moves onto them and keeps
+// its edits.
+func (t *tagsForm) fromHead(d objDetails) {
+	if d.info.TagsErr != nil {
+		t.edit.stop()
+		t.update(func(c *tagsData) {
+			*c = tagsData{key: d.key, loc: d.scope, unavail: locales.EditTagsUnavailable(humanError(d.info.TagsErr))}
+		})
+		return
+	}
+	cur := t.data()
+	if cur.key == d.key && cur.loc == d.scope && cur.ready {
+		t.update(func(c *tagsData) { c.rebase(d.info.Tags) })
+		return
+	}
+	t.edit.stop()
+	t.update(func(c *tagsData) {
+		*c = tagsData{key: d.key, loc: d.scope, ready: true, base: maps.Clone(d.info.Tags), items: tagItems(d.info.Tags)}
+	})
+}
+
+// rebase takes tags, read afresh, as the base of the form and keeps its edits
+// on top (propsData.rebase).
+func (t *tagsData) rebase(tags map[string]string) {
+	t.unavail = ""
+	t.items = rebaseItems(t.items, tagItems(tags), strings.TrimSpace)
+	t.base = maps.Clone(tags)
+}
+
+func (t *tagsData) dirty() bool {
 	return !maps.Equal(t.result(), t.base) || anyChanged(t.items) && !t.valid()
 }
 
+// revert drops every edit.
 func (t *tagsForm) revert() {
-	t.load(t.key, t.gen, t.base)
+	t.edit.stop()
+	t.update(func(d *tagsData) {
+		d.items, d.err, d.fix = tagItems(d.base), "", false
+	})
 }
 
 // result is the tag set the form describes.
-func (t *tagsForm) result() map[string]string {
+func (t *tagsData) result() map[string]string {
 	out := map[string]string{}
 	for _, it := range t.items {
 		if it.removed || strings.TrimSpace(it.key) == "" {
@@ -61,9 +134,8 @@ func (t *tagsForm) result() map[string]string {
 	return out
 }
 
-// errAt validates tag i: keys are not empty or repeated.
-func (t *tagsForm) errAt(i int) string {
-	it := t.items[i]
+// errOf validates tag it among items: keys are not empty or repeated.
+func tagErr(items []kvItem, it kvItem) string {
 	if it.removed {
 		return ""
 	}
@@ -74,127 +146,79 @@ func (t *tagsForm) errAt(i int) string {
 	if strings.HasPrefix(strings.ToLower(key), "aws:") {
 		return locales.EditTagsReserved()
 	}
-	for j, o := range t.items {
-		if j != i && !o.removed && strings.TrimSpace(o.key) == key {
+	for _, o := range items {
+		if o.id != it.id && !o.removed && strings.TrimSpace(o.key) == key {
 			return locales.EditTagsTwice()
 		}
 	}
 	return ""
 }
 
-func (t *tagsForm) valid() bool {
-	for i := range t.items {
-		if t.errAt(i) != "" {
+func (t *tagsData) valid() bool {
+	for _, it := range t.items {
+		if tagErr(t.items, it) != "" {
 			return false
 		}
 	}
 	return true
 }
 
-// ensureTags loads the form when the details of the selected object are in.
-func (a *app) ensureTags() {
-	t := &a.mg.tags
-	keys := a.selectedKeys()
-	if len(keys) != 1 || strings.HasSuffix(keys[0], "/") || a.headState != loadReady || a.headKey != keys[0] {
-		return
-	}
-	if t.ready && t.key == keys[0] && t.gen == a.headGen {
-		return
-	}
-	t.load(keys[0], a.headGen, a.head.Tags)
-	a.notifyHead()
-}
-
 // tagsTab is the Tags tab: key/value rows with add and remove.
 func (a *app) tagsTab() {
-	type tagsReq struct {
-		scope   Scope
-		selLen  int
-		headRev uint64
-		listRev uint64
-		delOn   bool
-	}
-	ui.Watch(func() tagsReq {
-		return tagsReq{
-			scope:   a.scopeSig.Get(),
-			selLen:  a.selSet.Len(),
-			headRev: a.headRev.Get(),
-			listRev: a.listingRev.Get(),
-			delOn:   a.deletedModeSig.Get(),
-		}
-	}, func(_, _ tagsReq) {
-		a.ensureTags()
-	})
 	t := &a.mg.tags
-	type tagsMode struct {
-		state int // 0 not ready, 1 err, 2 ready
-		lang  string
-	}
-	ui.DynamicOn(func() tagsMode {
-		a.headRev.Get()
-		st := 0
-		if a.head.TagsErr != nil {
-			st = 1
-		} else if t.ready {
-			st = 2
-		}
-		return tagsMode{state: st, lang: i18n.Locale()}
-	}, func(m tagsMode) {
-		switch m.state {
-		case 1:
-			mutedText(func() string {
-				a.headRev.Get()
-				if a.head.TagsErr == nil {
-					return ""
-				}
-				return locales.EditTagsUnavailable(humanError(a.head.TagsErr))
-			})
-		case 2:
+	st := t.s()
+	t.edit.init()
+	unavail := st.Select(func(d *tagsData) string { return d.unavail })
+	ui.Show(func() bool { return unavail.Get() != "" }, func() {
+		mutedText(unavail.Get)
+	}, func() {
+		ui.Show(st.Select(func(d *tagsData) bool { return d.ready }), func() {
 			ui.Column().Style(s.Gap(8)).Children(func() {
-				labelHelp(locales.EditTagsHelp(), func() ui.Element { return sectionTitle(locales.EditTagsTitle()).Style(s.FontSize(sizeBody)) })
-				kvList(&t.edit, &t.items, kvOpts{
+				boundLabelHelp(locales.EditTagsHelp, func() ui.Element { return sectionTitle(locales.EditTagsTitle).Style(s.FontSize(sizeBody)) })
+				kvList(&t.edit, st.Field(func(d *tagsData) *[]kvItem { return &d.items }), kvOpts{
 					prefix:   "t",
-					editable: true,
+					editable: always,
 					maxItems: maxObjectTags,
-					keyHint:  locales.EditTagsKeyHint(),
-					addLabel: locales.EditTagsAdd(),
-					errAt:    t.errAt,
-					rev:      a.headRev,
-					onChange: func() {
-						t.fix = false
-						a.notifyHead()
-					},
+					keyHint:  locales.EditTagsKeyHint,
+					addLabel: locales.EditTagsAdd,
+					errOf:    tagErr,
+					onChange: func() { t.update(func(d *tagsData) { d.fix = false }) },
 				})
 			})
-		}
+		})
 	})
 }
 
+// saveTags writes the tags of the form to the object it was built for.
 func (a *app) saveTags() {
 	t := &a.mg.tags
-	if t.saving || !t.ready {
+	d := t.data()
+	if d.saving || !d.ready {
 		return
+	}
+	if ht := a.headNow(); ht.key != d.key || ht.scope != d.loc {
+		return // the form is not the chosen object's: it saves for no other
 	}
 	// An open text field counts as typed.
-	if t.edit.id != "" {
-		t.edit.stop()
-	}
-	if !t.valid() {
-		t.fix = true
-		a.notifyHead()
+	t.edit.stop()
+	d = t.data()
+	if !d.valid() {
+		t.update(func(d *tagsData) { d.fix = true })
 		return
 	}
-	tags := t.result()
-	loc, key := a.scope, t.key
-	gen := t.gen
-	t.saving, t.err, t.fix = true, "", false
-	a.notifyHead()
+	tags := d.result()
+	loc, key := d.loc, d.key
+	t.saves++
+	save := t.saves
+	t.update(func(d *tagsData) { d.saving, d.err, d.fix, d.saveID = true, "", false, save })
+	own := func() bool { return t.data().saveID == save }
 	a.bg(func() func() {
 		ctx, cancel := a.shortCtx()
 		defer cancel()
 		err := a.svc.SetTags(ctx, loc, core.ObjectRef{Key: key}, tags)
 		return func() {
-			if loc != a.scope || t.key != key || t.gen != gen || !t.ready {
+			if !own() {
+				// The form was rebuilt for another object while the save ran.
 				if err != nil {
 					a.toast(humanError(err))
 				} else {
@@ -202,36 +226,24 @@ func (a *app) saveTags() {
 				}
 				return
 			}
-			t.saving = false
 			if err != nil {
-				t.err = humanError(err)
-				a.notifyHead()
+				t.update(func(d *tagsData) { d.saving, d.err = false, humanError(err) })
 				return
 			}
-			t.base = maps.Clone(tags)
-			if a.headKey == key && a.headGen == gen {
-				a.head.Tags = maps.Clone(tags)
-			}
-			if !t.dirty() && t.edit.id == "" {
-				t.load(key, gen, tags)
-			} else {
-				for i := range t.items {
-					it := &t.items[i]
+			t.update(func(d *tagsData) {
+				d.saving = false
+				d.base = maps.Clone(tags)
+				if !d.dirty() && t.edit.cur() == "" {
+					d.items = tagItems(tags)
+					return
+				}
+				for i := range d.items {
+					it := &d.items[i]
 					base, saved := tags[strings.TrimSpace(it.key)]
 					it.baseVal, it.isNew, it.touched = base, !saved, saved && it.val != base
 				}
-			}
-			a.notifyHead()
+			})
 			a.toast(locales.CommonSaved())
 		}
 	})
-}
-
-// rebaseTags takes tags, read afresh, as the base of the Tags form and keeps
-// its edits on top (propsForm.rebase).
-func rebaseTags(t *tagsForm, tags map[string]string) {
-	var moved []int
-	t.items, moved = rebaseItems(t.items, tagItems(tags), strings.TrimSpace)
-	remapEdit(&t.edit, "t", moved)
-	t.base = maps.Clone(tags)
 }

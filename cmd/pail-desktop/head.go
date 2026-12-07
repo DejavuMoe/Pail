@@ -3,27 +3,180 @@ package main
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/ui"
 )
 
-func (a *app) resetHead() {
-	if a.cancelHead != nil {
-		a.cancelHead()
-		a.cancelHead = nil
-	}
-	a.headGen++
-	a.headKey, a.headState, a.headErr = "", loadNone, ""
-	a.mg.tags = tagsForm{}
-	// The Permissions and Versions tabs describe the same object as the head:
-	// another object (perhaps of the same name in another bucket) or a new
-	// version of this one loads them again. The generations move on, so a
-	// reply still on its way is dropped.
-	a.mg.acl = aclForm{gen: a.mg.acl.gen + 1}
-	a.mg.vers = versionsForm{gen: a.mg.vers.gen + 1}
-	a.notifyHead()
+// headTimeout is how long one read of an object's details may take.
+const headTimeout = 30 * time.Second
+
+// objDetails is the answer of the details read: what the service said of the
+// object key of scope.
+type objDetails struct {
+	scope Scope
+	key   string
+	info  core.ObjectInfo
 }
+
+// headTarget is what the details read asks: the one object that is chosen, in
+// the folder the table shows. The zero target (nothing chosen, several, a
+// folder, deleted items listed) reads nothing.
+type headTarget struct {
+	scope Scope
+	key   string
+}
+
+// headView is what the inspector shows of the details read: how far it has got,
+// and the answer for the object it was asked for.
+type headView struct {
+	phase loadPhase
+	d     objDetails
+	err   string
+}
+
+// headState is the details read of the inspector that is mounted. The read,
+// like the inspector, goes when the pane is closed or a tool hides it, and
+// with it any request still on its way.
+type headState struct {
+	read viewRead[objDetails]
+	live bool // the inspector is mounted, so read is made
+	st   *ui.Store[headView]
+}
+
+func (h *headState) s() *ui.Store[headView] {
+	if h.st == nil {
+		h.st = ui.NewStore(headView{})
+	}
+	return h.st
+}
+
+// headSource is the target of the details read, read tracked.
+func (a *app) headSource() headTarget {
+	sc := a.scopeSig.Get()
+	if a.deletedModeSig.Get() {
+		return headTarget{}
+	}
+	ks := a.selectedKeys()
+	if len(ks) != 1 || strings.HasSuffix(ks[0], "/") {
+		return headTarget{}
+	}
+	return headTarget{scope: sc, key: ks[0]}
+}
+
+// headNow is the target as it stands.
+func (a *app) headNow() headTarget { return ui.Untrack(a.headSource) }
+
+// mountHead makes the details read for the inspector being built, and has the
+// Headers and Tags forms follow its answers.
+func (a *app) mountHead() {
+	h := &a.mg.head
+	var last atomic.Pointer[objDetails]
+	fetch := func(ctx context.Context, t headTarget) (objDetails, error) {
+		if t.key == "" {
+			return objDetails{}, nil
+		}
+		info, err := a.svc.Head(ctx, t.scope, t.key, "")
+		if err != nil {
+			// A read that fails keeps the details of the same object on show
+			// (refreshHead), and tells of a failure only when there were none.
+			if p := last.Load(); p != nil && p.scope == t.scope && p.key == t.key {
+				return *p, nil
+			}
+			return objDetails{}, err
+		}
+		d := objDetails{scope: t.scope, key: t.key, info: info}
+		last.Store(&d)
+		return d, nil
+	}
+	r := viewAsync(a, headTimeout, a.headSource, fetch)
+	h.read, h.live = r, true
+	st := h.s()
+	ui.OnCleanup(func() {
+		h.live = false
+		h.read = viewRead[objDetails]{}
+	})
+	// The forms are built for the object the moment it is chosen, and take its
+	// details as they land.
+	ui.Watch(a.headSource, func(t, _ headTarget) {
+		phase := loadNone
+		if t.key != "" {
+			phase = loadBusy
+		}
+		st.Update(func(v *headView) { *v = headView{phase: phase} })
+		a.headCompat(t, phase, objDetails{}, "")
+		a.headRetarget(t)
+	})
+	ui.WatchFunc(func() landed[objDetails] { return r.x.Get() }, func(l, _ landed[objDetails]) {
+		a.headLanded(l.val, l.err)
+	}, func(x, y landed[objDetails]) bool { return x.n == y.n })
+}
+
+// headCompat keeps the plain fields the view-less parts of the app read
+// (a.head, a.headKey, a.headState: the idle test, the pathbar) as the read
+// leaves them. Wave 3 deletes them.
+func (a *app) headCompat(t headTarget, phase loadPhase, d objDetails, err string) {
+	a.headKey, a.headState, a.headErr = t.key, phase, err
+	if phase == loadReady {
+		a.head = d.info
+		a.headGen++
+	} else if t.key == "" {
+		a.head = core.ObjectInfo{}
+	}
+}
+
+// headRetarget starts the forms over for the object now chosen, so that none
+// shows (or saves) what belongs to the one before.
+func (a *app) headRetarget(t headTarget) {
+	a.mg.props.retarget(a, t)
+	a.mg.tags.retarget(t)
+}
+
+// headLanded hands the details that landed to the forms of the object they
+// describe; an answer for another object is not taken.
+func (a *app) headLanded(d objDetails, err error) {
+	t := a.headNow()
+	if t.key == "" {
+		return
+	}
+	if err != nil {
+		a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadFailed, err: humanError(err)} })
+		a.headCompat(t, loadFailed, objDetails{}, humanError(err))
+		return
+	}
+	if d.key != t.key || d.scope != t.scope {
+		return
+	}
+	a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadReady, d: d} })
+	a.headCompat(t, loadReady, d, "")
+	a.mg.props.fromHead(a, d)
+	a.mg.tags.fromHead(d)
+}
+
+// headRetry reads the details again after a failure.
+func (a *app) headRetry() {
+	h := &a.mg.head
+	if !h.live || a.headNow().key == "" {
+		return
+	}
+	h.s().Update(func(v *headView) { *v = headView{phase: loadBusy} })
+	h.read.refresh()
+}
+
+// resetHead drops what the forms and tabs of the object on show hold, as when
+// the folder is left: the next object chosen starts them over.
+func (a *app) resetHead() {
+	a.mg.props.reset("")
+	a.mg.tags.reset()
+	a.mg.acl.reset()
+	a.mg.vers.reset()
+}
+
+// ensureHead is what the shell asks when the choice moves. The details are read
+// by the inspector's own read (mountHead), as its key changes.
+func (a *app) ensureHead() {}
 
 // headTouched is told that an operation in loc has ended which may have
 // changed keys (and what lies under the folder keys among them; all: the whole
@@ -32,23 +185,17 @@ func (a *app) resetHead() {
 // resets, the forms of another object chosen while it ran. Unsaved edits of
 // the object itself are kept (refreshHead).
 func (a *app) headTouched(loc Scope, all bool, keys ...string) {
-	if !a.headShows(loc, all, keys...) {
-		return
+	if a.headShows(loc, all, keys...) {
+		a.refreshHead()
 	}
-	if a.headState != loadReady || !a.headDrafts() {
-		a.headKey = "" // nothing to keep: read it from scratch
-		a.notifyHead()
-		a.ensureHead()
-		return
-	}
-	a.refreshHead()
 }
 
 // headShows reports whether the details on show are those of one of keys in
 // loc (see headTouched).
 func (a *app) headShows(loc Scope, all bool, keys ...string) bool {
-	k := a.headKey
-	if k == "" || loc.AccountID != a.scope.AccountID || loc.Bucket != a.scope.Bucket {
+	t := a.headNow()
+	k := t.key
+	if !a.mg.head.live || k == "" || loc.AccountID != t.scope.AccountID || loc.Bucket != t.scope.Bucket {
 		return false
 	}
 	if all && strings.HasPrefix(k, loc.Prefix) {
@@ -62,86 +209,16 @@ func (a *app) headShows(loc Scope, all bool, keys ...string) bool {
 	return false
 }
 
-// headDrafts reports whether the Headers or Tags form of the object on show
-// holds something a reload would lose: edits, an open field, a save under way.
-func (a *app) headDrafts() bool {
-	p := &a.mg.props
-	if p.ready && !p.multi && p.gen == a.headGen && p.sig == a.selectionSig() && (p.dirty() || p.edit.id != "" || p.saving) {
-		return true
-	}
-	t := &a.mg.tags
-	return t.ready && t.key == a.headKey && t.gen == a.headGen && (t.dirty() || t.edit.id != "" || t.saving)
-}
-
 // refreshHead reads the details on show again without starting the forms over:
 // when they arrive, the Headers and Tags forms take them as their base and
-// keep their edits on top. What has no edits (permissions, versions)
-// loads again as after any other change of the object.
+// keep their edits on top. What has no edits (permissions, versions) loads
+// again as after any other change of the object.
 func (a *app) refreshHead() {
-	a.headSeq++
-	seq, gen, key, scope := a.headSeq, a.headGen, a.headKey, a.scope
-	a.mg.acl = aclForm{gen: a.mg.acl.gen + 1}
-	a.mg.vers = versionsForm{gen: a.mg.vers.gen + 1}
-	a.notifyHead()
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(30 * time.Second)
-		defer cancel()
-		info, err := a.svc.Head(ctx, scope, key, "")
-		return func() {
-			if seq != a.headSeq || gen != a.headGen || key != a.headKey || err != nil {
-				return // superseded; on a failure the details and edits on show stay
-			}
-			a.head = info
-			if p := &a.mg.props; p.ready && !p.multi && p.gen == gen && p.sig == a.selectionSig() {
-				var q propsForm
-				q.build([]core.ObjectInfo{info}, false, 0)
-				p.rebase(&q)
-			}
-			if t := &a.mg.tags; t.ready && t.key == key && t.gen == gen {
-				rebaseTags(t, info.Tags)
-			}
-			a.notifyHead()
-		}
-	})
-}
-
-// ensureHead starts loading the details of the single selected object.
-func (a *app) ensureHead() {
-	key, one := a.soleSelected()
-	if !one || strings.HasSuffix(key, "/") {
-		if a.headKey != "" {
-			a.resetHead()
-		}
-		return
+	h := &a.mg.head
+	if !h.live || a.headNow().key == "" {
+		return // nothing is read: the first key asks
 	}
-	if key == a.headKey {
-		return
-	}
-	a.resetHead()
-	a.headKey, a.headState = key, loadBusy
-	a.notifyHead()
-	gen, scope := a.headGen, a.scope
-	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
-	a.cancelHead = cancel
-	a.bg(func() func() {
-		defer cancel()
-		info, err := a.svc.Head(ctx, scope, key, "")
-		return func() {
-			if gen != a.headGen {
-				return
-			}
-			if err != nil {
-				a.headState, a.headErr = loadFailed, a.noteErr(err, "head", func() {
-					if gen == a.headGen {
-						a.resetHead()
-						a.ensureHead()
-					}
-				})
-				a.notifyHead()
-				return
-			}
-			a.head, a.headState = info, loadReady
-			a.notifyHead()
-		}
-	})
+	h.read.refresh()
+	a.mg.acl.again()
+	a.mg.vers.again()
 }

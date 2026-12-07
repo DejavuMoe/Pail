@@ -15,10 +15,10 @@ import (
 // encryption dialogs, the bucket copy / move dialog, the signed URL dialog and
 // the flat listing. It is the one field the app struct carries for them.
 type objOpsState struct {
-	rw rewriteForm
-	bc bucketCopyForm
-	sg signedForm
-	ar archiveForm
+	rw dlgForm[rewriteData]
+	bc dlgForm[bucketCopyData]
+	sg dlgForm[signedData]
+	ar dlgForm[archiveData]
 
 	flat bool // the table lists every object below the open folder
 }
@@ -26,10 +26,7 @@ type objOpsState struct {
 // objOpsModalOpen reports whether one of these dialogs holds the keyboard.
 func (a *app) objOpsModalOpen() bool {
 	m := &a.objOps
-	return dlgIsOpen(m.rw.open, m.rw.openSig) ||
-		dlgIsOpen(m.bc.open, m.bc.openSig) ||
-		dlgIsOpen(m.sg.open, m.sg.openSig) ||
-		dlgIsOpen(m.ar.open, m.ar.openSig)
+	return m.rw.isOpen() || m.bc.isOpen() || m.sg.isOpen() || m.ar.isOpen()
 }
 
 // objOpsDialogs draws the object-operation dialogs.
@@ -45,24 +42,13 @@ func (a *app) objOpsDialogs() {
 // estState is the count shown in a confirmation: "Counting…" while the service
 // walks the scope, then "N objects · size".
 type estState struct {
-	state  int // delCounting, delReady, delFailed
-	est    core.Estimate
-	err    string
-	gen    int
-	cancel context.CancelFunc
-}
-
-// stop drops a count still on its way.
-func (e *estState) stop() {
-	e.gen++
-	if e.cancel != nil {
-		e.cancel()
-		e.cancel = nil
-	}
+	state int // delCounting, delReady, delFailed
+	est   core.Estimate
+	err   string
 }
 
 // summary is the one-line count; "at least" when the walk stopped early.
-func (e *estState) summary() string {
+func (e estState) summary() string {
 	switch e.state {
 	case delCounting:
 		return locales.ScopeCountCounting()
@@ -76,50 +62,76 @@ func (e *estState) summary() string {
 	return locales.ScopeCountSummary(n, size)
 }
 
-// countScope starts counting sel. known, when not nil, is an answer the caller
-// already has (a selection of listed objects), which needs no request.
-func (a *app) countScope(e *estState, sel core.Selection, known *core.Estimate) {
-	e.stop()
-	e.err = ""
+// estSeq numbers the counts of every dialog (UI thread only): an answer is
+// taken only by the count that asked for it, whichever dialog opening, or
+// reopening, started it.
+var estSeq uint64
+
+// estCounter is the count a dialog has on its way.
+type estCounter struct {
+	id     uint64
+	cancel context.CancelFunc
+}
+
+// stop drops a count still on its way: its request is canceled, and its answer
+// is not taken.
+func (c *estCounter) stop() {
+	c.id = 0
+	if c.cancel != nil {
+		c.cancel()
+		c.cancel = nil
+	}
+}
+
+// countScope starts counting sel; the states it goes through are handed to set.
+// known, when not nil, is an answer the caller already has (a selection of
+// listed objects), which needs no request. A count the counter had on its way
+// is canceled first.
+func (a *app) countScope(c *estCounter, sel core.Selection, known *core.Estimate, set func(estState)) {
+	c.stop()
 	if known != nil {
-		e.est, e.state = *known, delReady
-		a.notifyDlg()
+		set(estState{est: *known, state: delReady})
 		return
 	}
-	e.est, e.state = core.Estimate{}, delCounting
-	a.notifyDlg()
-	gen := e.gen
+	set(estState{state: delCounting})
+	estSeq++
+	id := estSeq
+	c.id = id
 	ctx, cancel := a.timeout(2 * time.Minute)
-	e.cancel = cancel
+	c.cancel = cancel
 	a.bg(func() func() {
 		defer cancel()
 		est, err := a.svc.Estimate(ctx, sel)
 		return func() {
-			if gen != e.gen {
+			if c.id != id {
 				return
 			}
 			if err != nil {
-				e.state, e.err = delFailed, humanError(err)
-				a.notifyDlg()
+				set(estState{state: delFailed, err: humanError(err)})
 				return
 			}
-			e.est, e.state = est, delReady
-			a.notifyDlg()
+			set(estState{est: est, state: delReady})
 		}
 	})
 }
 
-// countRow draws the summary line with its spinner while counting.
-func countRow(e *estState) {
-	countLine(e.state == delCounting, e.summary())
+// countRow draws the summary line with its spinner while counting; est is read
+// in the bindings, so the line follows it and the language.
+func countRow(est func() estState) {
+	countLineBound(func() bool { return est().state == delCounting }, func() string { return est().summary() })
 }
 
 // countLine is a count summary in 13px / 500, after a 12px Spinner while counting.
 func countLine(counting bool, summary string) {
+	countLineBound(func() bool { return counting }, str(summary))
+}
+
+// countLineBound is countLine whose parts are bindings.
+func countLineBound(counting func() bool, summary func() string) {
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-		if counting {
+		ui.Show(counting, func() {
 			ui.Spinner().Style(s.Width(12), s.Height(12))
-		}
+		})
 		ui.Text(summary).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 	})
 }
@@ -143,6 +155,55 @@ func (a *app) selectionEstimate(keys []string) *core.Estimate {
 }
 
 // ---- shared dialog parts -------------------------------------------------------------------------
+
+// boundFieldRow is a line of the scope grid (fieldRow) whose label follows the
+// language.
+func boundFieldRow(label func() string, value string, monospace bool) {
+	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(secondaryText, s.Width(64), s.NoShrink(true))
+		sz := sizeBody
+		if monospace {
+			sz = sizeSecondary
+		}
+		v := tipIfCut(ui.Text(value).Style(s.FontSize(sz), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.SingleLine(true)), value)
+		if monospace {
+			mono(v)
+		}
+	})
+}
+
+// boundField is a form field (formFieldHelp) whose label, help and message
+// follow the language and the form. help may be nil.
+func boundField(label, help, err func() string, control func()) {
+	ui.Column().Style(s.Gap(4)).Children(func() {
+		lbl := func() ui.Element {
+			return ui.Text(label).Style(s.FontSize(sizeSecondary), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+		}
+		if help != nil {
+			boundLabelHelp(help, lbl)
+		} else {
+			lbl()
+		}
+		control()
+		if err != nil {
+			ui.Show(func() bool { return err() != "" }, func() {
+				ui.Text(err).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			})
+		}
+	})
+}
+
+// boundConfirm is confirmButtons whose action label follows the language.
+func boundConfirm(solid func(string, bool) ui.Element, action func() string, off func() bool, cancel, submit func()) {
+	buttonRow(func() {
+		c := secondaryButton(locales.CommonCancel(), false)
+		c.Label(locales.CommonCancel)
+		c.OnClick(cancel)
+		b := solid(action(), false)
+		b.Label(action)
+		b.Disabled(off).OnClick(submit)
+	})
+}
 
 // keyListBlock is the dialog's list of keys: Sidebar fill, 12px mono, five
 // lines and then "and N more".
