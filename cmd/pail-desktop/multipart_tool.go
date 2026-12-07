@@ -72,6 +72,13 @@ func (a *app) mpLoad() {
 	}
 }
 
+// shows reports whether the rows on show are the list of what is asked for now
+// (this account, bucket and prefix) and not an older one or a failed read's: an
+// action on the rows is only meant for them then.
+func (t mpTool) shows(acct string) bool {
+	return t.loaded && t.err == "" && t.loc.AccountID == acct && t.loc.Bucket == t.at.bucket && t.loc.Prefix == t.at.prefix
+}
+
 // selected returns the chosen uploads in table order.
 func (m *mpState) selected() []core.MultipartUpload {
 	var out []core.MultipartUpload
@@ -85,11 +92,18 @@ func (m *mpState) selected() []core.MultipartUpload {
 
 func (a *app) mpAskAbort() {
 	m := &a.tl.mp
+	// The tool's own state, taken now: a bucket chosen, or the tool opened again,
+	// before the answer comes is another list and another choice.
+	st, sel := m.st, m.sel
+	t := st.Peek()
+	if !t.shows(a.accountID) { // another list is on its way: these rows are not what Abort is for
+		return
+	}
 	ups := m.selected()
 	if len(ups) == 0 {
 		return
 	}
-	loc := m.st.Peek().loc
+	loc := t.loc
 	prefix := loc.Prefix
 	if prefix == "" {
 		prefix = locales.MultipartRoot()
@@ -107,7 +121,9 @@ func (a *app) mpAskAbort() {
 						a.toast(locales.MultipartAbortFailed(humanError(err)))
 						return
 					}
-					m.sel.Clear()
+					for _, u := range ups { // only what was aborted, from the choice it was made in
+						sel.Delete(u.UploadID)
+					}
 					a.setTransfersOpen(true)
 					a.setTransTab(0)
 					a.follow(id, a.mpAborted(loc))
@@ -186,6 +202,7 @@ func (a *app) mpView() {
 
 	noBucket := st.Select(func(t *mpTool) bool { return t.at.bucket == "" })
 	loaded := st.Select(func(t *mpTool) bool { return t.loaded })
+	abortable := st.Select(func(t *mpTool) bool { return t.shows(a.accountID) })
 	loading := func() bool { return !loaded.Get() || fetching(read) }
 	state := st.Select(func(t *mpTool) int {
 		switch {
@@ -227,6 +244,7 @@ func (a *app) mpView() {
 			})
 			ui.Box().Style(s.Width(220), s.NoShrink(true)).Children(func() {
 				inputBox(prefixSig, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true}).OnSubmit(func() {
+					sel.Clear() // the rows of the old prefix are not the new one's
 					st.Update(func(t *mpTool) {
 						t.at.prefix = strings.TrimSpace(prefixSig.Peek())
 						t.reload++
@@ -247,7 +265,7 @@ func (a *app) mpView() {
 				}).Style(secondaryText)
 			})
 			secondaryButton(locales.MultipartAbort(), false).
-				Disabled(func() bool { return sel.Len() == 0 }).
+				Disabled(func() bool { return sel.Len() == 0 || !abortable.Get() }).
 				OnClick(func() { a.mpAskAbort() })
 		})
 		hairline()

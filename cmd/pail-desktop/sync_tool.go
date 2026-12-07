@@ -106,6 +106,12 @@ type syncState struct {
 	}
 	discName *ui.Signal[string]
 
+	// viewGen advances when the view that asked for a folder choice goes (syncView's
+	// cleanup): the choice is the view's, so an answer after that is dropped, even
+	// when an unsaved draft kept the same store and form for the next visit. Plain,
+	// so the cleanup can advance it.
+	viewGen uint64
+
 	st     *ui.Store[syncTool]
 	f      syncSigs
 	pv     *ui.Signal[*core.SyncPreview]
@@ -322,6 +328,18 @@ func (a *app) syncClearPreview() {
 	s.pv.Set(nil)
 }
 
+// syncClearAccepted drops the preview that a run was accepted from, once the run
+// is queued: only while that preview, in that store, is still the one on show. A
+// run queued after the user moved on (another draft, or its own preview in the
+// making) leaves the newer one alone.
+func (a *app) syncClearAccepted(st *ui.Store[syncTool], shown *core.SyncPreview) {
+	s := &a.tl.sync
+	if s.st != st || s.pv == nil || shown == nil || s.pv.Peek() != shown {
+		return
+	}
+	a.syncClearPreview()
+}
+
 func (t *syncTool) clearPreview() {
 	t.pvReq, t.pvFor, t.pvBusy, t.pvErr = syncPvKey{}, "", false, ""
 }
@@ -488,6 +506,7 @@ func (a *app) syncChoose() {
 	st := s.st
 	var form, pick uint64
 	st.Update(func(t *syncTool) { t.pick++; form, pick = t.form, t.pick })
+	view := s.viewGen
 	go func() {
 		ds := a.pick(true)
 		if len(ds) == 0 {
@@ -495,7 +514,7 @@ func (a *app) syncChoose() {
 		}
 		a.post(func() {
 			now := a.tl.sync
-			if now.st != st {
+			if now.st != st || now.viewGen != view {
 				return
 			}
 			if t := st.Peek(); t.form != form || t.pick != pick {
@@ -570,12 +589,13 @@ func (a *app) syncAskRun() {
 		return
 	}
 	pv := *p
+	st := s.st // the preview, and the store it is in, that this run is accepted from
 	if pv.Uploads+pv.Downloads+pv.Deletes == 0 {
 		a.toast(locales.SyncNothingToDo())
 		return
 	}
 	if pv.Deletes == 0 {
-		a.runSync(pv)
+		a.runSyncFrom(pv, st, p)
 		return
 	}
 	job := pv.Job
@@ -594,13 +614,17 @@ func (a *app) syncAskRun() {
 	a.confirm = confirmState{
 		open: true, title: locales.SyncRunTitle(), rows: rows, message: msg,
 		action: locales.SyncRun(), danger: true, dangerRows: []string{rowDeletes},
-		run: func() { a.runSync(pv) },
+		run: func() { a.runSyncFrom(pv, st, p) },
 	}
 	a.setConfirmOpen(true)
 }
 
 // runSync starts the plan pv.
-func (a *app) runSync(pv core.SyncPreview) {
+func (a *app) runSync(pv core.SyncPreview) { a.runSyncFrom(pv, nil, nil) }
+
+// runSyncFrom starts the plan pv, which was accepted from the preview shown in
+// the tool's store st: once the run is queued only that preview is dropped.
+func (a *app) runSyncFrom(pv core.SyncPreview, st *ui.Store[syncTool], shown *core.SyncPreview) {
 	a.bg(func() func() {
 		gid, err := a.svc.RunSync(pv)
 		return func() {
@@ -610,7 +634,7 @@ func (a *app) runSync(pv core.SyncPreview) {
 			}
 			a.setTransfersOpen(true)
 			a.setTransTab(0)
-			a.syncClearPreview()
+			a.syncClearAccepted(st, shown)
 			a.toast(locales.SyncStarted())
 			// The finish is told like any queued action's: a toast (a system
 			// notification while the window is hidden), a line in the recent
@@ -625,6 +649,9 @@ func (a *app) runSync(pv core.SyncPreview) {
 func (a *app) syncView() {
 	s := &a.tl.sync
 	st := s.st
+	// The view is going: a folder choice it asked for answers nobody, whether or
+	// not the unsaved draft stays for the next visit.
+	ui.OnCleanup(func() { s.viewGen++ })
 
 	// The bucket names of the form's account, asked for while the view is
 	// mounted and the form needs them.

@@ -66,6 +66,29 @@ type bucketSettings struct {
 	form *ui.Store[bsDialog]
 	secs map[core.BucketConfig]*ui.Store[cfgState]
 	eds  map[core.BucketConfig]*cfgEditor
+	// ask is the Remove confirmation on its way, if any: it belongs to one
+	// opening of the dialog, and goes with it.
+	ask *removeAsk
+}
+
+// removeAsk is one Remove confirmation: the opening, bucket and section store
+// it was asked on. Its confirmation runs only while it is still the one
+// outstanding (retireAsk drops it).
+type removeAsk struct {
+	title, action string // of the confirmation it opened
+}
+
+// retireAsk drops the Remove confirmation on its way, and closes it if it is
+// still on screen: the dialog it was asked in is closed or opened again.
+func (bs *bucketSettings) retireAsk(a *app) {
+	ask := bs.ask
+	if ask == nil {
+		return
+	}
+	bs.ask = nil
+	if a.confirm.open && a.confirm.title == ask.title && a.confirm.action == ask.action {
+		a.setConfirmOpen(false)
+	}
 }
 
 // bsDialog is one opening of the dialog. target is the bucket and the account
@@ -265,6 +288,7 @@ func (a *app) openBucketSettings(name string) {
 		return
 	}
 	bs := &a.mg.bs
+	bs.retireAsk(a)
 	bs.secs, bs.eds = map[core.BucketConfig]*ui.Store[cfgState]{}, map[core.BucketConfig]*cfgEditor{}
 	bs.st().Set(bsDialog{id: nextFormID(), target: a.targetOf(name)})
 	bs.setOpen(true)
@@ -371,11 +395,20 @@ func (a *app) validateCfg(ss *ui.Store[cfgState]) bool {
 // remove removes the configuration. When another account is selected now than
 // the one the dialog opened on, nothing is written.
 func (a *app) saveCfg(sec bsSection, ss *ui.Store[cfgState], js string, remove bool) {
+	a.saveCfgAs(a.mg.bs.st().Peek(), sec, ss, js, remove)
+}
+
+// saveCfgAs is saveCfg for the opening d, the one the request was made in: a
+// request made in another opening (a confirmation that outlived its dialog),
+// or for a section store of another opening, writes nothing.
+func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *ui.Store[cfgState], js string, remove bool) {
 	bs := &a.mg.bs
+	if cur := bs.st().Peek(); !bs.open || cur.id != d.id || cur.target.key() != d.target.key() || bs.sec(sec.cfg) != ss {
+		return
+	}
 	if ss.Peek().saving {
 		return
 	}
-	d := bs.st().Peek()
 	t := d.target
 	if !a.live(t) {
 		bs.setOpen(false)
@@ -418,11 +451,21 @@ func (a *app) saveCfg(sec bsSection, ss *ui.Store[cfgState], js string, remove b
 
 func (a *app) askRemoveCfg(sec bsSection, ss *ui.Store[cfgState]) {
 	bs := &a.mg.bs
-	rows := append(a.scopeRows(Scope{Bucket: bs.bucketName()}), KV{locales.BucketSettingsSettingRow(), sec.label()})
+	d := bs.st().Peek() // the opening this question is asked in
+	rows := append(a.scopeRows(Scope{Bucket: d.target.bucket}), KV{locales.BucketSettingsSettingRow(), sec.label()})
+	ask := &removeAsk{title: locales.BucketSettingsRemoveTitle(), action: locales.CommonRemove()}
+	bs.retireAsk(a)
+	bs.ask = ask
 	a.confirm = confirmState{
-		open: true, title: locales.BucketSettingsRemoveTitle(), rows: rows, danger: true, action: locales.CommonRemove(),
+		open: true, title: ask.title, rows: rows, danger: true, action: ask.action,
 		message: locales.BucketSettingsRemoveMessage(),
-		run:     func() { a.saveCfg(sec, ss, "", true) },
+		run: func() {
+			if bs.ask != ask { // retired: its dialog was closed or opened again
+				return
+			}
+			bs.ask = nil
+			a.saveCfgAs(d, sec, ss, "", true)
+		},
 	}
 	a.setConfirmOpen(true)
 }
@@ -434,7 +477,12 @@ func (a *app) bucketSettingsDialog() {
 	bs := &a.mg.bs
 	st := bs.st()
 	openSig := bs.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { bs.open = on })
+	ui.Watch(openSig.Get, func(on, _ bool) {
+		bs.open = on
+		if !on {
+			bs.retireAsk(a)
+		}
+	})
 	a.watchTarget(&bs.openFlag, func() bucketTarget { return st.Peek().target })
 	modalLayer("bucket-settings", openSig, ldScrim, func(backdrop, panel ui.Element) {
 		secSig := storeSig(st, func(d *bsDialog) *int { return &d.section })

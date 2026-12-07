@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	core "github.com/DejavuMoe/Pail/internal/app"
@@ -44,6 +43,11 @@ type headState struct {
 	read viewRead[objDetails]
 	live bool // the inspector is mounted, so read is made
 	st   *ui.Store[headView]
+	// last is the details the inspector accepted last, for the object they are
+	// of (UI thread): a read of that object that fails keeps them on show. It is
+	// set where an answer is accepted, never by the request, so an answer that
+	// was overtaken cannot put itself back.
+	last *objDetails
 }
 
 func (h *headState) s() *ui.Store[headView] {
@@ -73,29 +77,23 @@ func (a *app) headNow() headTarget { return ui.Untrack(a.headSource) }
 // Headers and Tags forms follow its answers.
 func (a *app) mountHead() {
 	h := &a.mg.head
-	var last atomic.Pointer[objDetails]
+	h.last = nil
 	fetch := func(ctx context.Context, t headTarget) (objDetails, error) {
 		if t.key == "" {
 			return objDetails{}, nil
 		}
 		info, err := a.svc.Head(ctx, t.scope, t.key, "")
 		if err != nil {
-			// A read that fails keeps the details of the same object on show
-			// (refreshHead), and tells of a failure only when there were none.
-			if p := last.Load(); p != nil && p.scope == t.scope && p.key == t.key {
-				return *p, nil
-			}
 			return objDetails{}, err
 		}
-		d := objDetails{scope: t.scope, key: t.key, info: info}
-		last.Store(&d)
-		return d, nil
+		return objDetails{scope: t.scope, key: t.key, info: info}, nil
 	}
 	r := viewAsync(a, headTimeout, a.headSource, fetch)
 	h.read, h.live = r, true
 	st := h.s()
 	ui.OnCleanup(func() {
 		h.live = false
+		h.last = nil
 		h.read = viewRead[objDetails]{}
 	})
 	// The forms are built for the object the moment it is chosen, and take its
@@ -142,13 +140,20 @@ func (a *app) headLanded(d objDetails, err error) {
 		return
 	}
 	if err != nil {
-		a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadFailed, err: humanError(err)} })
-		a.headCompat(t, loadFailed, objDetails{}, humanError(err))
-		return
+		// A read that fails keeps the details of the same object on show
+		// (refreshHead), and tells of a failure only when there were none.
+		p := a.mg.head.last
+		if p == nil || p.scope != t.scope || p.key != t.key {
+			a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadFailed, err: humanError(err)} })
+			a.headCompat(t, loadFailed, objDetails{}, humanError(err))
+			return
+		}
+		d = *p
 	}
 	if d.key != t.key || d.scope != t.scope {
 		return
 	}
+	a.mg.head.last = &d
 	a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadReady, d: d} })
 	a.headCompat(t, loadReady, d, "")
 	a.mg.props.fromHead(a, d)

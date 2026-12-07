@@ -444,9 +444,10 @@ func (a *app) acctTested(ans *testAnswer) {
 		return
 	}
 	if ans.err != nil {
-		buckets := st.Peek().buckets
+		buckets, id := st.Peek().buckets, st.Peek().id
+		// The retry belongs to this form: a form opened since is not tested.
 		msg := a.noteErr(ans.err, "acct-test", func() {
-			if a.af.open {
+			if a.af.open && st.Peek().id == id {
 				a.testAccount()
 			}
 		})
@@ -491,8 +492,10 @@ func (a *app) saveAccount() {
 					a.toast(humanError(err))
 					return
 				}
+				// The retry belongs to the form that was saved: a form opened since is
+				// not submitted by an unlock.
 				msg := a.noteErr(err, "acct-save", func() {
-					if a.af.open {
+					if a.af.open && st.Peek().id == id {
 						a.saveAccount()
 					}
 				})

@@ -41,6 +41,9 @@ type mgmt struct {
 	eb        emptyBucketForm
 	bs        bucketSettings
 
+	// setw is the record of the settings saves (settings_view.go), made on first use.
+	setw *settingsWriter
+
 	dropKey string // the folder row rows are being dragged over
 }
 
