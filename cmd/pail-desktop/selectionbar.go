@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -73,27 +72,20 @@ func (a *app) selectionBar() {
 				})
 			})
 			ui.Box().Style(s.Width(6), s.NoShrink(true))
-			type barKey struct {
-				named bool
-				lang  string
-			}
 			// The commands show their names while the table has room for all its
 			// columns; narrower, their icons alone, with the names as tooltips.
-			ui.DynamicOn(func() barKey {
-				return barKey{named: a.layout().colTier == 0, lang: i18n.Locale()}
-			}, func(bk barKey) {
+			named := func() bool { return a.layout().colTier == 0 }
+			ui.DynamicOn(named, func(named bool) {
 				for _, id := range selBarCommands {
-					a.commandButton(id, bk.named, "selbar").Style(s.NoShrink(true))
+					a.commandButton(id, named, "selbar").Style(s.NoShrink(true))
 				}
-				more := ghostButton(icons.Get("ellipsis"), "", locales.MenuObjectActions(), false).
-					Label(locales.MenuObjectActions()).Style(s.NoShrink(true))
-				a.buttonMenu(more, "selbar", locales.MenuObjectActions(), a.buildMenu)
+				more := ghostButton(icons.Get("ellipsis"), "", locales.MenuObjectActions, false).
+					Label(locales.MenuObjectActions).Style(s.NoShrink(true))
+				a.buttonMenu(more, "selbar", locales.MenuObjectActions, a.buildMenu)
 			})
 			ui.Spacer()
-			ui.DynamicOn(func() barKey {
-				return barKey{named: a.layout().colTier == 0, lang: i18n.Locale()}
-			}, func(bk barKey) {
-				a.commandButton("selectnone", bk.named, "selbar").Style(s.NoShrink(true))
+			ui.DynamicOn(named, func(named bool) {
+				a.commandButton("selectnone", named, "selbar").Style(s.NoShrink(true))
 			})
 		})
 	})

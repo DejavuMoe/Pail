@@ -539,9 +539,7 @@ func (a *app) paletteDialog() {
 					}
 					return false
 				})
-			inLanguage(func() {
-				keycap(locales.PaletteEsc())
-			})
+			keycap(locales.PaletteEsc)
 		})
 		hairline().Style(style.NoShrink(true))
 

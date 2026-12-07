@@ -172,7 +172,7 @@ func listRow(row ui.Element, spec rowSpec) ui.Element {
 // keycap is a key to press, drawn as a key (the Esc of the command palette's
 // search box): 12px TextSubtle in a 20px-high box with a 1px outline and
 // radius 4. Shortcuts in menus are plain text (listRow).
-func keycap(label string) ui.Element {
+func keycap[L ui.StringValue](label L) ui.Element {
 	return ui.Row().Style(
 		s.Height(20), s.MinWidth(20), s.Padding(0, 4), s.Radius(RadiusKeycap),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border),

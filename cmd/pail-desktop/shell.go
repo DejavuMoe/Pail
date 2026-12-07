@@ -206,9 +206,7 @@ func (a *app) view() {
 				})
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-					ui.Dynamic(func() {
-						a.topBarRow(locales.ShellWindow(), nil, func() { a.moreMenu() })
-					})
+					a.topBarRow(locales.ShellWindow, nil, func() { a.moreMenu() })
 					a.welcome()
 				})
 			})
@@ -239,12 +237,11 @@ func (a *app) transfersExtent(hasTasks bool) float32 {
 // a first install that was sent a setup link starts from it.
 func (a *app) welcome() {
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
-		ui.Dynamic(func() {
-			emptyLines("database", locales.ShellWelcomeTitle(), locales.ShellWelcomeSub())
-			ui.Row().Style(s.Gap(8), s.Margin(12, 0, 0, 0)).Children(func() {
-				primaryButton(locales.ShellAddAccount(), false).OnClick(func() { a.openAccountForm(false) })
-				secondaryButton(locales.ShellAddFromLink(), false).OnClick(a.openPasteLink)
-			})
+		emptyLines("database", locales.ShellWelcomeTitle, locales.ShellWelcomeSub)
+		ui.Row().Style(s.Gap(8), s.Margin(12, 0, 0, 0)).Children(func() {
+			// Shown as said: MyGo says them again as the language changes.
+			primaryButton(locales.ShellAddAccount(), false).OnClick(func() { a.openAccountForm(false) })
+			secondaryButton(locales.ShellAddFromLink(), false).OnClick(a.openPasteLink)
 		})
 	})
 }

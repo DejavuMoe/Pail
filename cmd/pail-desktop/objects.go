@@ -23,21 +23,38 @@ const (
 	checkColW    = 32
 )
 
-// objectColumns are the table columns, titled in the language shown now. The
-// check box column comes first and stays there: Fixed and Frozen, it is
-// neither moved nor resized, and stays pinned under the select-all overlay
-// when the table scrolls sideways. Its width comes out of the name's minimum,
-// so that the three columns of the narrowest table still fit beside the
-// inspector at 960.
+// objectColumns are the table columns, without their titles (visibleColumns
+// gives those it shows theirs). The check box column comes first and stays
+// there: Fixed and Frozen, it is neither moved nor resized, and stays pinned
+// under the select-all overlay when the table scrolls sideways. Its width
+// comes out of the name's minimum, so that the three columns of the narrowest
+// table still fit beside the inspector at 960.
 func objectColumns() []ui.TableColumn {
 	return []ui.TableColumn{
 		{ID: "check", Width: checkColW, Fixed: true, Frozen: true},
-		{Title: locales.CommonName(), ID: "name", MinWidth: 180 - checkColW, Sortable: true},
-		{Title: locales.CommonSize(), ID: "size", Width: 96, MinWidth: 64, Align: style.End, Sortable: true},
-		{Title: locales.ObjectsColType(), ID: "type", Width: 110, MinWidth: 64, Sortable: true},
-		{Title: locales.ObjectsColModified(), ID: "modified", Width: 140, MinWidth: 100, Sortable: true},
-		{Title: locales.ObjectsColClass(), ID: "class", Width: 130, MinWidth: 90, Sortable: true},
+		{ID: "name", MinWidth: 180 - checkColW, Sortable: true},
+		{ID: "size", Width: 96, MinWidth: 64, Align: style.End, Sortable: true},
+		{ID: "type", Width: 110, MinWidth: 64, Sortable: true},
+		{ID: "modified", Width: 140, MinWidth: 100, Sortable: true},
+		{ID: "class", Width: 130, MinWidth: 90, Sortable: true},
 	}
+}
+
+// columnTitle heads the column id in the language shown now.
+func columnTitle(id string) string {
+	switch id {
+	case "name":
+		return locales.CommonName()
+	case "size":
+		return locales.CommonSize()
+	case "type":
+		return locales.ObjectsColType()
+	case "modified":
+		return locales.ObjectsColModified()
+	case "class":
+		return locales.ObjectsColClass()
+	}
+	return ""
 }
 
 // The three-column table is what fits beside the sidebar and the inspector at
@@ -55,20 +72,26 @@ const (
 // narrow for all of them, so nothing runs off the right edge: Storage class
 // first, then Type (the inspector still shows both). tier is
 // layoutMetrics.colTier: 0 all, 1 four data columns, anything more three.
+// Only the titles shown are said: the table shows each as it was said, which
+// MyGo says again as the language changes.
 func visibleColumns(tier int) []ui.TableColumn {
 	all := objectColumns()
+	var cols []ui.TableColumn
 	switch {
 	case tier <= 0:
-		return all
+		cols = all
 	case tier == 1:
-		return all[:5]
+		cols = all[:5]
 	default:
-		narrow := []ui.TableColumn{all[0], all[1], all[2], all[4]}
-		narrow[1].MinWidth = narrowNameMin
-		narrow[2].Width, narrow[2].MinWidth = narrowSizeW, narrowSizeW
-		narrow[3].Width = narrowModW
-		return narrow
+		cols = []ui.TableColumn{all[0], all[1], all[2], all[4]}
+		cols[1].MinWidth = narrowNameMin
+		cols[2].Width, cols[2].MinWidth = narrowSizeW, narrowSizeW
+		cols[3].Width = narrowModW
 	}
+	for i := range cols {
+		cols[i].Title = columnTitle(cols[i].ID)
+	}
+	return cols
 }
 
 func columnIDs(cols []ui.TableColumn) []string {
@@ -400,10 +423,13 @@ func (a *app) table() {
 		}
 
 		rowCell := func(e Entry, col int) {
-			text := a.rowTexts(&e)
+			// What a row says in no language (its size, its date) is made once;
+			// what it says in the language shown is a binding, which says it again
+			// as the language changes, and the cell stays.
+			text := ui.Untrack(func() rowText { return a.rowTexts(&e) })
 			switch cols[col].ID {
 			case "check":
-				a.rowCheck(e, everyBox, hoverSel, realTheme, text.label, checkEls)
+				a.rowCheck(e, everyBox, hoverSel, realTheme, func() string { return a.rowTexts(&e).label }, checkEls)
 			case "name":
 				deletedMemo := ui.NewMemo(func() bool { return anyMark.Get() && deleted.Has(e.Key) })
 				fadedMemo := ui.NewMemo(func() bool { return anyMark.Get() && (deleted.Has(e.Key) || cut.Has(e.Key)) })
@@ -456,11 +482,15 @@ func (a *app) table() {
 					a.dataCell(e, "size", text.size, true, style.End, 0, false, dropKeySig)
 				}
 			case "type":
-				a.dataCell(e, "type", text.typ, true, style.Start, inset(col), false, dropKeySig)
+				a.dataCell(e, "type", func() string { return a.rowTexts(&e).typ }, true, style.Start, inset(col), false, dropKeySig)
 			case "modified":
 				a.dataCell(e, "modified", text.mod, true, style.Start, inset(col), e.Folder, dropKeySig)
 			case "class":
-				a.dataCell(e, "class", text.class, true, style.Start, inset(col), e.Folder, dropKeySig)
+				if e.Folder {
+					a.dataCell(e, "class", text.class, true, style.Start, inset(col), true, dropKeySig)
+				} else {
+					a.dataCell(e, "class", func() string { return a.rowTexts(&e).class }, true, style.Start, inset(col), false, dropKeySig)
+				}
 			}
 		}
 
@@ -566,7 +596,7 @@ func (a *app) table() {
 			})
 
 			a.contextMenu(tb.Element, menuSpec{
-				name:  locales.MenuObjectActions(),
+				name:  locales.MenuObjectActions,
 				keyAt: a.cursorCorner,
 			}, a.buildMenu)
 
@@ -641,7 +671,7 @@ func (a *app) dropHint() {
 // on the row under the pointer, on chosen rows and, with everyBox, on all rows;
 // elsewhere it is transparent and keeps its place. Its target is the whole
 // cell, padding included.
-func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[string], realTheme *ui.Memo[*ui.Theme], label string, checkEls map[string]ui.Element) {
+func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[string], realTheme *ui.Memo[*ui.Theme], label func() string, checkEls map[string]ui.Element) {
 	hit := ui.Row().Key("check").Group().Style(
 		style.Width(checkColW), style.Height(tableRowH), style.Margin(0, -10),
 		style.Align(style.Center), style.Justify(style.Center),
@@ -673,6 +703,11 @@ func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[s
 				}
 				return checkOff
 			}, ui.Element{})
+			// Shown while chosen, while any row is, or under the pointer. The
+			// pointer crosses rows all the time: LiveOpacity sets the opacity at
+			// paint, where a When of Opacity restyles the box at each crossing
+			// (271 against about 880 bytes a hovered frame,
+			// BenchmarkObjectTableFrame/hover, for the same time).
 			box.Style(ui.LiveOpacity(func() float32 {
 				if a.selSet.Has(e.Key) || everyBox.Get() || hoverSel.Is(e.Key) {
 					return 1
@@ -815,7 +850,7 @@ func (a *app) dropRow(cell ui.Element, e Entry, dropKeySig *ui.Signal[string]) {
 // dataCell is a secondary table cell that, like the name, takes rows dropped
 // on its row. tail is extra room kept at its end (lastColInset in the last
 // column).
-func (a *app) dataCell(e Entry, id, text string, show bool, align style.Alignment, tail float32, dash bool, dropKeySig *ui.Signal[string]) {
+func (a *app) dataCell[T ui.StringValue](e Entry, id string, text T, show bool, align style.Alignment, tail float32, dash bool, dropKeySig *ui.Signal[string]) {
 	justify := style.Start
 	if align == style.End {
 		justify = style.End
@@ -843,7 +878,7 @@ func folderDash(e *Entry, text string) string {
 }
 
 // secondaryCell is a 12px muted table cell, empty when show is false.
-func secondaryCell(s string, show bool, align style.Alignment) {
+func secondaryCell[T ui.StringValue](s T, show bool, align style.Alignment) {
 	if !show {
 		return
 	}

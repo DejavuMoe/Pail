@@ -208,7 +208,7 @@ func linkButton(icon *ui.SVG, label, tip string, quiet bool) ui.Element {
 
 // toggleIconButton is an icon-only panel toggle: ActiveFill, 1px BorderStrong
 // outline (second cue), and a Text icon while on; a muted icon otherwise.
-func toggleIconButton[B s.BoolValue](icon *ui.SVG, label, tip string, on B) ui.Element {
+func toggleIconButton[L, T ui.StringValue, B s.BoolValue](icon *ui.SVG, label L, tip T, on B) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Checked(on).Style(
 		s.Width(controlH), s.Height(controlH), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -302,13 +302,13 @@ func well(el ui.Element) ui.Element {
 // searchBox is a 28px text field: Surface fill, BorderStrong outline (Focus
 // when the text has the keyboard), a leading icon and an inline clear
 // button. If ref is non-nil it captures the input element.
-func searchBox(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+func searchBox[L, P ui.StringValue](value *ui.Signal[string], ref *ui.Element, label L, placeholder P, width float32, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
 	return searchBoxFit(value, ref, label, placeholder, width, false, icon, clearIcon)
 }
 
 // searchBoxFit is searchBox that can keep its width: with fixed, the box does
 // not give way to its neighbours (the filter someone just asked for).
-func searchBoxFit(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+func searchBoxFit[L, P ui.StringValue](value *ui.Signal[string], ref *ui.Element, label L, placeholder P, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
 	row := ui.Row().Style(
 		s.Height(controlH), s.Padding(0, 4, 0, 8), s.Gap(6), s.Radius(RadiusControl), s.Align(s.Center),
 		s.Background(s.Palette.Surface),
@@ -331,7 +331,7 @@ func searchBoxFit(value *ui.Signal[string], ref *ui.Element, label, placeholder 
 		}
 		in.Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
 		ui.Show(func() bool { return value.Get() != "" }, func() {
-			iconButton(clearIcon, locales.ThemeClear()).Style(s.Width(20), s.Height(20)).OnClick(func() {
+			iconButton(clearIcon, locales.ThemeClear).Style(s.Width(20), s.Height(20)).OnClick(func() {
 				value.Set("")
 				in.SetChanged()
 			})

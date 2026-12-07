@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -87,23 +86,16 @@ func toolbarGap() { vline(16).Style(s.Margin(0, 6)) }
 
 // uploadMenu is the Upload button with its file/folder menu.
 func (a *app) uploadMenu() {
-	type key struct {
-		compact bool
-		lang    string
-	}
-	ui.DynamicOn(func() key {
-		return key{compact: a.layout().tbCompact, lang: i18n.Locale()}
-	}, func(k key) {
-		files, folder := a.cmd("upload.files"), a.cmd("upload.folder")
-		text := locales.ToolbarUpload()
-		if k.compact {
-			text = ""
+	files, folder := a.cmd("upload.files"), a.cmd("upload.folder")
+	ui.DynamicOn(func() bool { return a.layout().tbCompact }, func(compact bool) {
+		var b ui.Element
+		if compact {
+			b = ghostButton(icons.Get(files.Icon), "", files.tooltip, false)
+		} else {
+			b = ghostButton(icons.Get(files.Icon), locales.ToolbarUpload, files.tooltip, false)
 		}
-		disabled := func() bool { return !a.cmdOn(files) }
-		b := ghostButton(icons.Get(files.Icon), text, files.tooltip(), false).
-			Disabled(disabled).
-			Label(locales.ToolbarUpload())
-		a.buttonMenu(b, "upload", locales.ToolbarUpload(), func(m *menuBuilder) {
+		b.Disabled(func() bool { return !a.cmdOn(files) }).Label(locales.ToolbarUpload)
+		a.buttonMenu(b, "upload", locales.ToolbarUpload, func(m *menuBuilder) {
 			m.Command(a, files.ID, "toolbar")
 			m.Command(a, folder.ID, "toolbar")
 		})
@@ -116,14 +108,12 @@ func (a *app) cmdButton(id string, label bool) {
 	type key struct {
 		visible bool
 		named   bool
-		lang    string
 	}
 	ui.DynamicOn(func() key {
 		vis := cmd.Visible == nil || a.cmdShown(cmd)
 		return key{
 			visible: vis,
 			named:   label && !a.layout().tbCompact,
-			lang:    i18n.Locale(),
 		}
 	}, func(k key) {
 		if !k.visible {
@@ -135,26 +125,24 @@ func (a *app) cmdButton(id string, label bool) {
 
 // commandButton is a ghost button for a command, run from from: its icon,
 // and its name unless named is false. A command hidden here (Visible) has
-// no button: the zero Element.
+// no button: the zero Element. Its name and tooltip are bindings, which say
+// them again as the language changes.
 func (a *app) commandButton(id string, named bool, from string) ui.Element {
 	cmd := a.cmd(id)
 	if cmd.Visible != nil && !cmd.Visible(a) {
 		return ui.Element{}
 	}
-	text := ""
+	var b ui.Element
 	if named {
-		text = cmd.text()
+		b = ghostButton(icons.Get(cmd.Icon), cmd.text, cmd.tooltip, false)
+	} else {
+		b = ghostButton(icons.Get(cmd.Icon), "", cmd.tooltip, false).Label(cmd.text)
 	}
-	disabled := func() bool { return !a.cmdOn(cmd) }
-	b := ghostButton(icons.Get(cmd.Icon), text, cmd.tooltip(), false).Disabled(disabled)
-	if text == "" {
-		b.Label(cmd.text())
-	}
-	return b.OnClick(func() { a.run(id, from) })
+	return b.Disabled(func() bool { return !a.cmdOn(cmd) }).OnClick(func() { a.run(id, from) })
 }
 
 // toggleButton is an icon-only panel toggle.
-func (a *app) toggleButton(id string, on bool) {
+func (a *app) toggleButton[B s.BoolValue](id string, on B) {
 	cmd := a.cmd(id)
-	toggleIconButton(icons.Get(cmd.Icon), cmd.text(), cmd.tooltip(), on).OnClick(func() { a.run(id, "toolbar") })
+	toggleIconButton(icons.Get(cmd.Icon), cmd.text, cmd.tooltip, on).OnClick(func() { a.run(id, "toolbar") })
 }
