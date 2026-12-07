@@ -2,8 +2,10 @@ package app
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,11 +21,11 @@ func TestSettingsSaveLoadRoundTrip(t *testing.T) {
 	if err := s.SaveSettings(want); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.Settings(); got != want {
+	if got := s.Settings(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
 	}
 	s2, _ := newTestServiceDir(t, dir, nil)
-	if got := s2.Settings(); got != want {
+	if got := s2.Settings(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("reloaded %+v", got)
 	}
 }
@@ -37,7 +39,7 @@ func TestSaveSettingsFillsZeroValuesAndValidates(t *testing.T) {
 	d := DefaultSettings()
 	d.Theme = "light"
 	d.VaultAutoLockMinutes = 0 // 0 is a real value ("never"), not defaulted
-	if got != d {
+	if !reflect.DeepEqual(got, d) {
 		t.Fatalf("zero fields not defaulted: %+v", got)
 	}
 	bad := []Settings{
@@ -58,7 +60,7 @@ func TestSaveSettingsFillsZeroValuesAndValidates(t *testing.T) {
 			t.Errorf("case %d: want Invalid, got %v", i, err)
 		}
 	}
-	if s.Settings() != d {
+	if !reflect.DeepEqual(s.Settings(), d) {
 		t.Fatal("rejected settings must not change the current ones")
 	}
 }
@@ -257,5 +259,59 @@ func TestUpdateSettings(t *testing.T) {
 	}
 	if got := s.Settings().Updates; got != want {
 		t.Fatalf("a rejected save changed the settings: %+v", got)
+	}
+}
+
+func TestTableColumnsSettingIsAdditive(t *testing.T) {
+	if !DefaultSettings().TableColumns.IsZero() {
+		t.Fatal("default tableColumns must be zero")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := newTestServiceDir(t, dir, nil)
+	st := s.Settings()
+	if !st.TableColumns.IsZero() {
+		t.Fatalf("old file: %+v", st.TableColumns)
+	}
+	want := TableColumnLayout{
+		Order:  []string{"check", "name", "modified", "size", "type", "class"},
+		Widths: map[string]float32{"size": 120, "modified": 180},
+	}
+	st.TableColumns = want
+	if err := s.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil || !strings.Contains(string(raw), `"tableColumns"`) {
+		t.Fatalf("saved file lacks tableColumns: err=%v %s", err, raw)
+	}
+	s2, _ := newTestServiceDir(t, dir, nil)
+	if got := s2.Settings().TableColumns; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reloaded tableColumns=%+v, want %+v", got, want)
+	}
+	// Invalid widths are rejected.
+	for _, bad := range []TableColumnLayout{
+		{Widths: map[string]float32{"": 100}},
+		{Widths: map[string]float32{"size": 0}},
+		{Widths: map[string]float32{"size": -5}},
+		{Widths: map[string]float32{"size": float32(math.NaN())}},
+		{Widths: map[string]float32{"size": float32(math.Inf(1))}},
+	} {
+		stBad := s2.Settings()
+		stBad.TableColumns = bad
+		if err := s2.SaveSettings(stBad); !IsKind(err, ErrInvalid) {
+			t.Errorf("bad %+v: got %v", bad, err)
+		}
+	}
+	// Clearing tableColumns omits it from JSON.
+	st = s2.Settings()
+	st.TableColumns = TableColumnLayout{}
+	if err := s2.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ = os.ReadFile(filepath.Join(dir, "settings.json")); strings.Contains(string(raw), "tableColumns") {
+		t.Fatalf("empty tableColumns wrote key: %s", raw)
 	}
 }
