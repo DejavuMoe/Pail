@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"fmt"
+	"io"
 	"slices"
 	"testing"
 
@@ -73,8 +74,14 @@ func TestAppNamedBuckets(t *testing.T) {
 	if _, err := a.svc.List(a.ctx, at("other/"), app.ListOptions{}); !app.IsKind(err, app.ErrAccessDenied) {
 		t.Fatalf("List other/: %v (want AccessDenied)", err)
 	}
-	if data, _, err := a.svc.Preview(a.ctx, at("dir/"), "dir/a.txt", "", 1024); err != nil || string(data) != "inside" {
-		t.Fatalf("Preview dir/a.txt = %q, %v", data, err)
+	rc, _, err := a.svc.OpenObject(a.ctx, at("dir/"), "dir/a.txt", "")
+	if err != nil {
+		t.Fatalf("OpenObject dir/a.txt: %v", err)
+	}
+	data, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || string(data) != "inside" {
+		t.Fatalf("OpenObject dir/a.txt = %q, %v", data, err)
 	}
 	// The sidebar's Download bucket for a named folder: the folder as one key,
 	// from the bucket root, which is never listed.

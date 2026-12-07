@@ -73,33 +73,6 @@ func TestTagsUnsupportedShowsMutedNote(t *testing.T) {
 	h.mustHave("Tags are not available")
 }
 
-func TestPreviewTextAndImage(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	h.mustClick("manifest.json")
-	h.mustClick("Preview")
-	if h.a.prev.state != previewReady || h.a.prev.kind != "json" || !strings.Contains(h.a.prev.text, "acme-storefront") {
-		t.Fatalf("text preview = %+v", h.a.prev)
-	}
-	h.snap("preview-text-light")
-
-	h.a.openPrefix("assets/images/")
-	h.settle()
-	h.mustClick("hero.png")
-	h.waitFor("image preview", func() bool { return h.a.prev.state == previewReady })
-	if h.a.prev.kind != "image" || h.a.prev.img == nil || h.a.prev.w != 320 || h.a.prev.h != 200 {
-		t.Fatalf("image preview = %+v", h.a.prev)
-	}
-	h.snap("preview-image-light")
-
-	// Anything else is a hex dump of its first bytes, not a download.
-	h.a.openPrefix("assets/video/")
-	h.settle()
-	h.mustClick("launch-teaser.mp4")
-	h.waitFor("hex preview", func() bool { return h.a.prev.state == previewReady && h.a.prev.kind == "hex" })
-	h.mustHave("Showing first 4 KiB")
-}
-
 // ---- upload and download ------------------------------------------------------------------------
 
 func TestUploadCreatesTaskAndObject(t *testing.T) {

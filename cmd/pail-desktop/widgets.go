@@ -294,7 +294,7 @@ func currentFill(c *ui.Context, g *markState, id any, row ui.Element) {
 }
 
 // well styles el as a block of read-only content set into a surface (a list
-// of keys, a URL, a preview): the surface's own fill and a 1px Border outline
+// of keys, a URL): the surface's own fill and a 1px Border outline
 // at RadiusControl. It never takes the Sidebar fill: a second neutral inside a
 // card splits it into two tones.
 func well(c *ui.Context, el ui.Element) ui.Element {

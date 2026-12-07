@@ -266,8 +266,8 @@ type appPanes struct {
 	fxTrans       splitFx
 }
 
-// appDetails is the chosen object's details and preview, for the inspector
-// (head.go, inspector.go, preview.go).
+// appDetails is the chosen object's details, for the inspector
+// (head.go, inspector.go).
 type appDetails struct {
 	head       core.ObjectInfo
 	headKey    string
@@ -277,7 +277,6 @@ type appDetails struct {
 	headSeq    int // fresh reads of the details that keep the forms (refreshHead)
 	cancelHead context.CancelFunc
 	propsSaves int // saves sent from the Headers tab, to tell their ends apart
-	prev       previewState
 }
 
 // appTasks is the queue as the UI knows it, and what to do when a task ends

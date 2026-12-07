@@ -16,10 +16,8 @@ var inspectorTabs = []struct {
 }{
 	{"Overview", "info", locales.InspectorTabOverview}, {"Headers", "sliders-horizontal", locales.InspectorTabHeaders},
 	{"Tags", "tag", locales.InspectorTabTags}, {"Permissions", "shield", locales.InspectorTabPermissions},
-	{"Versions", "history", locales.InspectorTabVersions}, {"Preview", "eye", locales.InspectorTabPreview},
+	{"Versions", "history", locales.InspectorTabVersions},
 }
-
-const tabPreview = 5
 
 // inspectorTabBar is a 40px strip of 28x28 icon tabs; the active one is
 // Text-colored with a 2px Accent underline.
@@ -198,8 +196,6 @@ func (a *app) objectTabs(c *ui.Context) {
 		a.permissionsTab(c)
 	case 4:
 		a.versionsTab(c)
-	case tabPreview:
-		a.previewTab(c, e)
 	}
 }
 

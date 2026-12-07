@@ -86,9 +86,14 @@ func TestExtBucketsAndBrowse(t *testing.T) {
 	if _, err := x.svc.Head(x.ctx, x.at(""), x.k("nope.txt"), ""); !app.IsKind(err, app.ErrNotFound) {
 		t.Errorf("Head of a missing key must be NotFound, got %v", err)
 	}
-	data, trunc, err := x.svc.Preview(x.ctx, x.at(""), x.k("dir/sub/c.txt"), "", 2)
-	if err != nil || string(data) != "cc" || !trunc {
-		t.Errorf("Preview = %q trunc=%v err=%v", data, trunc, err)
+	rc, size, err := x.svc.OpenObject(x.ctx, x.at(""), x.k("dir/sub/c.txt"), "")
+	if err != nil {
+		t.Fatalf("OpenObject: %v", err)
+	}
+	data, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || string(data) != "ccc" || size != 3 {
+		t.Errorf("OpenObject = %q size=%d err=%v", data, size, err)
 	}
 }
 

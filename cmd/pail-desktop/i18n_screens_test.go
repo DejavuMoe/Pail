@@ -37,7 +37,7 @@ var shellForeignTexts = map[string]bool{
 	"More": true, "Sync jobs": true, "Upload rules": true, "MIME types": true,
 	"Multipart uploads": true, "Settings": true,
 	// the inspector
-	"Overview": true, "Headers": true, "Tags": true, "Permissions": true, "Versions": true, "Preview": true,
+	"Overview": true, "Headers": true, "Tags": true, "Permissions": true, "Versions": true,
 	"Multiple selection": true, "Folders": true, "Objects": true, "Total size": true,
 	"Modified": true, "Folder": true, "JSON file": true, "TXT file": true, "BIN file": true,
 	"2 items · 748 B": true, "Current folder": true, "Items": true, "Region": true, "Account": true,
@@ -570,43 +570,12 @@ func TestI18NObjects(t *testing.T) {
 	h4.pseudoDialog("make public", openPublic)
 	h4.zhDialog(openPublic, "将对象设为公开？", "设为公开", "任何知道对象地址的人都可以读取此对象。")
 
-	// Preview: text, table, empty, too large, broken image.
+	// Folder selected.
 	h5 := newHarness(t, "light")
 	h5.chrome()
-	h5.env.Srv.PutObject(bkt, "empty.txt", nil, "text/plain", nil)
-	h5.env.Srv.PutObject(bkt, "huge.png", make([]byte, maxImagePreview+1), "image/png", nil)
-	h5.env.Srv.PutObject(bkt, "bad.png", []byte("not a picture"), "image/png", nil)
-	h5.previewOf("manifest.json")
-	h5.pseudo("preview text")
-	h5.zh("预览")
-	for key, zh := range map[string]string{
-		"empty.txt": "此文件为空",
-		"huge.png":  "文件过大，无法预览（上限 8.0 MB）",
-		"bad.png":   "无法显示此图片",
-	} {
-		h5.a.selectAfter = key
-		h5.a.reload()
-		h5.settle()
-		h5.mustClick(key)
-		h5.waitFor("preview of "+key, func() bool {
-			return h5.a.prev.key == key && h5.a.prev.state != previewLoading && h5.a.prev.state != previewIdle
-		})
-		h5.pseudo("preview " + key)
-		h5.zh(zh)
-	}
-	h5.a.openPrefix("reports/")
-	h5.settle()
-	h5.mustClick("customers-export.csv")
-	h5.mustClick("Preview")
-	h5.waitFor("csv", func() bool { return h5.a.prev.state == previewReady })
-	h5.zh("预览")
-
-	// Folder selected.
-	h6 := newHarness(t, "light")
-	h6.chrome()
-	h6.mustClick("reports")
-	h6.pseudo("folder overview")
-	h6.zh("文件夹", "前缀")
+	h5.mustClick("reports")
+	h5.pseudo("folder overview")
+	h5.zh("文件夹", "前缀")
 }
 
 func TestI18NObjectsVersions(t *testing.T) {

@@ -33,7 +33,7 @@ Known limitations are listed in the [changelog](../../CHANGELOG.md).
 - **Toolbar**: upload, new folder, folder sizes, refresh, and the commands for the selected items.
 - **Path bar**: the folder you are in, as breadcrumbs, and a filter for the folder.
 - **Object table**: the folders and objects of the current folder, sortable, with a check box on each row.
-- **Inspector**: the selected item in tabs: **Overview**, **Preview**, **Headers**, **Tags**, **Permissions** and **Versions**.
+- **Inspector**: the selected item in tabs: **Overview**, **Headers**, **Tags**, **Permissions** and **Versions**.
 - **Transfers panel**: queued, running and paused uploads and downloads, with progress and speed.
 - **Status bar**: the item count and how long the last operation took. Click the time for **Recent operations**.
 
@@ -43,7 +43,7 @@ The command palette (`Ctrl+K`, `⌘K` on macOS) finds commands, tools and bucket
 
 - [Install](install.md): choose and check a download, install and remove Pail on each system.
 - [Connect storage](connect.md): add an account for Amazon S3 or another service.
-- [Browse](browse.md): buckets, folders, the object table, preview and the inspector.
+- [Browse](browse.md): buckets, folders, the object table and the inspector.
 - [Transfers](transfers.md): uploads, downloads, queues, conflicts and speed limits.
 - [Objects](objects.md): headers, metadata, tags, ACLs, storage classes and encryption.
 - [Versions](versions.md): older versions, delete markers and restoring.

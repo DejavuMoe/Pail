@@ -32,7 +32,6 @@ func (a *app) view(c *ui.Context) {
 		a.rebuildRows()
 	}
 	a.ensureHead()
-	a.ensurePreview()
 	a.pollShortcuts(c)
 	a.syncMenu()
 
