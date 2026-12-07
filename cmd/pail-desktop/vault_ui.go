@@ -129,6 +129,10 @@ type vaultUI struct {
 	// readGen numbers the reads of the cache (refreshVault); applied is the
 	// newest one applied, so an answer that a newer read overtook is dropped.
 	readGen, applied int
+	// fence is the newest read that a lock or backend transition overtook: its
+	// answer may show the state from before the transition, so it is dropped and
+	// asked again (vaultChanged).
+	fence int
 	// tickStop ends the ticker of vaultPoll; nil while none runs. tickers
 	// counts the tickers started (tests).
 	tickStop context.CancelFunc
@@ -186,7 +190,16 @@ func (a *app) refreshVault(then func()) {
 	gen := v.readGen
 	a.bg(func() func() {
 		backend, state := a.svc.SecretBackend(), a.svc.VaultState()
+		if again := a.svc.SecretBackend(); again != backend { // the backend moved between the two reads
+			backend, state = again, a.svc.VaultState()
+		}
 		return func() {
+			if gen <= v.fence {
+				// A transition finished after this read began: what it saw may be from
+				// before it. Read again; the continuation waits for that answer.
+				a.refreshVault(then)
+				return
+			}
 			if gen > v.applied {
 				v.applied = gen
 				before := st.Peek()
@@ -205,6 +218,15 @@ func (a *app) refreshVault(then func()) {
 			}
 		}
 	})
+}
+
+// vaultChanged is refreshVault for after a lock, unlock, password change,
+// backend move or reset has finished: reads that began before it are not
+// applied (an older read landing first would roll the cache back), and then
+// runs on a read that began after it.
+func (a *app) vaultChanged(then func()) {
+	a.vu.fence = a.vu.readGen
+	a.refreshVault(then)
 }
 
 // pollVault is refreshVault for the reads nobody waits for (the look now and
@@ -400,7 +422,7 @@ func (a *app) submitUnlock() {
 				return
 			}
 			d.close()
-			a.refreshVault(nil)
+			a.vaultChanged(nil)
 			a.toast(locales.VaultUnlocked())
 			a.runRetries()
 		}
@@ -424,7 +446,7 @@ func (a *app) lockVault() {
 	a.bg(func() func() {
 		a.svc.LockVault()
 		return func() {
-			a.refreshVault(nil)
+			a.vaultChanged(nil)
 			a.toast(locales.VaultLocked())
 		}
 	})
@@ -529,7 +551,7 @@ func (a *app) moveSecrets(d *pwDialog, backend string, ok func() string, moved f
 		err := a.svc.SetSecretBackend(ctx, backend, pw)
 		return func() {
 			a.noteKeyring(err)
-			a.refreshVault(func() {
+			a.vaultChanged(func() {
 				// A cleanup failure after the switch still leaves the new backend in use.
 				if err != nil && a.vaultMode() != (backend == core.SecretBackendVault) {
 					st.Update(func(f *pwForm) {
@@ -575,7 +597,7 @@ func (a *app) submitChange() {
 				return
 			}
 			d.close()
-			a.refreshVault(nil)
+			a.vaultChanged(nil)
 			a.toast(locales.VaultPasswordChanged())
 		}
 	})
@@ -625,7 +647,7 @@ func (a *app) submitReset() {
 			a.closeUnlock()
 			a.vu.lastReset = &res
 			a.vu.st().Update(func(vs *vaultState) { vs.lastReset = &res })
-			a.refreshVault(nil)
+			a.vaultChanged(nil)
 			a.accounts = a.svc.Accounts()
 			a.notifyNav()
 			a.toast(locales.VaultResetDone())

@@ -1,7 +1,9 @@
 package app
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -349,4 +351,24 @@ func TestFxRestoreDeletedHistoryEncodedMarkerAcrossPages(t *testing.T) {
 		t.Fatalf("task %v item %+v (all %+v)", tk.Status, it, e.s.TaskItems(id))
 	}
 	bkWantData(t, e, "bkt", key, "precious")
+}
+
+// A truncated reply that names no marker would read as the end of the list: it
+// is a protocol error.
+func TestVersionsTruncatedWithoutMarkersIsProtocolError(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>bkt</Name><MaxKeys>1000</MaxKeys><IsTruncated>true</IsTruncated></ListVersionsResult>`)
+	}))
+	t.Cleanup(srv.Close)
+	s := newTestService(t, nil)
+	acc, err := s.SaveAccount(staticAccount("nomarkers", srv.URL), &Secrets{SecretAccessKey: "sk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.ListVersions(testCtx(t), Location{AccountID: acc.ID, Bucket: "bkt"}, "", "")
+	if err == nil || !strings.Contains(err.Error(), "protocol error") {
+		t.Fatalf("err = %v, want a protocol error", err)
+	}
 }

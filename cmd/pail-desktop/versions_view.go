@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -24,7 +25,8 @@ const (
 
 var (
 	errVersionsLoop = errors.New("the service repeated a page position of the versions list, so the list was stopped")
-	errVersionsCap  = errors.New("the versions list is too long to read: it was stopped after the first pages")
+	errVersionsCap  = errors.New("the versions list is too long to read")
+	errListingLoop  = errors.New("the service repeated a continuation token of the listing, so the listing was stopped")
 )
 
 // versionsTarget is what the versions read asks: the one object that is chosen,
@@ -179,7 +181,7 @@ func walkVersions(page func(km, vm string) (core.VersionPage, error), km, vm str
 		}
 		km, vm = next.key, next.version
 	}
-	return errVersionsCap
+	return fmt.Errorf("%w: it was stopped after the first %d pages", errVersionsCap, limit)
 }
 
 // listKeyVersions pages through ListVersions for one key. The service lists a
@@ -622,6 +624,7 @@ func (a *app) reloadDeleted() {
 	a.loading, a.listErr = true, ""
 	a.notifyListing()
 	go func() {
+		defer cancel()
 		entries, err := a.collectDeleted(ctx, scope)
 		if ctx.Err() != nil {
 			return
@@ -657,6 +660,7 @@ func (a *app) reloadDeleted() {
 func (a *app) collectDeleted(ctx context.Context, scope Scope) ([]core.Entry, error) {
 	var out []core.Entry
 	token := ""
+	seenTokens := map[string]bool{}
 	for {
 		pg, err := a.svc.List(ctx, scope, core.ListOptions{Token: token})
 		if err != nil {
@@ -669,6 +673,12 @@ func (a *app) collectDeleted(ctx context.Context, scope Scope) ([]core.Entry, er
 		}
 		if pg.NextToken == "" {
 			break
+		}
+		// A token asked for before (or the one just used) means the service
+		// does not move on: stop before sending that request again.
+		seenTokens[token] = true
+		if seenTokens[pg.NextToken] {
+			return nil, errListingLoop
 		}
 		token = pg.NextToken
 	}
@@ -741,11 +751,29 @@ func (a *app) restoreAll() {
 	a.submitRestore(core.Selection{Location: loc, All: true}, loc)
 }
 
+// restoreChoice is the folder and the rows chosen when an action started. The
+// generation counts every change of the choice, so one made again (X, Y, X) is
+// told from the one the action started with, which the rows alone cannot.
+type restoreChoice struct {
+	scope Scope
+	gen   uint64
+	sig   string
+}
+
+func (a *app) choice() restoreChoice {
+	return restoreChoice{scope: a.scope, gen: a.selGen(), sig: a.selectionSig()}
+}
+
+// held reports whether the choice is still the one c was taken from.
+func (c restoreChoice) held(a *app) bool {
+	return a.scope == c.scope && a.selGen() == c.gen && a.selectionSig() == c.sig
+}
+
 func (a *app) submitRestore(sel core.Selection, loc Scope) {
 	// What is chosen, and where, when the restore starts: its end clears that
 	// choice, and leaves alone any other the user made, or any other folder
 	// they went to, while it ran.
-	scope0, sig0 := a.scope, a.selectionSig()
+	chosen := a.choice()
 	a.bg(func() func() {
 		id, err := a.svc.RestoreDeleted(sel)
 		return func() {
@@ -765,7 +793,7 @@ func (a *app) submitRestore(sel core.Selection, loc Scope) {
 				default:
 					a.toast(locales.VersionsRestoredItems(sum.ok))
 				}
-				if a.scope == scope0 && a.selectionSig() == sig0 {
+				if chosen.held(a) {
 					a.selSet.Clear()
 				}
 				a.reloadSame(loc)

@@ -519,6 +519,22 @@ func (a *app) refreshMulti() {
 	}
 }
 
+// admit takes a slot of sem, or reports false when ctx ends first. A slot and a
+// done context can both be ready and select may take the slot, so the context is
+// looked at again once it is held: no request starts under an ended context.
+func admit(ctx context.Context, sem chan struct{}) bool {
+	select {
+	case sem <- struct{}{}:
+	case <-ctx.Done():
+		return false
+	}
+	if ctx.Err() != nil {
+		<-sem
+		return false
+	}
+	return true
+}
+
 // headAll reads the details of keys with a few parallel requests. ok is false
 // when any of them failed, or the context ended: a request still waiting for
 // one of the eight slots then starts none.
@@ -528,15 +544,12 @@ func (a *app) headAll(ctx context.Context, loc Scope, keys []string) ([]core.Obj
 	var mu sync.Mutex
 	sem := make(chan struct{}, 8)
 	var wg sync.WaitGroup
-admit:
 	for i, k := range keys {
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
+		if !admit(ctx, sem) {
 			mu.Lock()
 			okAll = false
 			mu.Unlock()
-			break admit
+			break
 		}
 		wg.Add(1)
 		go func() {

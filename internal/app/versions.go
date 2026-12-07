@@ -72,6 +72,10 @@ func (s *Service) ListVersions(ctx context.Context, loc Location, keyMarker, ver
 	if aws.ToBool(out.IsTruncated) {
 		page.NextKeyMarker = dec(aws.ToString(out.NextKeyMarker))
 		page.NextVersionMarker = aws.ToString(out.NextVersionIdMarker)
+		if page.NextKeyMarker == "" && page.NextVersionMarker == "" {
+			// Empty markers would read as the end of the list.
+			return VersionPage{}, opErr(op, ErrOther, "the service reported more versions but gave no marker to continue from (protocol error)")
+		}
 	}
 	return page, nil
 }

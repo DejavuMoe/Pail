@@ -74,10 +74,20 @@ func installUpdate(ctx context.Context, get getter, m updatefmt.Manifest, key, c
 		}
 	}
 
+	// commit is the point of no return: a canceled install stops here, before
+	// any file of the installation is replaced; a swap that has started
+	// finishes.
+	commit := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return swap(unpacked, target)
+	}
+
 	if d := m.Delta(current); d != nil {
 		err := applyDelta(ctx, get, *d, pub, m.Version, target, work, unpacked, progress)
 		if err == nil {
-			return swap(unpacked, target)
+			return commit()
 		}
 		if ctx.Err() != nil {
 			return err
@@ -104,7 +114,7 @@ func installUpdate(ctx context.Context, get getter, m updatefmt.Manifest, key, c
 	if err != nil {
 		return err
 	}
-	return swap(unpacked, target)
+	return commit()
 }
 
 // workPattern names the directory an update is unpacked in, next to target.

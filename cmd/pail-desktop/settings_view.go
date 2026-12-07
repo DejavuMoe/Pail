@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -8,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
@@ -34,6 +37,10 @@ type settingsForm struct {
 	// langSig is set by setLanguage (i18n.go).
 	langSig *ui.Signal[string]
 	form    *ui.Store[settingsState]
+	// pickSeq numbers the folder choosers asked for (chooseDownloadDir): an
+	// answer applies only to the last one asked, and none once the page is left
+	// (settingsView retires them). Plain, so the page's cleanup can advance it.
+	pickSeq uint64
 }
 
 // settingsState is what the Settings page edits. Fields are text so that a
@@ -181,7 +188,7 @@ var numSettings = []numSetting{
 // with its value (not written), so calling it as the view is built writes
 // nothing.
 func (a *app) loadSettingsForm() {
-	st := a.svc.Settings()
+	st := a.settingsNow()
 	f := &a.sf
 	s := settingsState{errs: map[string]string{}, saved: map[string]time.Time{}}
 	s.upload, s.download, s.other = strconv.Itoa(st.Limits.Upload), strconv.Itoa(st.Limits.Download), strconv.Itoa(st.Limits.Other)
@@ -252,6 +259,8 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 	}
 	prev, done := a.settingsTail, make(chan struct{})
 	a.settingsTail, a.settingsPending[key] = done, done
+	w := a.writer()
+	pend := w.accept(key, mutate)
 	a.busyOps.Add(1)
 	go func() {
 		if prev != nil {
@@ -262,9 +271,11 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 		mutate(&st)
 		err := a.svc.SaveSettings(st)
 		a.settingsMu.Unlock()
+		w.wrote(key, err) // before the writer is said to be done: a drain then sees the error
 		close(done)
 		a.post(func() {
 			defer a.busyOps.Add(-1) // once applied
+			w.land(pend)
 			if a.settingsPending[key] != done {
 				return
 			}
@@ -292,20 +303,19 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 // drainSettings waits, at most limit, for the settings saves that were asked
 // for to be written: each save waits for the one before it, so the last one
 // being done means all are. It is what the app does on the way out, so a switch
-// flipped just before closing is kept. It reports whether they all were.
+// flipped just before closing is kept. It reports whether they all were, and
+// written: a write that failed is not reported as drained.
 func (a *app) drainSettings(limit time.Duration) bool {
-	tail := a.settingsTail
-	if tail == nil {
-		return true
+	if tail := a.settingsTail; tail != nil {
+		t := time.NewTimer(limit)
+		defer t.Stop()
+		select {
+		case <-tail:
+		case <-t.C:
+			return false
+		}
 	}
-	t := time.NewTimer(limit)
-	defer t.Stop()
-	select {
-	case <-tail:
-		return true
-	case <-t.C:
-		return false
-	}
+	return a.writer().failure() == nil
 }
 
 // commitNumber checks and saves one number field. An invalid number is
@@ -455,13 +465,15 @@ func (a *app) openLogDir() {
 func (a *app) chooseDownloadDir() {
 	st := a.sf.st()
 	rev := st.Peek().dirRev
+	a.sf.pickSeq++ // the chooser asked for last is the one that counts
+	seq := a.sf.pickSeq
 	go func() {
 		ds := a.pick(true)
 		if len(ds) == 0 {
 			return
 		}
 		a.post(func() {
-			if a.sf.st() != st || st.Peek().dirRev != rev {
+			if a.sf.st() != st || a.sf.pickSeq != seq || st.Peek().dirRev != rev {
 				return
 			}
 			st.Update(func(s *settingsState) {
@@ -618,6 +630,9 @@ func (a *app) settingsView() {
 			cancelWant()
 			cancelWant = nil
 		}
+		// The page is gone (left, or its window to the tray): a folder chooser
+		// still up answers nobody.
+		a.sf.pickSeq++
 	})
 	// A section asked for (openUpdates) while the page is up.
 	ui.Watch(n.wantSignal().Get, func(_, _ int) { tryWant() })
@@ -833,4 +848,88 @@ func (a *app) diagnosticsSection() {
 			})
 		})
 	})
+}
+
+// ---- the writer of the settings ---------------------------------------------------------------
+
+// settingsWriter keeps what the settings saves that were accepted have come to:
+// the ones still on their way (so a page made while they are, shows their
+// values, not the older saved ones) and the ones that failed (so quitting does
+// not call a failed write drained). The saves themselves run in order on
+// goroutines (applySetting); this is only their record, behind a mutex.
+type settingsWriter struct {
+	mu      sync.Mutex
+	pending []*pendingSetting
+	failed  map[string]error // by setting key, until a later save of it succeeds
+}
+
+// pendingSetting is a save that was accepted and has not landed yet.
+type pendingSetting struct {
+	key    string
+	mutate func(*core.Settings)
+}
+
+// writer is the record of the settings saves.
+func (a *app) writer() *settingsWriter {
+	if a.mg.setw == nil {
+		a.mg.setw = &settingsWriter{}
+	}
+	return a.mg.setw
+}
+
+// accept records a save that is about to be queued.
+func (w *settingsWriter) accept(key string, mutate func(*core.Settings)) *pendingSetting {
+	p := &pendingSetting{key: key, mutate: mutate}
+	w.mu.Lock()
+	w.pending = append(w.pending, p)
+	w.mu.Unlock()
+	return p
+}
+
+// land drops a save that has been written (or failed) and told to the page.
+func (w *settingsWriter) land(p *pendingSetting) {
+	w.mu.Lock()
+	w.pending = slices.DeleteFunc(w.pending, func(q *pendingSetting) bool { return q == p })
+	w.mu.Unlock()
+}
+
+// wrote records how the write of key ended. It is called before the save is
+// said to be done, so whoever waits for it then finds the error.
+func (w *settingsWriter) wrote(key string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err == nil {
+		delete(w.failed, key)
+		return
+	}
+	if w.failed == nil {
+		w.failed = map[string]error{}
+	}
+	w.failed[key] = err
+}
+
+// failure is the writes that failed and were not saved since, nil when none.
+func (w *settingsWriter) failure() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	keys := slices.Sorted(maps.Keys(w.failed))
+	errs := make([]error, 0, len(keys))
+	for _, k := range keys {
+		errs = append(errs, fmt.Errorf("saving %s: %w", k, w.failed[k]))
+	}
+	return errors.Join(errs...)
+}
+
+// settingsNow is the settings as the saved file will hold them once the saves
+// accepted so far have been written: the saved ones with those applied in order.
+func (a *app) settingsNow() core.Settings {
+	st := a.svc.Settings()
+	w := a.writer()
+	w.mu.Lock()
+	pend := slices.Clone(w.pending)
+	w.mu.Unlock()
+	for _, p := range pend {
+		p.mutate(&st)
+	}
+	return st
 }

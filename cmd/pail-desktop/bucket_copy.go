@@ -61,12 +61,16 @@ type bucketCopyData struct {
 	move       bool
 	confirming bool // a move waits for its second, Danger confirmation
 	src        Scope
-	dest       string // target bucket
-	prefix     string // target prefix, as typed
-	conflict   string
-	est        estState
-	busy       bool
-	err        string
+	// acct is the account the dialog opened on: where src is, and where the
+	// target bucket is (copying never leaves it). endpoint is the service it
+	// reached. Both are copied at open and never read from the live account.
+	acct, endpoint string
+	dest           string // target bucket
+	prefix         string // target prefix, as typed
+	conflict       string
+	est            estState
+	busy           bool
+	err            string
 }
 
 // bucketCopyGate is what decides whether the dialog may go on.
@@ -126,7 +130,8 @@ func (a *app) openBucketCopy(name string, move bool) {
 	d := &a.objOps.bc
 	d.init()
 	d.est.stop()
-	form := bucketCopyData{move: move, src: a.bucketRoot(name), conflict: string(a.svc.Settings().Conflict)}
+	ac := a.account()
+	form := bucketCopyData{move: move, src: a.bucketRoot(name), acct: ac.ID, endpoint: ac.Endpoint, conflict: string(a.svc.Settings().Conflict)}
 	if ch := a.destChoices(name); len(ch) > 0 {
 		form.dest = ch[0].Value
 	}
@@ -140,6 +145,12 @@ func (a *app) openBucketCopy(name string, move bool) {
 
 func (a *app) closeBucketCopy() { a.objOps.bc.close() }
 
+// bucketCopyLive reports whether the account selected now is the one the dialog
+// opened on, reaching the same service.
+func (a *app) bucketCopyLive(f bucketCopyData) bool {
+	return a.live(bucketTarget{acct: f.acct, endpoint: f.endpoint})
+}
+
 func (f bucketCopyData) canSubmit() bool {
 	return bucketCopyGate{f.dest, f.prefix, f.busy}.canSubmit()
 }
@@ -151,8 +162,12 @@ func (a *app) submitBucketCopy() {
 	if !d.isOpen() || !f.canSubmit() {
 		return
 	}
+	if !a.bucketCopyLive(f) { // another account is selected than the one the dialog opened on
+		a.closeBucketCopy()
+		return
+	}
 	formID := d.formID
-	src, dest, move := f.src, f.destScope(a.accountID), f.move
+	src, dest, move := f.src, f.destScope(f.acct), f.move
 	opt := core.CopyOptions{Conflict: core.ConflictPolicy(f.conflict), Move: move}
 	d.update(func(f *bucketCopyData) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
@@ -189,6 +204,16 @@ func (a *app) bucketCopyDialog() {
 			d.est.stop() // closed by Escape or a click outside
 		}
 	})
+	// The dialog is about one account: it goes when another is selected.
+	ui.Watch(func() string {
+		a.accountIDSig.Get()
+		a.accountsSig.Get()
+		return a.account().ID + "|" + a.account().Endpoint
+	}, func(string, string) {
+		if d.isOpen() && !a.bucketCopyLive(d.data()) {
+			a.closeBucketCopy()
+		}
+	})
 	type titleKey struct {
 		confirming, move bool
 		bucket           string
@@ -212,7 +237,7 @@ func (a *app) bucketCopyDialog() {
 		src := cur.src
 		est := formSel(d, func(f *bucketCopyData) estState { return f.est })
 		where := formSel(d, func(f *bucketCopyData) string {
-			dest := f.destScope(a.accountID)
+			dest := f.destScope(f.acct)
 			return dest.Bucket + "/" + dest.Prefix
 		})
 		ui.Column().Style(style.Gap(8)).Children(func() {
