@@ -549,9 +549,6 @@ func newApp(svc *core.Service, opts options) *app {
 			watches:      map[string]*watch{},
 			retryWatches: map[string]*watch{},
 		},
-		tl: toolState{
-			syncSig: revSig(),
-		},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.turnBatch = newTurnBatch()

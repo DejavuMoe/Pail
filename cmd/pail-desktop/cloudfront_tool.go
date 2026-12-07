@@ -15,7 +15,11 @@ import (
 )
 
 // CloudFront tool (AWS accounts only): distributions, the invalidations of the
-// chosen one, and a dialog that submits a new invalidation.
+// chosen one, and a dialog that submits a new invalidation. What the tool
+// keeps is one store; what the service says comes through the view's reads
+// (viewAsync), so the requests and the poll of a running invalidation belong
+// to the mounted view: leaving the tool, choosing another distribution or the
+// window going to the tray cancels them.
 
 // cfAPI is the part of the Service this view uses; tests substitute a fake.
 type cfAPI interface {
@@ -30,10 +34,10 @@ type cfAPI interface {
 // refreshed while one of them is in progress.
 var cfPollEvery = 10 * time.Second
 
-type invalidateDlg struct {
-	open      bool
-	gen       int
-	paths     string
+// cfDlg is the invalidation dialog's form; its paths are the box beside it
+// (cfState.paths), its open state cfState.open.
+type cfDlg struct {
+	id        int // which opening of the dialog this is
 	busy      bool
 	err       string
 	result    *cloud.Invalidation
@@ -41,63 +45,64 @@ type invalidateDlg struct {
 	bucket    string
 }
 
-type cfState struct {
-	api    cfAPI
-	acct   string
+type cfTool struct {
+	acct   string // the account the tool was opened for
 	dists  []cloud.Distribution
 	loaded bool
-	load   bool
 	err    string
-	gen    int
-	cursor int
+	reload int // asks the distributions again
 
-	invFor  string
-	invs    []cloud.Invalidation
-	invLoad bool // the list shows loading: a load the user asked for is in flight
-	invBusy bool // a load is in flight, asked for or a background poll
-	invErr  string
-	invGen  int
+	invFor    string // the distribution invs belong to
+	invs      []cloud.Invalidation
+	invReady  bool // an answer for the chosen distribution landed
+	invErr    string
+	invReload int // asks the invalidations again
 
-	dlg     invalidateDlg
-	pending *string // paths to offer once a distribution is chosen
-	cancel  context.CancelFunc
-
-	// Reactive signals for MyGo 1.0 views.
-	rev         *ui.Signal[uint64]
-	distsSig    *ui.Signal[[]cloud.Distribution]
-	selDistSig  *ui.Signal[string]
-	invsSig     *ui.Signal[[]cloud.Invalidation]
-	dlgOpenSig  *ui.Signal[bool]
-	dlgPathsSig *ui.Signal[string]
+	dlg          cfDlg
+	pending      bool   // the dialog to open once a distribution is chosen
+	pendingPaths string // ...and the paths to offer in it
 }
 
-func (cf *cfState) initSigs() {
-	if cf.rev == nil {
-		cf.rev = revSig()
-	}
-	if cf.distsSig == nil {
-		cf.distsSig = ui.NewSignalFunc(cf.dists, nil)
-	}
-	selID := ""
-	if d, ok := cf.selectedDist(); ok {
-		selID = d.ID
-	}
-	ensureSig(&cf.selDistSig, selID)
-	if cf.invsSig == nil {
-		cf.invsSig = ui.NewSignalFunc(cf.invs, nil)
-	}
-	ensureSig(&cf.dlgOpenSig, cf.dlg.open)
-	ensureSig(&cf.dlgPathsSig, cf.dlg.paths)
+// cfState is the tool's store and the controls whose state is their own: the
+// chosen distribution (the table's selection), the dialog and its paths.
+type cfState struct {
+	api   cfAPI
+	st    *ui.Store[cfTool]
+	sel   *ui.Signal[string]
+	open  *ui.Signal[bool]
+	paths *ui.Signal[string]
+	// refresh asks the invalidations again quietly; the view sets it, and
+	// unsets it as it goes.
+	refresh func()
 }
 
-func (cf *cfState) track() {
-	if cf.rev != nil {
-		cf.rev.Get()
+// cfDistKey, cfInvKey and cfBucketKey are the whole requests of the reads.
+type (
+	cfDistKey struct {
+		acct   string
+		reload int
 	}
-}
+	cfInvKey struct {
+		acct, dist string
+		reload     int
+	}
+	cfBucketKey struct {
+		acct, bucket string
+		id           int
+	}
+	cfInvAnswer struct {
+		dist string
+		list []cloud.Invalidation
+	}
+)
 
-func (cf *cfState) bump() {
-	bumpRev(cf.rev)
+func (t cfTool) dist(id string) (cloud.Distribution, bool) {
+	for _, d := range t.dists {
+		if d.ID == id && id != "" {
+			return d, true
+		}
+	}
+	return cloud.Distribution{}, false
 }
 
 func distColumns() []ui.TableColumn {
@@ -127,205 +132,44 @@ func (a *app) cfService() cfAPI {
 
 func (a *app) cfAvailable() bool { return a.account().Provider == core.ProviderAWS }
 
+// cfEnter makes the state of a CloudFront session: the tool opened for the
+// account on screen. The service the tests substitute is kept.
 func (a *app) cfEnter() {
-	cf := &a.tl.cf
-	api := cf.api
-	a.cfLeave()
-	*cf = cfState{api: api, acct: a.accountID, cursor: -1, gen: cf.gen, invGen: cf.invGen, dlg: invalidateDlg{gen: cf.dlg.gen}}
-	// Fresh signals on enter (zero OwnedWrites if called during toolView mount).
-	cf.initSigs()
-	if !a.cfAvailable() {
-		return
-	}
-	a.cfLoadStart(false)
-	ctx, cancel := context.WithCancel(a.ctx)
-	cf.cancel = cancel
-	every := cfPollEvery
-	go func() {
-		t := time.NewTicker(every)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				a.post(a.cfTick)
-			}
-		}
-	}()
-}
-
-func (a *app) cfLeave() {
-	cf := &a.tl.cf
-	if cf.cancel != nil {
-		cf.cancel()
-		cf.cancel = nil
-	}
-	cf.gen++
-	cf.invGen++
-	cf.invLoad, cf.invBusy = false, false
-	cf.dlg.gen++
-	cf.dlg.open = false
-	if cf.dlgOpenSig != nil {
-		cf.dlgOpenSig.Set(false)
+	a.tl.cf = cfState{
+		api: a.tl.cf.api,
+		st:  ui.NewStore(cfTool{acct: a.accountID}),
+		sel: sigOf(""), open: sigOf(false), paths: sigOf(""),
 	}
 }
 
-// selectedDist is the chosen distribution, if any.
-func (cf *cfState) selectedDist() (cloud.Distribution, bool) {
-	if cf.cursor >= 0 && cf.cursor < len(cf.dists) {
-		return cf.dists[cf.cursor], true
-	}
-	return cloud.Distribution{}, false
-}
-
+// cfLoad asks the distributions again (the view's read).
 func (a *app) cfLoad() {
-	a.cfLoadStart(true)
-}
-
-func (a *app) cfLoadStart(notify bool) {
-	cf := &a.tl.cf
-	cf.gen++
-	gen, acct, api := cf.gen, cf.acct, a.cfService()
-	cf.load, cf.err = true, ""
-	if notify {
-		cf.bump()
-	}
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(60 * time.Second)
-		defer cancel()
-		ds, err := api.Distributions(ctx, acct)
-		return func() {
-			if gen != cf.gen || acct != cf.acct {
-				return
-			}
-			cf.load = false
-			if err != nil {
-				cf.err = humanError(err)
-				cf.bump()
-				return
-			}
-			prev, _ := cf.selectedDist()
-			cf.dists, cf.loaded, cf.cursor = ds, true, -1
-			for i, d := range ds {
-				if d.ID == prev.ID && prev.ID != "" {
-					cf.cursor = i
-				}
-			}
-			if cf.cursor < 0 && len(ds) > 0 {
-				cf.cursor = 0
-			}
-			if cf.distsSig != nil {
-				cf.distsSig.Set(ds)
-			}
-			selID := ""
-			if d, ok := cf.selectedDist(); ok {
-				selID = d.ID
-			}
-			if cf.selDistSig != nil {
-				cf.selDistSig.Set(selID)
-			}
-			a.cfSyncSelection()
-			cf.bump()
-		}
-	})
-}
-
-// cfSyncSelection loads the invalidations when the chosen distribution
-// changed, and opens a waiting invalidation dialog.
-func (a *app) cfSyncSelection() {
-	cf := &a.tl.cf
-	d, ok := cf.selectedDist()
-	id := ""
-	if ok {
-		id = d.ID
-	}
-	if id != cf.invFor {
-		cf.invFor, cf.invs, cf.invErr = id, nil, ""
-		if cf.invsSig != nil {
-			cf.invsSig.Set(nil)
-		}
-		cf.invGen++
-		cf.invLoad, cf.invBusy = false, false
-		if id != "" {
-			a.cfLoadInvs(false)
-		}
-	}
-	if ok && cf.pending != nil {
-		paths := *cf.pending
-		cf.pending = nil
-		a.cfOpenDialog(paths)
+	if st := a.tl.cf.st; st != nil {
+		st.Update(func(t *cfTool) { t.reload++ })
 	}
 }
 
-// cfLoadInvs reads the invalidations of the chosen distribution. Only one load
-// runs at a time, so a slow answer is never superseded by the next poll. A
-// silent load (the background poll) shows no loading and keeps its failures
-// to itself; a load the user asks for while a poll is in flight takes that
-// poll over instead of starting another.
-func (a *app) cfLoadInvs(silent bool) {
+// cfLoadInvs asks the invalidations of the chosen distribution again, as the
+// user asked for it: it shows its loading and its failure.
+func (a *app) cfLoadInvs() {
+	if st := a.tl.cf.st; st != nil {
+		st.Update(func(t *cfTool) { t.invReload++ })
+	}
+}
+
+// cfOfferPending opens the invalidation dialog a caller waits for, once a
+// distribution is chosen.
+func (a *app) cfOfferPending() {
 	cf := &a.tl.cf
-	id := cf.invFor
-	if id == "" {
+	t := cf.st.Peek()
+	if !t.pending {
 		return
 	}
-	if !silent {
-		cf.invLoad, cf.invErr = true, ""
-		cf.bump()
-	}
-	if cf.invBusy {
+	if _, ok := t.dist(cf.sel.Peek()); !ok {
 		return
 	}
-	cf.invGen++
-	gen, acct, api := cf.invGen, cf.acct, a.cfService()
-	cf.invBusy = true
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(60 * time.Second)
-		defer cancel()
-		invs, err := api.Invalidations(ctx, acct, id)
-		return func() {
-			if gen != cf.invGen || acct != cf.acct || id != cf.invFor {
-				return
-			}
-			asked := cf.invLoad
-			cf.invLoad, cf.invBusy = false, false
-			if err != nil {
-				if asked {
-					cf.invErr = humanError(err)
-				}
-				cf.bump()
-				return
-			}
-			cf.invs, cf.invErr = invs, ""
-			if cf.invsSig != nil {
-				cf.invsSig.Set(invs)
-			}
-			if r := cf.dlg.result; r != nil && r.DistributionID == id {
-				for _, v := range invs {
-					if v.ID == r.ID {
-						r.Status = v.Status
-					}
-				}
-			}
-			cf.bump()
-		}
-	})
-}
-
-// cfTick runs every cfPollEvery while the view is open: it refreshes the
-// invalidations of the chosen distribution while one is still in progress.
-func (a *app) cfTick() {
-	cf := &a.tl.cf
-	if a.tool != "cloudfront" || cf.invFor == "" || cf.invBusy || a.windowHidden() {
-		return // nobody sees the status of a window kept in the tray
-	}
-	busy := cf.dlg.result != nil && cf.dlg.result.Status == "InProgress"
-	for _, v := range cf.invs {
-		busy = busy || v.Status == "InProgress"
-	}
-	if busy {
-		a.cfLoadInvs(true)
-	}
+	cf.st.Update(func(t *cfTool) { t.pending = false })
+	a.cfOpenDialog(t.pendingPaths)
 }
 
 // ---- invalidation dialog ----------------------------------------------------------------------
@@ -353,44 +197,19 @@ func (a *app) openInvalidation(paths string) {
 	if !a.cfAvailable() {
 		return
 	}
-	a.tl.cf.pending = &paths
-	if _, ok := a.tl.cf.selectedDist(); ok {
-		a.cfSyncSelection()
-	}
+	a.tl.cf.st.Update(func(t *cfTool) { t.pending, t.pendingPaths = true, paths })
+	a.cfOfferPending()
 }
 
 func (a *app) cfOpenDialog(paths string) {
 	cf := &a.tl.cf
-	if _, ok := cf.selectedDist(); !ok {
+	if _, ok := cf.st.Peek().dist(cf.sel.Peek()); !ok {
 		return
 	}
-	cf.dlg = invalidateDlg{open: true, paths: paths, bucket: a.scope.Bucket, gen: cf.dlg.gen + 1}
-	setSig(&cf.dlgPathsSig, paths)
-	setSig(&cf.dlgOpenSig, true)
-	cf.bump()
-	if a.scope.Bucket == "" {
-		return
-	}
-	bucket, acct, api := a.scope.Bucket, cf.acct, a.cfService()
-	gen := cf.dlg.gen
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(60 * time.Second)
-		defer cancel()
-		ds, err := api.DistributionsForBucket(ctx, acct, bucket)
-		return func() {
-			if !cf.dlg.open || cf.dlg.gen != gen || cf.acct != acct || cf.dlg.bucket != bucket {
-				return
-			}
-			set := map[string]bool{}
-			if err == nil {
-				for _, x := range ds {
-					set[x.ID] = true
-				}
-			}
-			cf.dlg.forBucket = set
-			cf.bump()
-		}
-	})
+	bucket := a.scope.Bucket
+	cf.st.Update(func(t *cfTool) { t.dlg = cfDlg{id: t.dlg.id + 1, bucket: bucket} })
+	cf.paths.Set(paths)
+	cf.open.Set(true)
 }
 
 func splitPaths(s string) []string {
@@ -405,41 +224,40 @@ func splitPaths(s string) []string {
 
 func (a *app) cfSubmit() {
 	cf := &a.tl.cf
-	d, ok := cf.selectedDist()
-	paths := splitPaths(cf.dlg.paths)
-	if !ok || cf.dlg.busy || len(paths) == 0 || cf.dlg.result != nil {
+	st := cf.st
+	t := st.Peek()
+	d, ok := t.dist(cf.sel.Peek())
+	paths := splitPaths(cf.paths.Peek())
+	if !ok || t.dlg.busy || len(paths) == 0 || t.dlg.result != nil {
 		return
 	}
-	cf.dlg.busy, cf.dlg.err = true, ""
-	cf.bump()
-	acct, api := cf.acct, a.cfService()
-	gen := cf.dlg.gen
+	st.Update(func(t *cfTool) { t.dlg.busy, t.dlg.err = true, "" })
+	acct, api, id := t.acct, a.cfService(), t.dlg.id
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
 		inv, err := api.Invalidate(ctx, acct, d.ID, paths)
 		return func() {
-			current := cf.dlg.open && cf.dlg.gen == gen && cf.acct == acct
+			now := a.tl.cf
+			current := now.st == st && now.open.Peek() && st.Peek().dlg.id == id
 			if current {
-				cf.dlg.busy = false
+				st.Update(func(t *cfTool) { t.dlg.busy = false })
 			}
 			if err != nil {
 				if current {
-					cf.dlg.err = humanError(err)
-					cf.bump()
+					st.Update(func(t *cfTool) { t.dlg.err = humanError(err) })
 				} else {
 					a.toast(humanError(err))
 				}
 				return
 			}
 			if current {
-				cf.dlg.result = &inv
-				cf.bump()
+				st.Update(func(t *cfTool) { t.dlg.result = &inv })
 			} else {
 				a.toast(locales.CloudfrontResult(inv.ID, inv.Status))
 			}
-			if cf.acct == acct && cf.invFor == d.ID {
-				a.cfLoadInvs(true)
+			if now.st == st && now.sel.Peek() == d.ID && now.refresh != nil {
+				now.refresh()
 			}
 		}
 	})
@@ -447,83 +265,96 @@ func (a *app) cfSubmit() {
 
 func (a *app) invalidateDialog() {
 	cf := &a.tl.cf
-	cf.initSigs()
-	dg := &cf.dlg
-	ui.Watch(cf.dlgOpenSig.Get, func(on, _ bool) {
-		cf.dlg.open = on
+	st := cf.st
+	dlgBusy := st.Select(func(t *cfTool) bool { return t.dlg.busy })
+	dlgErr := st.Select(func(t *cfTool) string { return t.dlg.err })
+	done := st.Select(func(t *cfTool) bool { return t.dlg.result != nil })
+	result := st.Select(func(t *cfTool) string {
+		if r := t.dlg.result; r != nil {
+			return locales.CloudfrontResult(r.ID, r.Status)
+		}
+		return ""
 	})
-	dialog(cf.dlgOpenSig, locales.CloudfrontNewInvalidation(), func() {
-		ui.Dynamic(func() {
-			cf.track()
-			d, _ := cf.selectedDist()
+	wholeBucket := ui.NewMemo(func() bool { return st.Get().dlg.forBucket[cf.sel.Get()] })
+
+	// The distributions that serve the bucket are asked for while the dialog
+	// is open, and only then.
+	api := a.cfService()
+	ui.Show(cf.open, func() {
+		read := viewAsync(a, 60*time.Second, func() cfBucketKey {
+			t := st.Get()
+			return cfBucketKey{acct: t.acct, bucket: t.dlg.bucket, id: t.dlg.id}
+		}, func(ctx context.Context, k cfBucketKey) (map[string]bool, error) {
+			if k.bucket == "" {
+				return nil, nil
+			}
+			ds, err := api.DistributionsForBucket(ctx, k.acct, k.bucket)
+			set := map[string]bool{}
+			for _, d := range ds {
+				set[d.ID] = true
+			}
+			return set, err
+		})
+		onAnswer(read, func(set map[string]bool, err error) {
+			if st.Peek().dlg.bucket == "" {
+				return
+			}
+			if err != nil {
+				set = map[string]bool{}
+			}
+			st.Update(func(t *cfTool) { t.dlg.forBucket = set })
+		})
+	})
+
+	dialog(cf.open, locales.CloudfrontNewInvalidation(), func() {
+		ui.DynamicOn(cf.sel.Get, func(id string) {
+			d, _ := st.Peek().dist(id)
 			ui.Column().Style(style.Gap(8)).Children(func() {
 				fieldRow(locales.CommonAccount(), a.account().Name, false)
 				fieldRow(locales.CloudfrontDistribution(), d.ID, true)
 			})
 		})
 		formFieldHelp(locales.CloudfrontPaths(), locales.CloudfrontPathsHelp(), "", func() {
-			textAreaBox(cf.dlgPathsSig, locales.CloudfrontPathsLabel(), locales.CloudfrontPathsPh(), 112, inputOpts{mono: true}).OnChange(func() {
-				dg.paths = cf.dlgPathsSig.Peek()
-				if dg.err != "" {
-					dg.err = ""
-					cf.bump()
+			textAreaBox(cf.paths, locales.CloudfrontPathsLabel(), locales.CloudfrontPathsPh(), 112, inputOpts{mono: true}).OnChange(func() {
+				if st.Peek().dlg.err != "" {
+					st.Update(func(t *cfTool) { t.dlg.err = "" })
 				}
 			})
-			ui.Show(func() bool {
-				cf.track()
-				d, _ := cf.selectedDist()
-				return dg.forBucket[d.ID]
-			}, func() {
+			ui.Show(wholeBucket, func() {
 				ui.Row().Style(style.Margin(4, 0, 0, 0)).Children(func() {
 					ghostButton(icons.Get("globe"), locales.CloudfrontWholeBucket(), locales.CloudfrontWholeBucketTip(), false).
-						Disabled(func() bool { cf.track(); return dg.result != nil }).
+						Disabled(done).
 						Style(style.Height(24)).
 						OnClick(func() {
-							dg.paths = "/*"
-							cf.dlgPathsSig.Set("/*")
-							dg.err = ""
-							cf.bump()
+							cf.paths.Set("/*")
+							st.Update(func(t *cfTool) { t.dlg.err = "" })
 						})
 				})
 			})
 		})
 	}, func() {
-		ui.Show(func() bool { cf.track(); return dg.err != "" }, func() {
-			ui.Dynamic(func() {
-				cf.track()
-				resultLine("circle-alert", style.Palette.Danger, dg.err)
-			})
+		ui.DynamicOn(dlgErr.Get, func(e string) {
+			if e != "" {
+				resultLine("circle-alert", style.Palette.Danger, e)
+			}
 		})
-		ui.Show(func() bool { cf.track(); return dg.result != nil }, func() {
-			ui.Dynamic(func() {
-				cf.track()
-				if r := dg.result; r != nil {
-					resultLine("circle-check", style.Palette.Success, locales.CloudfrontResult(r.ID, r.Status))
-				}
+		ui.Show(done, func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+				ui.Icon(icons.Get("circle-check")).Style(style.FontSize(14), style.TextColor(style.Palette.Success), style.NoShrink(true), style.Margin(1, 0, 1, 0))
+				ui.Text(result.Get).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 			})
 		})
 		buttonRow(func() {
-			ui.Show(func() bool { cf.track(); return dg.result != nil }, func() {
-				secondaryButton(locales.CommonClose(), false).OnClick(func() {
-					dg.open = false
-					cf.dlgOpenSig.Set(false)
-					cf.bump()
-				})
+			ui.Show(done, func() {
+				secondaryButton(locales.CommonClose(), false).OnClick(func() { cf.open.Set(false) })
 			}, func() {
-				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
-					dg.open = false
-					cf.dlgOpenSig.Set(false)
-					cf.bump()
-				})
+				secondaryButton(locales.CommonCancel(), false).OnClick(func() { cf.open.Set(false) })
 			})
 			primaryButton(locales.CloudfrontInvalidate(), false).
 				Disabled(func() bool {
-					cf.track()
-					return dg.busy || len(splitPaths(cf.dlgPathsSig.Get())) == 0 || dg.result != nil
+					return dlgBusy.Get() || len(splitPaths(cf.paths.Get())) == 0 || done.Get()
 				}).
-				OnClick(func() {
-					a.cfSubmit()
-				})
+				OnClick(func() { a.cfSubmit() })
 		})
 	})
 }
@@ -532,73 +363,159 @@ func (a *app) invalidateDialog() {
 
 func (a *app) cfView() {
 	cf := &a.tl.cf
-	cf.initSigs()
+	st := cf.st
 	if !a.cfAvailable() {
 		emptyBlock("cloud", locales.CloudfrontAwsOnly(), "", 0)
 		return
 	}
+	acct, api := st.Peek().acct, a.cfService()
 
-	selInit := false
-	ui.Watch(cf.selDistSig.Get, func(id, _ string) {
-		if !selInit {
-			selInit = true
+	// The distributions.
+	reload := st.Select(func(t *cfTool) int { return t.reload })
+	dread := viewAsync(a, 60*time.Second, func() cfDistKey {
+		return cfDistKey{acct: acct, reload: reload.Get()}
+	}, func(ctx context.Context, k cfDistKey) ([]cloud.Distribution, error) {
+		return api.Distributions(ctx, k.acct)
+	})
+	onAnswer(dread, func(ds []cloud.Distribution, err error) {
+		if err != nil {
+			st.Update(func(t *cfTool) { t.err = humanError(err) })
 			return
 		}
-		cf.cursor = -1
-		for i, d := range cf.dists {
-			if d.ID == id {
-				cf.cursor = i
-				break
+		prev := cf.sel.Peek()
+		pick := ""
+		for i, d := range ds {
+			if d.ID == prev && prev != "" || i == 0 && pick == "" {
+				pick = d.ID
 			}
 		}
-		a.cfSyncSelection()
-		cf.bump()
+		st.Update(func(t *cfTool) { t.dists, t.loaded, t.err = ds, true, "" })
+		cf.sel.Set(pick)
+		a.cfOfferPending()
 	})
+
+	// The invalidations of the chosen distribution, and their poll.
+	invReload := st.Select(func(t *cfTool) int { return t.invReload })
+	polling := false // a poll is in flight (UI thread)
+	iread := viewAsync(a, 60*time.Second, func() cfInvKey {
+		polling = false // a new request is the user's, not a poll
+		return cfInvKey{acct: acct, dist: cf.sel.Get(), reload: invReload.Get()}
+	}, func(ctx context.Context, k cfInvKey) (cfInvAnswer, error) {
+		if k.dist == "" {
+			return cfInvAnswer{}, nil
+		}
+		list, err := api.Invalidations(ctx, k.acct, k.dist)
+		return cfInvAnswer{dist: k.dist, list: list}, err
+	})
+	onAnswer(iread, func(ans cfInvAnswer, err error) {
+		quiet := polling
+		polling = false
+		st.Update(func(t *cfTool) {
+			t.invReady = true
+			switch {
+			case ans.dist == "" && err == nil:
+				t.invFor, t.invs, t.invErr = "", nil, ""
+			case err != nil:
+				if !quiet { // a failed poll keeps to itself
+					t.invErr = humanError(err)
+				}
+			default:
+				t.invFor, t.invs, t.invErr = ans.dist, ans.list, ""
+				if r := t.dlg.result; r != nil && r.DistributionID == ans.dist {
+					for _, v := range ans.list {
+						if v.ID == r.ID && v.Status != r.Status {
+							next := *r
+							next.Status = v.Status
+							t.dlg.result = &next
+						}
+					}
+				}
+			}
+		})
+	})
+	cf.refresh = func() { // the poll, and what follows a new invalidation
+		if polling || fetching(iread) {
+			return
+		}
+		polling = true
+		iread.refresh()
+	}
+	// A running invalidation is looked at again every cfPollEvery while the
+	// view is mounted, and never otherwise: the timer is the window's.
+	ctx := ui.Current()
+	var stop func()
+	var arm func()
+	arm = func() {
+		stop = ctx.After(cfPollEvery, func() {
+			arm()
+			a.cfTick()
+		})
+	}
+	arm()
+	ui.OnCleanup(func() {
+		stop()
+		cf.refresh = nil
+	})
+
+	// What the view shows.
+	loaded := st.Select(func(t *cfTool) bool { return t.loaded })
+	listLoading := func() bool { return !loaded.Get() || fetching(dread) }
+	invReady := st.Select(func(t *cfTool) bool { return t.invReady })
+	invLoading := func() bool { return !invReady.Get() || fetching(iread) }
+	dists := st.SelectFunc(func(t *cfTool) []cloud.Distribution { return t.dists }, sameSlice)
+	listState := st.Select(func(t *cfTool) int {
+		switch {
+		case t.err != "":
+			return 1
+		case !t.loaded:
+			return 2
+		case len(t.dists) == 0:
+			return 3
+		}
+		return 4
+	})
+	listErr := st.Select(func(t *cfTool) string { return locales.CloudfrontListFailed(t.err) })
+	type toggle struct {
+		ok, enabled, busy bool
+	}
+	chosen := ui.NewMemo(func() toggle {
+		d, ok := st.Get().dist(cf.sel.Get())
+		return toggle{ok: ok, enabled: d.Enabled, busy: listLoading()}
+	})
+	hasChoice := ui.NewMemo(func() bool { _, ok := st.Get().dist(cf.sel.Get()); return ok })
 
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Row().Style(style.Height(48), style.Padding(0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
-				Disabled(func() bool { cf.track(); return cf.load }).
+				Disabled(listLoading).
 				OnClick(func() { a.cfLoad() })
-			ui.Show(func() bool { cf.track(); return cf.load }, func() {
+			ui.Show(listLoading, func() {
 				ui.Spinner().Style(style.Width(14), style.Height(14))
 			})
 			ui.Spacer()
-			ui.Dynamic(func() {
-				cf.track()
-				d, ok := cf.selectedDist()
-				if !ok {
+			ui.DynamicOn(chosen.Get, func(c toggle) {
+				if !c.ok {
 					return
 				}
 				label := locales.CloudfrontDisable()
-				if !d.Enabled {
+				if !c.enabled {
 					label = locales.CloudfrontEnable()
 				}
-				ghostButton(icons.Get("power"), label, label, cf.load).OnClick(func() {
-					a.cfConfirmToggle(d)
+				ghostButton(icons.Get("power"), label, label, c.busy).OnClick(func() {
+					if d, ok := st.Peek().dist(cf.sel.Peek()); ok {
+						a.cfConfirmToggle(d)
+					}
 				})
 			})
 			secondaryButton(locales.CloudfrontNew(), false).
-				Disabled(func() bool { cf.track(); _, ok := cf.selectedDist(); return !ok }).
+				Disabled(func() bool { return !hasChoice.Get() }).
 				OnClick(func() { a.cfOpenDialog("") })
 		})
 		hairline()
-		ui.DynamicOn(func() int {
-			cf.track()
-			switch {
-			case cf.err != "":
-				return 1
-			case cf.load && !cf.loaded:
-				return 2
-			case len(cf.dists) == 0:
-				return 3
-			default:
-				return 4
-			}
-		}, func(state int) {
+		ui.DynamicOn(listState.Get, func(state int) {
 			switch state {
 			case 1:
-				errorBanner(nil, func() string { cf.track(); return locales.CloudfrontListFailed(cf.err) }, false, a.cfLoad)
+				errorBanner(nil, listErr.Get, false, a.cfLoad)
 			case 2:
 				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
 					ui.Spinner().Style(style.Width(22), style.Height(22))
@@ -607,7 +524,7 @@ func (a *app) cfView() {
 			case 3:
 				emptyBlock("cloud", locales.CloudfrontNone(), "", 0)
 			default:
-				toolTable(cf.distsSig, func(d cloud.Distribution) string { return d.ID }, distColumns(), func(d cloud.Distribution, col int) {
+				toolTable(dists, func(d cloud.Distribution) string { return d.ID }, distColumns(), func(d cloud.Distribution, col int) {
 					switch col {
 					case 0:
 						mono(ui.Text(d.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
@@ -624,12 +541,28 @@ func (a *app) cfView() {
 						}
 						secondaryCell(en, true, style.Start)
 					}
-				}).Select(cf.selDistSig).RowLabel(func(d cloud.Distribution) string { return d.ID }).Label(locales.CloudfrontDistributions())
+				}).Select(cf.sel).RowLabel(func(d cloud.Distribution) string { return d.ID }).Label(locales.CloudfrontDistributions())
 				hairline()
-				a.cfInvalidations()
+				a.cfInvalidations(invLoading)
 			}
 		})
 	})
+}
+
+// cfTick is the poll: a running invalidation is read again.
+func (a *app) cfTick() {
+	cf := &a.tl.cf
+	if cf.refresh == nil || a.windowHidden() {
+		return // nobody sees the status of a window kept in the tray
+	}
+	t := cf.st.Peek()
+	busy := t.dlg.result != nil && t.dlg.result.Status == "InProgress"
+	for _, v := range t.invs {
+		busy = busy || v.Status == "InProgress"
+	}
+	if busy && t.invFor != "" {
+		cf.refresh()
+	}
 }
 
 // cfConfirmToggle asks before it enables or disables a distribution: the
@@ -667,45 +600,53 @@ func (a *app) cfConfirmToggle(d cloud.Distribution) {
 	a.setConfirmOpen(true)
 }
 
-func (a *app) cfInvalidations() {
+func (a *app) cfInvalidations(loading func() bool) {
 	cf := &a.tl.cf
+	st := cf.st
+	shown := ui.NewMemoFunc(func() []cloud.Invalidation {
+		if t := st.Get(); t.invFor == cf.sel.Get() {
+			return t.invs
+		}
+		return nil
+	}, sameSlice)
+	state := ui.NewMemo(func() int {
+		t := st.Get()
+		switch {
+		case cf.sel.Get() == "":
+			return 1
+		case t.invErr != "":
+			return 2
+		case len(shown.Get()) == 0 && !loading():
+			return 3
+		}
+		return 4
+	})
+	invErr := st.Select(func(t *cfTool) string { return locales.CloudfrontInvListFailed(t.invErr) })
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Row().Style(style.Height(40), style.Padding(0, 16, 0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			labelHelp(locales.CloudfrontInvalidationsHelp(), func() ui.Element { return sectionLabel(locales.CloudfrontSectionInvalidations()) })
-			ui.Show(func() bool { cf.track(); return cf.invFor != "" }, func() {
-				mono(ui.Text(func() string { cf.track(); return cf.invFor }).Style(style.FontSize(sizeLabel), style.TextColor(style.Palette.TextMuted)))
+			ui.Show(func() bool { return cf.sel.Get() != "" }, func() {
+				mono(ui.Text(cf.sel.Get).Style(style.FontSize(sizeLabel), style.TextColor(style.Palette.TextMuted)))
 			})
-			ui.Show(func() bool { cf.track(); return cf.invLoad }, func() {
+			ui.Show(loading, func() {
 				ui.Spinner().Style(style.Width(12), style.Height(12))
 			})
 			ui.Spacer()
 			ghostButton(icons.Get("refresh-cw"), "", locales.CloudfrontRefreshInvs(), false).
-				Disabled(func() bool { cf.track(); return cf.invFor == "" || cf.invLoad }).
+				Disabled(func() bool { return cf.sel.Get() == "" || loading() }).
 				Label(locales.CloudfrontRefreshInvs()).
-				OnClick(func() { a.cfLoadInvs(false) })
+				OnClick(func() { a.cfLoadInvs() })
 		})
-		ui.DynamicOn(func() int {
-			cf.track()
-			switch {
-			case cf.invFor == "":
-				return 1
-			case cf.invErr != "":
-				return 2
-			case len(cf.invs) == 0 && !cf.invLoad:
-				return 3
-			default:
-				return 4
-			}
-		}, func(state int) {
+		ui.DynamicOn(state.Get, func(state int) {
 			switch state {
 			case 1:
 				emptyBlock("cloud", locales.CloudfrontSelect(), "", 0)
 			case 2:
-				errorBanner([]float32{0, 12, 12, 12}, func() string { cf.track(); return locales.CloudfrontInvListFailed(cf.invErr) }, false, func() { a.cfLoadInvs(false) })
+				errorBanner([]float32{0, 12, 12, 12}, invErr.Get, false, a.cfLoadInvs)
 			case 3:
 				emptyBlock("history", locales.CloudfrontNoInvs(), "", 0)
 			default:
-				toolTable(cf.invsSig, func(v cloud.Invalidation) string { return v.ID }, invColumns(), func(v cloud.Invalidation, col int) {
+				toolTable(shown, func(v cloud.Invalidation) string { return v.ID }, invColumns(), func(v cloud.Invalidation, col int) {
 					switch col {
 					case 0:
 						mono(ui.Text(v.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
