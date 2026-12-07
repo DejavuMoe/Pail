@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -45,51 +46,104 @@ var settingsSecs = []settingsSec{
 // settingsRail is what the page remembers between frames: how far it is
 // scrolled, whether the rail shows, and which section the rail marks.
 type settingsRail struct {
-	scroll ui.ScrollState
+	scroll *ui.ScrollState
 	bp     breakpoint
 	// pin is the section last chosen in the rail. It stays the current one until
 	// the page is scrolled by hand: the last sections cannot reach the top of
 	// the page, and the rail must still mark the one that was asked for. pinY is
 	// where the page came to rest for it.
 	pin    string
+	pinSig *ui.Signal[string]
 	pinY   float32
 	pinSet bool
 	// want is a section to go to once the page is laid out (openUpdates).
 	want string
-	// tops is where each section starts in the content, as the last frame laid
-	// it out (Element.Bounds). It says where the page scrolls to and which row
-	// the rail marks; nothing is laid out from it.
-	tops        map[string]float32
-	viewY, lasY float32
-	rows        int // the rows drawn so far in the card being built
+	// tops is where each section starts in the content, measured from the
+	// mounted section elements (els) relative to pageEl. It says where the page
+	// scrolls to and which row the rail marks; nothing is laid out from it.
+	tops     map[string]float32
+	els      map[string]ui.Element
+	pageEl   ui.Element
+	railMark markGroup
+	rows     int // the rows drawn so far in the card being built
+}
+
+func (n *settingsRail) scrollState() *ui.ScrollState {
+	if n.scroll == nil {
+		n.scroll = ui.NewScrollState()
+	}
+	return n.scroll
+}
+
+func (n *settingsRail) pinSignal() *ui.Signal[string] {
+	return ensureSig(&n.pinSig, n.pin)
+}
+
+// measure updates tops from the laid-out bounds of the mounted section columns.
+// Sections do not move relative to content while gliding, so callers skip this
+// while scrolling programmatically unless a section has not been measured yet.
+func (n *settingsRail) measure(scrollY float32) {
+	if len(n.els) == 0 {
+		return
+	}
+	pb := n.pageEl.Bounds()
+	if pb.H <= 0 {
+		return
+	}
+	if n.tops == nil {
+		n.tops = map[string]float32{}
+	}
+	for id, el := range n.els {
+		if b := el.Bounds(); b.H > 0 {
+			n.tops[id] = b.Y - pb.Y + scrollY
+		}
+	}
+}
+
+// syncPin updates the pinned section after the scroll position or glide state
+// changes (called from ui.Watch in settingsView so signal writes stay legal).
+func (n *settingsRail) syncPin(y float32, scrolling bool) {
+	if !scrolling {
+		n.measure(y)
+	}
+	if n.pin == "" {
+		return
+	}
+	switch {
+	case scrolling:
+		n.pinSet = false
+	case !n.pinSet:
+		n.pinSet, n.pinY = true, y
+	case y < n.pinY-1 || y > n.pinY+1:
+		n.pin = ""
+		n.pinSignal().Set("")
+	}
 }
 
 // goTo brings a section to the top of the page, as far as the page goes, and
 // marks it in the rail.
 func (n *settingsRail) goTo(id string) {
+	st := n.scrollState()
+	n.measure(st.Y())
 	top, ok := n.tops[id]
 	if !ok {
 		return // not laid out yet: there was no frame to choose it in either
 	}
 	n.pin, n.pinSet = id, false
-	glideTo(&n.scroll, top)
+	n.pinSignal().Set(id)
+	glideTo(st, top)
 }
 
 // current is the section the rail marks: the pinned one, or the one the page
 // stands in.
 func (n *settingsRail) current() string {
-	y := n.scroll.Y
-	if n.pin != "" {
-		switch {
-		case n.scroll.Scrolling():
-			n.pinSet = false
-		case !n.pinSet:
-			n.pinSet, n.pinY = true, y
-		case y < n.pinY-1 || y > n.pinY+1:
-			n.pin = ""
-		}
-		if n.pin != "" {
-			return n.pin
+	st := n.scrollState()
+	y := st.Y()
+	scrolling := st.Scrolling()
+	pin := n.pinSignal().Get()
+	if pin != "" && n.pin != "" {
+		if scrolling || !n.pinSet || (y >= n.pinY-1 && y <= n.pinY+1) {
+			return pin
 		}
 	}
 	return n.spied()
@@ -98,141 +152,163 @@ func (n *settingsRail) current() string {
 // spied is the section the page stands in: the last one that starts at or
 // above the top of the page; at the end of the page, the last one.
 func (n *settingsRail) spied() string {
-	y := n.scroll.Y
+	st := n.scrollState()
+	y := st.Y()
+	maxY := st.MaxY()
+	if !st.Scrolling() {
+		n.measure(y)
+	}
 	cur, last := settingsSecs[0].id, ""
-	for _, s := range settingsSecs {
-		top, ok := n.tops[s.id]
+	for _, sec := range settingsSecs {
+		top, ok := n.tops[sec.id]
 		if !ok {
 			continue
 		}
-		last = s.id
+		last = sec.id
 		if top <= y+settingsSpyLead {
-			cur = s.id
+			cur = sec.id
 		}
 	}
-	if last != "" && n.scroll.MaxY > 0 && y >= n.scroll.MaxY-1 {
+	if last != "" && maxY > 0 && y >= maxY-1 {
 		cur = last
 	}
 	return cur
 }
 
 // navRow is one row of a list of sections (the Settings rail, the nav of the
-// bucket settings dialog): 28px high, ActiveFill and Text for the current
-// one, TextMuted for the others (two cues). The fill comes from
-// the row that was current before; g is the list's mark.
-func navRow(c *ui.Context, g *markState, key, label string, on bool) ui.Element {
-	k := tk(c)
-	row := ui.ButtonBase(c.Key(key)).Label(label).Height(28).Padding(0, 8).Radius(RadiusControl).AlignItems(ui.Center).Justify(ui.Start)
-	if !on && row.Hovered() {
-		row.Background(k.SurfaceHover)
-	}
+// bucket settings dialog): 28px high, Selection fill and Text for the current
+// one, TextMuted for the others (two cues). The fill comes from the row that
+// was current before; g is the list's mark.
+func navRow(g *markGroup, key, label string, on func() bool) ui.Element {
+	row := ui.ButtonBase().Key(key).Label(label).Style(
+		style.Height(28), style.Padding(0, 8), style.Radius(RadiusControl),
+		style.Align(style.Center), style.Justify(style.Start),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.When(on, style.Background(style.Transparent)),
+	)
 	return row.Children(func() {
-		col := k.TextMuted
-		if on {
-			col = k.Text
-			currentFill(c, g, key, row)
-		}
-		ui.Text(c, label).FontSize(sizeBody).TextColor(col).SingleLine()
+		currentFill(g, key, on, row)
+		ui.Text(label).Style(
+			style.FontSize(sizeBody),
+			style.TextColor(style.Palette.TextMuted),
+			style.When(on, style.TextColor(style.Palette.Text)),
+			style.SingleLine(true),
+		)
 	})
 }
 
 // settingsRailView is the rail: one navRow per section. Choosing one glides
 // the page to it.
-func (a *app) settingsRailView(c *ui.Context, cur string) {
+func (a *app) settingsRailView(cur *ui.Memo[string]) {
 	n := &a.srail
-	rail := ui.Column(c.Key("settings-rail")).Width(settingsRailW).Shrink(0).Padding(settingsPad, 0, settingsPad, 16).Gap(2).Label(locales.SettingsSections())
-	fill := markOf(rail)
+	rail := ui.Column().Key("settings-rail").Style(
+		style.Width(settingsRailW), style.NoShrink(true),
+		style.Padding(settingsPad, 0, settingsPad, 16), style.Gap(2),
+	).Label(locales.SettingsSections())
+	fill := &n.railMark
 	rail.Children(func() {
-		for _, s := range settingsSecs {
-			if navRow(c, fill, "srail:"+s.id, s.title(), s.id == cur).Clicked() {
-				n.goTo(s.id)
-			}
+		for _, sec := range settingsSecs {
+			id := sec.id
+			navRow(fill, "srail:"+id, sec.title(), func() bool {
+				return cur.Get() == id
+			}).OnClick(func() {
+				n.goTo(id)
+			})
 		}
 	})
 }
 
 // settingsGroup is one section of the page: its title and what body draws
 // under it (a settingsCard, and any notice above it).
-func (a *app) settingsGroup(c *ui.Context, id string, body func()) {
+func (a *app) settingsGroup(id string, body func()) {
 	n := &a.srail
 	title := id
-	for _, s := range settingsSecs {
-		if s.id == id {
-			title = s.title()
+	for _, sec := range settingsSecs {
+		if sec.id == id {
+			title = sec.title()
 		}
 	}
-	col := ui.Column(c.Key("ssec:"+id)).Padding(settingsGroupGap, 0, 0, 0).Gap(8)
-	// Where the group starts in the content: its place in the last frame, less
-	// the page's, plus how far the page was scrolled then. The sections do not
-	// move while the page glides, so a gliding frame is not measured.
-	if b := col.Bounds(); b.H > 0 && !n.scroll.Scrolling() {
-		if n.tops == nil {
-			n.tops = map[string]float32{}
-		}
-		n.tops[id] = b.Y - n.viewY + n.lasY
+	col := ui.Column().Key("ssec:"+id).Style(style.Padding(settingsGroupGap, 0, 0, 0), style.Gap(8))
+	if n.els == nil {
+		n.els = map[string]ui.Element{}
 	}
+	n.els[id] = col
 	col.Children(func() {
-		sectionLabel(c, title).MarginStart(2)
+		sectionLabel(title).Style(style.MarginStart(2))
 		body()
 	})
 }
 
 // settingsCard is the card of a group: the Card fill with a hairline outline.
 // Its rows part themselves with hairlines.
-func (a *app) settingsCard(c *ui.Context, rows func()) {
-	k := tk(c)
+func (a *app) settingsCard(rows func()) {
 	a.srail.rows = 0
-	ui.Column(c).Radius(RadiusPopover).Background(k.Card).Border(1, k.Border).Children(rows)
+	ui.Column().Style(
+		style.Radius(RadiusPopover),
+		bgTok(func(k tokens) style.Color { return k.Card }),
+		style.BorderWidth(1),
+		style.BorderColor(style.Palette.Border),
+	).Children(rows)
 }
 
 // settingsRow is a row of a card without a "?".
-func (a *app) settingsRow(c *ui.Context, label, err string, control func()) {
-	a.settingsRowHelp(c, label, "", err, control)
+func (a *app) settingsRow[E ui.StringValue](label string, err E, control func()) {
+	a.settingsRowHelp(label, "", err, control)
 }
 
 // settingsRowHelp is a row of a card: the label and its "?" (when help is set)
 // at the left, what control draws at the right. notes are muted lines under
 // the label, for a fact about the setting as it is now; err, why the last edit
 // was not saved, comes under them.
-func (a *app) settingsRowHelp(c *ui.Context, label, help, err string, control func(), notes ...string) {
-	k := tk(c)
+func (a *app) settingsRowHelp[E ui.StringValue](label, help string, err E, control func(), notes ...string) {
 	if a.srail.rows > 0 {
-		hairline(c)
+		hairline()
 	}
 	a.srail.rows++
-	row := ui.Row(c.Key("srow:"+label)).MinHeight(settingsRowH).Padding(8, settingsRowPad).Gap(16).AlignItems(ui.Center)
+	row := ui.Row().Key("srow:"+label).Group().Style(
+		style.MinHeight(settingsRowH), style.Padding(8, settingsRowPad),
+		style.Gap(16), style.Align(style.Center),
+	)
 	row.Children(func() {
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(2).MinHeight(helpHitSize).AlignItems(ui.Center).Children(func() {
-				tipIfCut(ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine().Shrink(1).MinWidth(0), label)
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(1)).Children(func() {
+			ui.Row().Style(style.Gap(2), style.MinHeight(helpHitSize), style.Align(style.Center)).Children(func() {
+				tipIfCut(ui.Text(label).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)), label)
 				if help != "" {
 					// The "?" of every row at once is noise: it shows on the row
 					// under the pointer or with the keyboard on it, and keeps its
 					// room meanwhile, so nothing moves.
-					if q := helpIcon(c, help); !row.Hovered() && !q.FocusVisible() {
-						q.Opacity(0)
-					}
+					helpIcon(help).Style(
+						style.Opacity(0),
+						style.GroupHover(style.Opacity(1)),
+						style.FocusVisible(style.Opacity(1)),
+					)
 				}
 			})
-			for _, s := range notes {
-				ui.Text(c, s).FontSize(sizeSecondary).TextColor(k.TextMuted)
+			for _, note := range notes {
+				ui.Text(note).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
 			}
-			if err != "" {
-				ui.Text(c, err).FontSize(sizeSecondary).TextColor(k.Danger)
+			if str, ok := any(err).(string); ok {
+				if str != "" {
+					ui.Text(str).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
+				}
+			} else {
+				ui.Show(func() bool { return readStringValue(err) != "" }, func() {
+					ui.Text(err).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
+				})
 			}
 		})
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Justify(ui.End).Shrink(1).MinWidth(0).Children(control)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Justify(style.End), style.Shrink(1), style.MinWidth(0)).Children(control)
 	})
 }
 
 // settingsActions is the last row of a card for what applies the rows above
 // it: buttons at the right, under the controls.
-func (a *app) settingsActions(c *ui.Context, key string, body func()) {
+func (a *app) settingsActions(key string, body func()) {
 	if a.srail.rows > 0 {
-		hairline(c)
+		hairline()
 	}
 	a.srail.rows++
-	ui.Column(c.Key(key)).Padding(8, settingsRowPad).Gap(4).AlignItems(ui.End).Children(body)
+	ui.Column().Key(key).Style(style.Padding(8, settingsRowPad), style.Gap(4), style.Align(style.End)).Children(body)
 }
 
 // The theme pictures: a window in miniature, in the colours of the theme it
@@ -255,69 +331,73 @@ type themePick struct {
 
 // themePicker is a choice among themes or palettes: a picture of each with its
 // name under it, one radio group. The current one has an Accent ring, which
-// comes from the picture chosen before (arrive), and its name in Text at
-// weight 600 (two cues). It reports a new choice.
-func themePicker(c *ui.Context, sel *int, label string, picks []themePick) bool {
-	k := tk(c)
-	seg := ui.SegmentedBase(c.Key("seg:"+label), sel, len(picks))
-	seg.Track.Gap(8).Label(label).Shrink(0)
-	ring := markOf(seg.Track)
-	seg.Track.Children(func() {
+// comes from the picture chosen before (ringMark), and its name in Text at
+// weight 500 (two cues). Returns the group element for .OnChange(...).
+func themePicker(sel *ui.Signal[int], label string, picks []themePick) ui.Element {
+	seg := ui.SegmentedBase(sel)
+	seg.Group.Key("seg:"+label).Label(label).Style(style.Gap(8), style.NoShrink(true))
+	ring := newMarkGroup()
+	seg.Group.Children(func() {
 		for i, pk := range picks {
-			on := i == *sel
-			s := seg.Segment(i).Label(pk.label).Column().Gap(4).AlignItems(ui.Center).Radius(RadiusControl).Shrink(0)
-			edge := k.BorderStrong
-			if !on && s.Hovered() {
-				edge = k.TextSubtle
-			}
-			s.Children(func() {
-				ui.Row(c).Size(thumbW+2*thumbPad, thumbH+2*thumbPad).Padding(thumbPad).Radius(RadiusControl).Border(1, edge).Children(func() {
-					if on {
-						// Over the 1px edge, which every picture keeps so that none
-						// changes size as it is chosen, and over the pictures it
-						// crosses.
-						s.ZIndex(1)
-						arrive(c, ring, i, s, func(m ui.Element) {
-							m.Children(func() {
-								ui.Box(c).Absolute().Left(-1).Top(-1).Right(-1).Bottom(-1).Radius(RadiusControl).Border(2, k.Accent)
-							})
-						})
-					}
-					ui.Row(c).Grow(1).Radius(thumbRadii).Clip().Children(func() {
-						themeThumb(c, pk.k, true)
+			idx := i
+			on := func() bool { return sel.Get() == idx }
+			item := seg.Segment().Group().Label(pk.label).Style(
+				style.Direction(style.Vertical), style.Gap(4), style.Align(style.Center),
+				style.Radius(RadiusControl), style.NoShrink(true),
+				style.When(on, style.ZIndex(1)),
+			)
+			item.Children(func() {
+				card := ui.Row().Style(
+					style.Width(thumbW+2*thumbPad), style.Height(thumbH+2*thumbPad),
+					style.Padding(thumbPad), style.Radius(RadiusControl),
+					style.BorderWidth(1), style.BorderColor(style.Palette.BorderStrong),
+					style.GroupHover(style.BorderColor(ldTextSubtle)),
+				)
+				card.Children(func() {
+					// Over the 1px edge, which every picture keeps so that none
+					// changes size as it is chosen, and over the pictures it
+					// crosses.
+					ringMark(ring, idx, on, card)
+					ui.Row().Style(style.Grow(1), style.Radius(thumbRadii), style.Overflow(style.Clip)).Children(func() {
+						themeThumb(pk.k, true)
 						if pk.half != nil {
-							themeThumb(c, *pk.half, false)
+							themeThumb(*pk.half, false)
 						}
 					})
 				})
-				col := k.TextMuted
-				if on {
-					col = k.Text
-				}
-				ui.Text(c, pk.label).FontSize(sizeSecondary).FontWeight(500).TextColor(col).SingleLine()
+				ui.Text(pk.label).Style(
+					style.FontSize(sizeSecondary), style.FontWeight(500),
+					style.TextColor(style.Palette.TextMuted),
+					style.When(on, style.TextColor(style.Palette.Text)),
+					style.SingleLine(true),
+				)
 			})
 		}
 	})
-	return seg.Track.Changed()
+	return seg.Group
 }
 
 // themeThumb is a window in t's colours: a sidebar (with side) and a list
 // with one row chosen, its mark in the palette's Accent.
-func themeThumb(c *ui.Context, t tokens, side bool) {
-	bar := func(w float32, col ui.Color) { ui.Box(c).Width(w).Height(3).Background(col) }
+func themeThumb(t tokens, side bool) {
+	bar := func(w float32, col style.Color) {
+		ui.Box().Style(style.Width(w), style.Height(3), style.Background(col))
+	}
 	// MinWidth(0) and Clip: two of them share the picture half and half,
 	// whatever their content would take.
-	ui.Row(c).Grow(1).Basis(0).MinWidth(0).Clip().Background(t.Background).Children(func() {
+	ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Overflow(style.Clip), style.Background(t.Background)).Children(func() {
 		if side {
-			ui.Column(c).Width(thumbSide).Shrink(0).Background(t.Sidebar).Padding(6, 4).Gap(3).Children(func() {
+			ui.Column().Style(style.Width(thumbSide), style.NoShrink(true), style.Background(t.Sidebar), style.Padding(6, 4), style.Gap(3)).Children(func() {
 				bar(8, t.TextSubtle)
 				bar(6, t.BorderStrong)
 				bar(7, t.BorderStrong)
 			})
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Padding(6, 5).Gap(3).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(6, 5), style.Gap(3)).Children(func() {
 			bar(14, t.TextMuted)
-			ui.Row(c).Height(5).Background(t.Selection).Children(func() { ui.Box(c).Width(5).Background(t.Accent) })
+			ui.Row().Style(style.Height(5), style.Background(t.Selection)).Children(func() {
+				ui.Box().Style(style.Width(5), style.Background(t.Accent))
+			})
 			bar(18, t.BorderStrong)
 			bar(11, t.BorderStrong)
 		})

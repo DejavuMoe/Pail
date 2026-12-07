@@ -10,6 +10,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/DejavuMoe/Pail/internal/cloud"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -48,7 +49,6 @@ type cfState struct {
 	load   bool
 	err    string
 	gen    int
-	list   ui.ListState
 	cursor int
 
 	invFor  string
@@ -57,11 +57,47 @@ type cfState struct {
 	invBusy bool // a load is in flight, asked for or a background poll
 	invErr  string
 	invGen  int
-	invList ui.ListState
 
 	dlg     invalidateDlg
 	pending *string // paths to offer once a distribution is chosen
 	cancel  context.CancelFunc
+
+	// Reactive signals for MyGo 1.0 views.
+	rev         *ui.Signal[uint64]
+	distsSig    *ui.Signal[[]cloud.Distribution]
+	selDistSig  *ui.Signal[string]
+	invsSig     *ui.Signal[[]cloud.Invalidation]
+	dlgOpenSig  *ui.Signal[bool]
+	dlgPathsSig *ui.Signal[string]
+}
+
+func (cf *cfState) initSigs() {
+	if cf.rev == nil {
+		cf.rev = revSig()
+	}
+	if cf.distsSig == nil {
+		cf.distsSig = ui.NewSignalFunc(cf.dists, nil)
+	}
+	selID := ""
+	if d, ok := cf.selectedDist(); ok {
+		selID = d.ID
+	}
+	ensureSig(&cf.selDistSig, selID)
+	if cf.invsSig == nil {
+		cf.invsSig = ui.NewSignalFunc(cf.invs, nil)
+	}
+	ensureSig(&cf.dlgOpenSig, cf.dlg.open)
+	ensureSig(&cf.dlgPathsSig, cf.dlg.paths)
+}
+
+func (cf *cfState) track() {
+	if cf.rev != nil {
+		cf.rev.Get()
+	}
+}
+
+func (cf *cfState) bump() {
+	bumpRev(cf.rev)
 }
 
 func distColumns() []ui.TableColumn {
@@ -96,10 +132,12 @@ func (a *app) cfEnter() {
 	api := cf.api
 	a.cfLeave()
 	*cf = cfState{api: api, acct: a.accountID, cursor: -1, gen: cf.gen, invGen: cf.invGen, dlg: invalidateDlg{gen: cf.dlg.gen}}
+	// Fresh signals on enter (zero OwnedWrites if called during toolView mount).
+	cf.initSigs()
 	if !a.cfAvailable() {
 		return
 	}
-	a.cfLoad()
+	a.cfLoadStart(false)
 	ctx, cancel := context.WithCancel(a.ctx)
 	cf.cancel = cancel
 	every := cfPollEvery
@@ -128,6 +166,9 @@ func (a *app) cfLeave() {
 	cf.invLoad, cf.invBusy = false, false
 	cf.dlg.gen++
 	cf.dlg.open = false
+	if cf.dlgOpenSig != nil {
+		cf.dlgOpenSig.Set(false)
+	}
 }
 
 // selectedDist is the chosen distribution, if any.
@@ -139,10 +180,17 @@ func (cf *cfState) selectedDist() (cloud.Distribution, bool) {
 }
 
 func (a *app) cfLoad() {
+	a.cfLoadStart(true)
+}
+
+func (a *app) cfLoadStart(notify bool) {
 	cf := &a.tl.cf
 	cf.gen++
 	gen, acct, api := cf.gen, cf.acct, a.cfService()
 	cf.load, cf.err = true, ""
+	if notify {
+		cf.bump()
+	}
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
@@ -154,6 +202,7 @@ func (a *app) cfLoad() {
 			cf.load = false
 			if err != nil {
 				cf.err = humanError(err)
+				cf.bump()
 				return
 			}
 			prev, _ := cf.selectedDist()
@@ -166,7 +215,18 @@ func (a *app) cfLoad() {
 			if cf.cursor < 0 && len(ds) > 0 {
 				cf.cursor = 0
 			}
+			if cf.distsSig != nil {
+				cf.distsSig.Set(ds)
+			}
+			selID := ""
+			if d, ok := cf.selectedDist(); ok {
+				selID = d.ID
+			}
+			if cf.selDistSig != nil {
+				cf.selDistSig.Set(selID)
+			}
 			a.cfSyncSelection()
+			cf.bump()
 		}
 	})
 }
@@ -182,6 +242,9 @@ func (a *app) cfSyncSelection() {
 	}
 	if id != cf.invFor {
 		cf.invFor, cf.invs, cf.invErr = id, nil, ""
+		if cf.invsSig != nil {
+			cf.invsSig.Set(nil)
+		}
 		cf.invGen++
 		cf.invLoad, cf.invBusy = false, false
 		if id != "" {
@@ -208,6 +271,7 @@ func (a *app) cfLoadInvs(silent bool) {
 	}
 	if !silent {
 		cf.invLoad, cf.invErr = true, ""
+		cf.bump()
 	}
 	if cf.invBusy {
 		return
@@ -229,9 +293,13 @@ func (a *app) cfLoadInvs(silent bool) {
 				if asked {
 					cf.invErr = humanError(err)
 				}
+				cf.bump()
 				return
 			}
 			cf.invs, cf.invErr = invs, ""
+			if cf.invsSig != nil {
+				cf.invsSig.Set(invs)
+			}
 			if r := cf.dlg.result; r != nil && r.DistributionID == id {
 				for _, v := range invs {
 					if v.ID == r.ID {
@@ -239,6 +307,7 @@ func (a *app) cfLoadInvs(silent bool) {
 					}
 				}
 			}
+			cf.bump()
 		}
 	})
 }
@@ -281,7 +350,6 @@ func invalidationPaths(keys []string) string {
 // with paths (from the browser selection; "" for an empty list).
 func (a *app) openInvalidation(paths string) {
 	a.openTool("cloudfront")
-	a.toolSync()
 	if !a.cfAvailable() {
 		return
 	}
@@ -297,6 +365,9 @@ func (a *app) cfOpenDialog(paths string) {
 		return
 	}
 	cf.dlg = invalidateDlg{open: true, paths: paths, bucket: a.scope.Bucket, gen: cf.dlg.gen + 1}
+	setSig(&cf.dlgPathsSig, paths)
+	setSig(&cf.dlgOpenSig, true)
+	cf.bump()
 	if a.scope.Bucket == "" {
 		return
 	}
@@ -317,6 +388,7 @@ func (a *app) cfOpenDialog(paths string) {
 				}
 			}
 			cf.dlg.forBucket = set
+			cf.bump()
 		}
 	})
 }
@@ -339,6 +411,7 @@ func (a *app) cfSubmit() {
 		return
 	}
 	cf.dlg.busy, cf.dlg.err = true, ""
+	cf.bump()
 	acct, api := cf.acct, a.cfService()
 	gen := cf.dlg.gen
 	a.bg(func() func() {
@@ -353,6 +426,7 @@ func (a *app) cfSubmit() {
 			if err != nil {
 				if current {
 					cf.dlg.err = humanError(err)
+					cf.bump()
 				} else {
 					a.toast(humanError(err))
 				}
@@ -360,6 +434,7 @@ func (a *app) cfSubmit() {
 			}
 			if current {
 				cf.dlg.result = &inv
+				cf.bump()
 			} else {
 				a.toast(locales.CloudfrontResult(inv.ID, inv.Status))
 			}
@@ -370,125 +445,190 @@ func (a *app) cfSubmit() {
 	})
 }
 
-func (a *app) invalidateDialog(c *ui.Context) {
-	k := tk(c)
+func (a *app) invalidateDialog() {
 	cf := &a.tl.cf
+	cf.initSigs()
 	dg := &cf.dlg
-	if !dg.open {
-		return
-	}
-	d, _ := cf.selectedDist()
-	paths := splitPaths(dg.paths)
-	dialog(c, &dg.open, locales.CloudfrontNewInvalidation(), func() {
-		ui.Column(c).Gap(8).Children(func() {
-			fieldRow(c, locales.CommonAccount(), a.account().Name, false)
-			fieldRow(c, locales.CloudfrontDistribution(), d.ID, true)
+	ui.Watch(cf.dlgOpenSig.Get, func(on, _ bool) {
+		cf.dlg.open = on
+	})
+	dialog(cf.dlgOpenSig, locales.CloudfrontNewInvalidation(), func() {
+		ui.Dynamic(func() {
+			cf.track()
+			d, _ := cf.selectedDist()
+			ui.Column().Style(style.Gap(8)).Children(func() {
+				fieldRow(locales.CommonAccount(), a.account().Name, false)
+				fieldRow(locales.CloudfrontDistribution(), d.ID, true)
+			})
 		})
-		formFieldHelp(c, locales.CloudfrontPaths(), locales.CloudfrontPathsHelp(), "", func() {
-			if in := textAreaBox(c, &dg.paths, locales.CloudfrontPathsLabel(), locales.CloudfrontPathsPh(), 112, inputOpts{mono: true}); in.Changed() {
-				dg.err = ""
-			}
-			if dg.forBucket[d.ID] {
-				ui.Row(c).Margin(4, 0, 0, 0).Children(func() {
-					if ghostButton(c, icons.Get("globe"), locales.CloudfrontWholeBucket(), locales.CloudfrontWholeBucketTip(), dg.result != nil).Height(24).Clicked() {
-						dg.paths = "/*"
-					}
+		formFieldHelp(locales.CloudfrontPaths(), locales.CloudfrontPathsHelp(), "", func() {
+			textAreaBox(cf.dlgPathsSig, locales.CloudfrontPathsLabel(), locales.CloudfrontPathsPh(), 112, inputOpts{mono: true}).OnChange(func() {
+				dg.paths = cf.dlgPathsSig.Peek()
+				if dg.err != "" {
+					dg.err = ""
+					cf.bump()
+				}
+			})
+			ui.Show(func() bool {
+				cf.track()
+				d, _ := cf.selectedDist()
+				return dg.forBucket[d.ID]
+			}, func() {
+				ui.Row().Style(style.Margin(4, 0, 0, 0)).Children(func() {
+					ghostButton(icons.Get("globe"), locales.CloudfrontWholeBucket(), locales.CloudfrontWholeBucketTip(), false).
+						Disabled(func() bool { cf.track(); return dg.result != nil }).
+						Style(style.Height(24)).
+						OnClick(func() {
+							dg.paths = "/*"
+							cf.dlgPathsSig.Set("/*")
+							dg.err = ""
+							cf.bump()
+						})
 				})
-			}
+			})
 		})
 	}, func() {
-		if dg.err != "" {
-			resultLine(c, "circle-alert", k.Danger, dg.err)
-		}
-		if r := dg.result; r != nil {
-			resultLine(c, "circle-check", k.Success, locales.CloudfrontResult(r.ID, r.Status))
-		}
-		buttonRow(c, func() {
-			label := locales.CommonCancel()
-			if dg.result != nil {
-				label = locales.CommonClose()
-			}
-			if secondaryButton(c, label, false).Clicked() {
-				dg.open = false
-			}
-			if primaryButton(c, locales.CloudfrontInvalidate(), dg.busy || len(paths) == 0 || dg.result != nil).Clicked() {
-				a.cfSubmit()
-			}
+		ui.Show(func() bool { cf.track(); return dg.err != "" }, func() {
+			ui.Dynamic(func() {
+				cf.track()
+				resultLine("circle-alert", style.Palette.Danger, dg.err)
+			})
+		})
+		ui.Show(func() bool { cf.track(); return dg.result != nil }, func() {
+			ui.Dynamic(func() {
+				cf.track()
+				if r := dg.result; r != nil {
+					resultLine("circle-check", style.Palette.Success, locales.CloudfrontResult(r.ID, r.Status))
+				}
+			})
+		})
+		buttonRow(func() {
+			ui.Show(func() bool { cf.track(); return dg.result != nil }, func() {
+				secondaryButton(locales.CommonClose(), false).OnClick(func() {
+					dg.open = false
+					cf.dlgOpenSig.Set(false)
+					cf.bump()
+				})
+			}, func() {
+				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
+					dg.open = false
+					cf.dlgOpenSig.Set(false)
+					cf.bump()
+				})
+			})
+			primaryButton(locales.CloudfrontInvalidate(), false).
+				Disabled(func() bool {
+					cf.track()
+					return dg.busy || len(splitPaths(cf.dlgPathsSig.Get())) == 0 || dg.result != nil
+				}).
+				OnClick(func() {
+					a.cfSubmit()
+				})
 		})
 	})
 }
 
 // ---- view ---------------------------------------------------------------------------------------
 
-func (a *app) cfView(c *ui.Context) {
-	k := tk(c)
+func (a *app) cfView() {
 	cf := &a.tl.cf
+	cf.initSigs()
 	if !a.cfAvailable() {
-		emptyBlock(c, "cloud", locales.CloudfrontAwsOnly(), "", 0)
+		emptyBlock("cloud", locales.CloudfrontAwsOnly(), "", 0)
 		return
 	}
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Row(c).Height(48).Padding(0, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if ghostButton(c, icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), cf.load).Clicked() {
-				a.cfLoad()
+
+	selInit := false
+	ui.Watch(cf.selDistSig.Get, func(id, _ string) {
+		if !selInit {
+			selInit = true
+			return
+		}
+		cf.cursor = -1
+		for i, d := range cf.dists {
+			if d.ID == id {
+				cf.cursor = i
+				break
 			}
-			if cf.load {
-				ui.Spinner(c).Size(14, 14)
-			}
-			ui.Spacer(c)
-			d, ok := cf.selectedDist()
-			if ok {
+		}
+		a.cfSyncSelection()
+		cf.bump()
+	})
+
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Row().Style(style.Height(48), style.Padding(0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
+				Disabled(func() bool { cf.track(); return cf.load }).
+				OnClick(func() { a.cfLoad() })
+			ui.Show(func() bool { cf.track(); return cf.load }, func() {
+				ui.Spinner().Style(style.Width(14), style.Height(14))
+			})
+			ui.Spacer()
+			ui.Dynamic(func() {
+				cf.track()
+				d, ok := cf.selectedDist()
+				if !ok {
+					return
+				}
 				label := locales.CloudfrontDisable()
 				if !d.Enabled {
 					label = locales.CloudfrontEnable()
 				}
-				if ghostButton(c, icons.Get("power"), label, label, cf.load).Clicked() {
+				ghostButton(icons.Get("power"), label, label, cf.load).OnClick(func() {
 					a.cfConfirmToggle(d)
-				}
+				})
+			})
+			secondaryButton(locales.CloudfrontNew(), false).
+				Disabled(func() bool { cf.track(); _, ok := cf.selectedDist(); return !ok }).
+				OnClick(func() { a.cfOpenDialog("") })
+		})
+		hairline()
+		ui.DynamicOn(func() int {
+			cf.track()
+			switch {
+			case cf.err != "":
+				return 1
+			case cf.load && !cf.loaded:
+				return 2
+			case len(cf.dists) == 0:
+				return 3
+			default:
+				return 4
 			}
-			if secondaryButton(c, locales.CloudfrontNew(), !ok).Clicked() {
-				a.cfOpenDialog("")
+		}, func(state int) {
+			switch state {
+			case 1:
+				errorBanner(nil, func() string { cf.track(); return locales.CloudfrontListFailed(cf.err) }, false, a.cfLoad)
+			case 2:
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+					ui.Spinner().Style(style.Width(22), style.Height(22))
+					mutedText(locales.CloudfrontLoading())
+				})
+			case 3:
+				emptyBlock("cloud", locales.CloudfrontNone(), "", 0)
+			default:
+				toolTable(cf.distsSig, func(d cloud.Distribution) string { return d.ID }, distColumns(), func(d cloud.Distribution, col int) {
+					switch col {
+					case 0:
+						mono(ui.Text(d.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
+					case 1:
+						ui.Text(d.DomainName).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0))
+					case 2:
+						secondaryCell(strings.Join(d.Aliases, ", "), len(d.Aliases) > 0, style.Start)
+					case 3:
+						secondaryCell(d.Status, true, style.Start)
+					case 4:
+						en := locales.CommonEnabled()
+						if !d.Enabled {
+							en = locales.CommonDisabled()
+						}
+						secondaryCell(en, true, style.Start)
+					}
+				}).Select(cf.selDistSig).RowLabel(func(d cloud.Distribution) string { return d.ID }).Label(locales.CloudfrontDistributions())
+				hairline()
+				a.cfInvalidations()
 			}
 		})
-		hairline(c)
-		switch {
-		case cf.err != "":
-			errorBanner(c, nil, locales.CloudfrontListFailed(cf.err), false, a.cfLoad)
-		case cf.load && !cf.loaded:
-			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Spinner(c).Size(22, 22)
-				mutedText(c, locales.CloudfrontLoading())
-			})
-		case len(cf.dists) == 0:
-			emptyBlock(c, "cloud", locales.CloudfrontNone(), "", 0)
-		default:
-			ds := cf.dists
-			cf.list.Key = func(i int) any { return ds[i].ID }
-			cf.list.Label = func(i int) string { return ds[i].ID }
-			cf.list.Selected = &cf.cursor
-			toolTable(c, &cf.list, distColumns(), len(ds), func(row, col int) {
-				d := &ds[row]
-				switch col {
-				case 0:
-					mono(ui.Text(c, d.ID).FontSize(sizeSecondary).TextColor(k.Text).SingleLine())
-				case 1:
-					ui.Text(c, d.DomainName).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0)
-				case 2:
-					secondaryCell(c, strings.Join(d.Aliases, ", "), len(d.Aliases) > 0, ui.Start)
-				case 3:
-					secondaryCell(c, d.Status, true, ui.Start)
-				case 4:
-					en := locales.CommonEnabled()
-					if !d.Enabled {
-						en = locales.CommonDisabled()
-					}
-					secondaryCell(c, en, true, ui.Start)
-				}
-			}).Grow(1).MinHeight(0).Label(locales.CloudfrontDistributions())
-			a.cfSyncSelection()
-			hairline(c)
-			a.cfInvalidations(c)
-		}
 	})
 }
 
@@ -524,46 +664,58 @@ func (a *app) cfConfirmToggle(d cloud.Distribution) {
 			})
 		},
 	}
+	a.setConfirmOpen(true)
 }
 
-func (a *app) cfInvalidations(c *ui.Context) {
-	k := tk(c)
+func (a *app) cfInvalidations() {
 	cf := &a.tl.cf
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Row(c).Height(40).Padding(0, 16, 0, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			labelHelp(c, locales.CloudfrontInvalidationsHelp(), func() ui.Element { return sectionLabel(c, locales.CloudfrontSectionInvalidations()) })
-			if cf.invFor != "" {
-				mono(ui.Text(c, cf.invFor).FontSize(sizeLabel).TextColor(k.TextMuted))
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Row().Style(style.Height(40), style.Padding(0, 16, 0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			labelHelp(locales.CloudfrontInvalidationsHelp(), func() ui.Element { return sectionLabel(locales.CloudfrontSectionInvalidations()) })
+			ui.Show(func() bool { cf.track(); return cf.invFor != "" }, func() {
+				mono(ui.Text(func() string { cf.track(); return cf.invFor }).Style(style.FontSize(sizeLabel), style.TextColor(style.Palette.TextMuted)))
+			})
+			ui.Show(func() bool { cf.track(); return cf.invLoad }, func() {
+				ui.Spinner().Style(style.Width(12), style.Height(12))
+			})
+			ui.Spacer()
+			ghostButton(icons.Get("refresh-cw"), "", locales.CloudfrontRefreshInvs(), false).
+				Disabled(func() bool { cf.track(); return cf.invFor == "" || cf.invLoad }).
+				Label(locales.CloudfrontRefreshInvs()).
+				OnClick(func() { a.cfLoadInvs(false) })
+		})
+		ui.DynamicOn(func() int {
+			cf.track()
+			switch {
+			case cf.invFor == "":
+				return 1
+			case cf.invErr != "":
+				return 2
+			case len(cf.invs) == 0 && !cf.invLoad:
+				return 3
+			default:
+				return 4
 			}
-			if cf.invLoad {
-				ui.Spinner(c).Size(12, 12)
-			}
-			ui.Spacer(c)
-			if ghostButton(c, icons.Get("refresh-cw"), "", locales.CloudfrontRefreshInvs(), cf.invFor == "" || cf.invLoad).Label(locales.CloudfrontRefreshInvs()).Clicked() {
-				a.cfLoadInvs(false)
+		}, func(state int) {
+			switch state {
+			case 1:
+				emptyBlock("cloud", locales.CloudfrontSelect(), "", 0)
+			case 2:
+				errorBanner([]float32{0, 12, 12, 12}, func() string { cf.track(); return locales.CloudfrontInvListFailed(cf.invErr) }, false, func() { a.cfLoadInvs(false) })
+			case 3:
+				emptyBlock("history", locales.CloudfrontNoInvs(), "", 0)
+			default:
+				toolTable(cf.invsSig, func(v cloud.Invalidation) string { return v.ID }, invColumns(), func(v cloud.Invalidation, col int) {
+					switch col {
+					case 0:
+						mono(ui.Text(v.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
+					case 1:
+						secondaryCell(v.Status, true, style.Start)
+					case 2:
+						secondaryCell(formatTime(v.CreateTime), !v.CreateTime.IsZero(), style.Start)
+					}
+				}).Label(locales.CloudfrontInvalidationsLabel())
 			}
 		})
-		switch {
-		case cf.invFor == "":
-			emptyBlock(c, "cloud", locales.CloudfrontSelect(), "", 0)
-		case cf.invErr != "":
-			errorBanner(c, []float32{0, 12, 12, 12}, locales.CloudfrontInvListFailed(cf.invErr), false, func() { a.cfLoadInvs(false) })
-		case len(cf.invs) == 0 && !cf.invLoad:
-			emptyBlock(c, "history", locales.CloudfrontNoInvs(), "", 0)
-		default:
-			invs := cf.invs
-			cf.invList.Key = func(i int) any { return invs[i].ID }
-			toolTable(c, &cf.invList, invColumns(), len(invs), func(row, col int) {
-				v := &invs[row]
-				switch col {
-				case 0:
-					mono(ui.Text(c, v.ID).FontSize(sizeSecondary).TextColor(k.Text).SingleLine())
-				case 1:
-					secondaryCell(c, v.Status, true, ui.Start)
-				case 2:
-					secondaryCell(c, formatTime(v.CreateTime), !v.CreateTime.IsZero(), ui.Start)
-				}
-			}).Grow(1).MinHeight(0).Label(locales.CloudfrontInvalidationsLabel())
-		}
 	})
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/DejavuMoe/Pail/internal/rules"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,7 +22,7 @@ import (
 type ruleKV struct{ k, v string }
 
 // ruleForm holds the text of the chosen rule's fields. It is turned back into
-// a rule after every frame, so that the draft list is always current.
+// a rule whenever fields change, so that the draft list is always current.
 type ruleForm struct {
 	name, bucket, key string
 	headers, meta     []ruleKV
@@ -40,6 +41,87 @@ type rulesState struct {
 	err          string
 	testBucket   string
 	testKey      string
+
+	// Reactive signals for MyGo 1.0 views.
+	rev           *ui.Signal[uint64]
+	formGen       *ui.Signal[uint64]
+	headersGen    *ui.Signal[uint64]
+	metaGen       *ui.Signal[uint64]
+	nameSig       *ui.Signal[string]
+	bucketSig     *ui.Signal[string]
+	keySig        *ui.Signal[string]
+	classSig      *ui.Signal[string]
+	otherClassSig *ui.Signal[string]
+	encSig        *ui.Signal[string]
+	kmsSig        *ui.Signal[string]
+	keyRefSig     *ui.Signal[string]
+	compSig       *ui.Signal[string]
+	levelSig      *ui.Signal[string]
+	pwRefSig      *ui.Signal[string]
+	testBucketSig *ui.Signal[string]
+	testKeySig    *ui.Signal[string]
+}
+
+func (rs *rulesState) initSigs() {
+	if rs.rev == nil {
+		rs.rev = revSig()
+	}
+	if rs.formGen == nil {
+		rs.formGen = revSig()
+	}
+	if rs.headersGen == nil {
+		rs.headersGen = revSig()
+	}
+	if rs.metaGen == nil {
+		rs.metaGen = revSig()
+	}
+	f := &rs.form
+	ensureSig(&rs.nameSig, f.name)
+	ensureSig(&rs.bucketSig, f.bucket)
+	ensureSig(&rs.keySig, f.key)
+	ensureSig(&rs.classSig, f.class)
+	ensureSig(&rs.otherClassSig, f.otherClass)
+	ensureSig(&rs.encSig, f.enc)
+	ensureSig(&rs.kmsSig, f.kms)
+	ensureSig(&rs.keyRefSig, f.keyRef)
+	ensureSig(&rs.compSig, f.comp)
+	ensureSig(&rs.levelSig, f.level)
+	ensureSig(&rs.pwRefSig, f.pwRef)
+	ensureSig(&rs.testBucketSig, rs.testBucket)
+	ensureSig(&rs.testKeySig, rs.testKey)
+}
+
+func (rs *rulesState) syncFormSigs() {
+	if rs.sel >= 0 && rs.sel < len(rs.draft) {
+		rs.draft[rs.sel] = rs.form.rule(rs.draft[rs.sel].Disabled)
+	}
+	rs.syncFormSigsOnly()
+}
+
+func (rs *rulesState) syncFormSigsOnly() {
+	f := &rs.form
+	setSig(&rs.nameSig, f.name)
+	setSig(&rs.bucketSig, f.bucket)
+	setSig(&rs.keySig, f.key)
+	setSig(&rs.classSig, f.class)
+	setSig(&rs.otherClassSig, f.otherClass)
+	setSig(&rs.encSig, f.enc)
+	setSig(&rs.kmsSig, f.kms)
+	setSig(&rs.keyRefSig, f.keyRef)
+	setSig(&rs.compSig, f.comp)
+	setSig(&rs.levelSig, f.level)
+	setSig(&rs.pwRefSig, f.pwRef)
+	bumpRev(rs.formGen)
+}
+
+func (rs *rulesState) track() {
+	if rs.rev != nil {
+		rs.rev.Get()
+	}
+}
+
+func (rs *rulesState) bump() {
+	bumpRev(rs.rev)
 }
 
 var headerNames = []string{"Cache-Control", "Content-Disposition", "Content-Encoding", "Content-Language", "Content-Type", "Expires"}
@@ -301,15 +383,18 @@ func (a *app) rulesEnter() {
 	if rs.saved != nil || len(rs.draft) > 0 {
 		a.rulesCommit()
 		if rs.dirty() {
+			rs.initSigs()
 			return // unsaved rules wait where the user left them
 		}
 	}
-	*rs = rulesState{saved: a.svc.UploadRules()}
+	*rs = rulesState{saved: a.svc.UploadRules(), sel: -1}
 	rs.draft = cloneRuleList(rs.saved)
-	rs.sel = -1
 	if len(rs.draft) > 0 {
-		a.rulesSelect(0)
+		rs.sel = 0
+		rs.form = formFromRule(rs.draft[0])
 	}
+	// Create fresh signals on enter (zero OwnedWrites if called during toolView mount).
+	rs.initSigs()
 }
 
 func (a *app) rulesSelect(i int) {
@@ -319,6 +404,8 @@ func (a *app) rulesSelect(i int) {
 	if i >= 0 && i < len(rs.draft) {
 		rs.form = formFromRule(rs.draft[i])
 	}
+	rs.syncFormSigsOnly()
+	rs.bump()
 }
 
 // rulesCommit copies the form into the chosen rule of the draft.
@@ -368,6 +455,7 @@ func (a *app) rulesMove(d int) {
 	}
 	rs.draft[rs.sel], rs.draft[j] = rs.draft[j], rs.draft[rs.sel]
 	rs.sel = j
+	rs.bump()
 }
 
 func (a *app) rulesRevert() {
@@ -387,15 +475,18 @@ func (a *app) rulesSave() {
 	a.rulesCommit()
 	list := cloneRuleList(rs.draft)
 	rs.saving, rs.err = true, ""
+	rs.bump()
 	a.bg(func() func() {
 		err := a.svc.SaveUploadRules(list)
 		return func() {
 			rs.saving = false
 			if err != nil {
 				rs.err = humanError(err)
+				rs.bump()
 				return
 			}
 			rs.saved = a.svc.UploadRules()
+			rs.bump()
 			a.toast(locales.RulesSaved())
 		}
 	})
@@ -403,94 +494,109 @@ func (a *app) rulesSave() {
 
 // ---- view -------------------------------------------------------------------------------------
 
-func (a *app) rulesView(c *ui.Context) {
+func (a *app) rulesView() {
 	rs := &a.tl.rules
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		if len(rs.draft) == 0 {
+	rs.initSigs()
+	emptyMemo := ui.NewMemo(func() bool {
+		rs.track()
+		return len(rs.draft) == 0
+	})
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Show(emptyMemo, func() {
 			// No list and no editor: one empty state over the whole body.
-			emptyAction(c, "list-filter", locales.RulesNoRules(), locales.RulesNoRulesSub(), locales.RulesAddRule(), a.rulesAdd)
-			a.rulesFooter(c, false)
-		} else {
-			ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-				a.rulesList(c)
-				a.ruleEditor(c)
+			emptyAction("list-filter", locales.RulesNoRules(), locales.RulesNoRulesSub(), locales.RulesAddRule(), a.rulesAdd)
+			a.rulesFooter(false)
+		}, func() {
+			ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+				a.rulesList()
+				a.ruleEditor()
 			})
-		}
-		a.rulesTestStrip(c)
+		})
+		a.rulesTestStrip()
 	})
 }
 
-func (a *app) rulesList(c *ui.Context) {
-	k := tk(c)
+func (a *app) rulesList() {
 	rs := &a.tl.rules
-	toolPane(c, "rules-pane", 300, func() {
-		paneBar(c, "rules-bar", func() {
-			if paneCreate(c, locales.RulesAddRule(), locales.RulesAddRule()).Clicked() {
+	toolPane("rules-pane", 300, func() {
+		paneBar("rules-bar", func() {
+			paneCreate(locales.RulesAddRule(), locales.RulesAddRule()).OnClick(func() {
 				a.rulesAdd()
-			}
-			has := rs.sel >= 0 && rs.sel < len(rs.draft)
-			if paneIcon(c, "copy", locales.RulesDuplicateRule(), locales.RulesDuplicateRule(), !has).Clicked() {
-				a.rulesDuplicate()
-			}
-			if paneIcon(c, "trash-2", locales.RulesDeleteRule(), locales.RulesDeleteRule(), !has).Clicked() {
-				a.rulesDelete()
-			}
-			ui.Spacer(c)
-			helpIcon(c, locales.RulesOrderHelp())
-			if paneIcon(c, "arrow-up", locales.RulesMoveRuleUp(), locales.RulesMoveUp(), !has || rs.sel == 0).Clicked() {
-				a.rulesMove(-1)
-			}
-			if paneIcon(c, "arrow-down", locales.RulesMoveRuleDown(), locales.RulesMoveDown(), !has || rs.sel == len(rs.draft)-1).Clicked() {
-				a.rulesMove(1)
-			}
+			})
+			has := func() bool { rs.track(); return rs.sel >= 0 && rs.sel < len(rs.draft) }
+			paneIcon("copy", locales.RulesDuplicateRule(), locales.RulesDuplicateRule(), false).
+				Disabled(func() bool { return !has() }).
+				OnClick(func() { a.rulesDuplicate() })
+			paneIcon("trash-2", locales.RulesDeleteRule(), locales.RulesDeleteRule(), false).
+				Disabled(func() bool { return !has() }).
+				OnClick(func() { a.rulesDelete() })
+			ui.Spacer()
+			helpIcon(locales.RulesOrderHelp())
+			paneIcon("arrow-up", locales.RulesMoveRuleUp(), locales.RulesMoveUp(), false).
+				Disabled(func() bool { return !has() || rs.sel == 0 }).
+				OnClick(func() { a.rulesMove(-1) })
+			paneIcon("arrow-down", locales.RulesMoveRuleDown(), locales.RulesMoveDown(), false).
+				Disabled(func() bool { return !has() || rs.sel == len(rs.draft)-1 }).
+				OnClick(func() { a.rulesMove(1) })
 		})
-		toolListScroll(c, func() {
-			for i := range rs.draft {
-				r := rs.draft[i]
-				row := toolListRow(c, "rule:"+strconv.Itoa(i), i == rs.sel)
-				row.Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						name := r.Name
-						if strings.TrimSpace(name) == "" {
-							name = locales.RulesUntitled()
-						}
-						col := k.Text
-						if r.Disabled {
-							col = k.TextMuted
-						}
-						ui.Text(c, name).FontSize(sizeBody).FontWeight(500).TextColor(col).SingleLine()
-						mono(ui.Text(c, maskText(r)).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine())
-						ui.Text(c, ruleSummary(r)).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine()
+		toolListScroll(func() {
+			ui.Dynamic(func() {
+				rs.track()
+				for i := range rs.draft {
+					idx := i
+					r := rs.draft[idx]
+					row := toolListRow("rule:"+strconv.Itoa(idx), idx == rs.sel)
+					row.Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							name := r.Name
+							if strings.TrimSpace(name) == "" {
+								name = locales.RulesUntitled()
+							}
+							col := style.Palette.Text
+							if r.Disabled {
+								col = style.Palette.TextMuted
+							}
+							ui.Text(name).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(col), style.SingleLine(true))
+							mono(ui.Text(maskText(r)).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)))
+							ui.Text(ruleSummary(r)).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+						})
+						onSig := ui.NewSignal(!r.Disabled)
+						switchControl(onSig, locales.RulesEnableRule(r.Name)).OnChange(func() {
+							rs.draft[idx].Disabled = !onSig.Peek()
+							rs.bump()
+						})
 					})
-					on := !r.Disabled
-					if switchControl(c, &on, locales.RulesEnableRule(r.Name)).Changed() {
-						rs.draft[i].Disabled = !on
-					}
-				})
-				if row.Clicked() && i != rs.sel {
-					a.rulesSelect(i)
+					row.OnClick(func() {
+						if idx != rs.sel {
+							a.rulesSelect(idx)
+						}
+					})
 				}
-			}
+			})
 		})
 	})
 }
 
-func (a *app) ruleEditor(c *ui.Context) {
+func (a *app) ruleEditor() {
 	rs := &a.tl.rules
-	f := &rs.form
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		if rs.sel < 0 || rs.sel >= len(rs.draft) {
-			emptyBlock(c, "list-filter", locales.RulesNoneSelected(), "", 0)
-			a.rulesFooter(c, false)
-			return
-		}
-		paneScroll(c, func() {
-			ui.Column(c).MaxWidth(640).AlignSelf(ui.Start).Padding(20, 24, 24, 24).Gap(16).Children(func() {
-				a.ruleFields(c, f)
+	noSel := ui.NewMemo(func() bool {
+		rs.track()
+		return rs.sel < 0 || rs.sel >= len(rs.draft)
+	})
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		ui.Show(noSel, func() {
+			emptyBlock("list-filter", locales.RulesNoneSelected(), "", 0)
+			a.rulesFooter(false)
+		}, func() {
+			paneScroll(func() {
+				ui.Column().Style(style.MaxWidth(640), style.AlignSelf(style.Start), style.Padding(20, 24, 24, 24), style.Gap(16)).Children(func() {
+					ui.DynamicOn(rs.formGen.Get, func(_ uint64) {
+						a.ruleFields(&rs.form)
+					})
+				})
 			})
+			a.rulesFooter(true)
 		})
-		a.rulesCommit()
-		a.rulesFooter(c, true)
 	})
 }
 
@@ -499,134 +605,214 @@ func (a *app) ruleEditor(c *ui.Context) {
 // Revert and Save. With no rule chosen there is nothing to manage, so the strip
 // is left out unless the draft holds changes that still need saving (a rule
 // switched off in the list, or the last rule deleted) or an error to show.
-func (a *app) rulesFooter(c *ui.Context, editing bool) {
-	k := tk(c)
+func (a *app) rulesFooter(editing bool) {
 	rs := &a.tl.rules
-	dirty := rs.dirty()
-	if !editing && !dirty && rs.err == "" {
-		return
-	}
-	footerBar(c, "rules-foot", func() {
-		if editing && secondaryButton(c, locales.RulesManageSecrets(), false).Clicked() {
-			a.openSecrets()
-		}
-		ui.Spacer(c)
-		msg := rs.err
-		if msg == "" {
-			msg = rs.problem()
-		}
-		if msg != "" {
-			ui.Row(c).Shrink(1).MinWidth(0).MaxWidth(420).Children(func() {
-				resultLine(c, "circle-alert", k.Danger, msg)
+	shown := ui.NewMemo(func() bool {
+		rs.track()
+		return editing || rs.dirty() || rs.err != ""
+	})
+	ui.Show(shown, func() {
+		footerBar("rules-foot", func() {
+			if editing {
+				secondaryButton(locales.RulesManageSecrets(), false).OnClick(func() {
+					a.openSecrets()
+				})
+			}
+			ui.Spacer()
+			msgFn := func() string {
+				rs.track()
+				if rs.err != "" {
+					return rs.err
+				}
+				return rs.problem()
+			}
+			ui.Show(func() bool { return msgFn() != "" }, func() {
+				ui.Row().Style(style.Shrink(1), style.MinWidth(0), style.MaxWidth(420)).Children(func() {
+					ui.Dynamic(func() {
+						resultLine("circle-alert", style.Palette.Danger, msgFn())
+					})
+				})
 			})
-		}
-		if dirty && ghostButton(c, nil, locales.CommonRevert(), locales.RulesDiscardTip(), rs.saving).Clicked() {
-			a.rulesRevert()
-		}
-		if primaryButton(c, locales.CommonSave(), !dirty || rs.saving).Clicked() {
-			a.rulesSave()
-		}
+			ui.Show(func() bool { rs.track(); return rs.dirty() }, func() {
+				ghostButton(nil, locales.CommonRevert(), locales.RulesDiscardTip(), false).
+					Disabled(func() bool { rs.track(); return rs.saving }).
+					OnClick(func() { a.rulesRevert() })
+			})
+			primaryButton(locales.CommonSave(), false).
+				Disabled(func() bool { rs.track(); return !rs.dirty() || rs.saving }).
+				OnClick(func() { a.rulesSave() })
+		})
 	})
 }
 
 // ruleSection is formSection with an optional "?" after the title.
-func ruleSection(c *ui.Context, title, help string) {
-	ui.Column(c.Key("fsec:"+title)).Gap(6).Margin(4, 0, 0, 0).Children(func() {
-		labelHelp(c, help, func() ui.Element { return sectionLabel(c, title) })
-		hairline(c)
+func ruleSection(title, help string) {
+	ui.Column().Key("fsec:"+title).Style(style.Gap(6), style.Margin(4, 0, 0, 0)).Children(func() {
+		labelHelp(help, func() ui.Element { return sectionLabel(title) })
+		hairline()
 	})
 }
 
-func (a *app) ruleFields(c *ui.Context, f *ruleForm) {
-	formField(c, locales.CommonName(), "", func() { inputBox(c, &f.name, locales.CommonName(), "", inputOpts{}) })
-	ui.Row(c).Gap(12).Children(func() {
-		cell(c, "bm", func() {
-			formFieldHelp(c, locales.RulesBucketMask(), locales.RulesBucketMaskHelp(), "", func() {
-				inputBox(c, &f.bucket, locales.RulesBucketMask(), locales.RulesBucketMaskPh(), inputOpts{mono: true})
-			})
-		})
-		cell(c, "km", func() {
-			formFieldHelp(c, locales.RulesKeyMask(), locales.RulesKeyMaskHelp(), "", func() {
-				inputBox(c, &f.key, locales.RulesKeyMask(), locales.RulesKeyMaskPh(), inputOpts{mono: true})
-			})
-		})
-	})
-
-	ruleSection(c, locales.RulesSectionHeaders(), locales.RulesHeadersHelp())
-	ruleKVRows(c, &f.headers, "hrow:", locales.RulesHeaderValue, locales.RulesRemoveHeader(), func(n string, h *ruleKV) {
-		selectBox(c, locales.RulesHeaderName(n), &h.k, headerChoices, 200)
-	})
-	ui.Row(c.Key("hadd")).Children(func() {
-		if ghostButton(c, icons.Get("plus"), locales.RulesAddHeader(), locales.RulesAddHeaderTip(), len(f.headers) >= len(headerNames)).Clicked() {
-			f.headers = append(f.headers, ruleKV{k: nextHeader(f.headers)})
-		}
-	})
-
-	ruleSection(c, locales.RulesSectionMetadata(), locales.RulesMetadataHelp())
-	ruleKVRows(c, &f.meta, "mrow:", locales.RulesMetadataValue, locales.RulesRemoveMetadata(), func(n string, m *ruleKV) {
-		ui.Box(c).Width(200).Shrink(0).Children(func() {
-			inputBox(c, &m.k, locales.RulesMetadataKey(n), locales.CommonKey(), inputOpts{mono: true})
-		})
-	})
-	ui.Row(c.Key("madd")).Children(func() {
-		if ghostButton(c, icons.Get("plus"), locales.RulesAddMetadata(), locales.RulesAddMetadataTip(), false).Clicked() {
-			f.meta = append(f.meta, ruleKV{})
-		}
-	})
-
-	ruleSection(c, locales.RulesSectionStorage(), "")
-	classErr := ""
-	if f.class == customClass && strings.TrimSpace(f.otherClass) != "" && !classNameRe.MatchString(f.storageClass()) {
-		classErr = locales.RewriteClassInvalid()
+func (a *app) ruleFields(f *ruleForm) {
+	rs := &a.tl.rules
+	commit := func() {
+		a.rulesCommit()
+		rs.bump()
 	}
-	formFieldHelp(c, locales.RulesStorageClass(), locales.RulesStorageClassHelp(), classErr, func() {
-		selectNone(c, locales.RulesStorageClass(), &f.class, storageClassChoices(), 240)
-		if f.class == customClass {
-			inputBox(c, &f.otherClass, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{mono: true, invalid: classErr != ""})
+
+	formField(locales.CommonName(), "", func() {
+		inputBox(rs.nameSig, locales.CommonName(), "", inputOpts{}).OnChange(func() {
+			f.name = rs.nameSig.Peek()
+			commit()
+		})
+	})
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		cell("bm", func() {
+			formFieldHelp(locales.RulesBucketMask(), locales.RulesBucketMaskHelp(), "", func() {
+				inputBox(rs.bucketSig, locales.RulesBucketMask(), locales.RulesBucketMaskPh(), inputOpts{mono: true}).OnChange(func() {
+					f.bucket = rs.bucketSig.Peek()
+					commit()
+				})
+			})
+		})
+		cell("km", func() {
+			formFieldHelp(locales.RulesKeyMask(), locales.RulesKeyMaskHelp(), "", func() {
+				inputBox(rs.keySig, locales.RulesKeyMask(), locales.RulesKeyMaskPh(), inputOpts{mono: true}).OnChange(func() {
+					f.key = rs.keySig.Peek()
+					commit()
+				})
+			})
+		})
+	})
+
+	ruleSection(locales.RulesSectionHeaders(), locales.RulesHeadersHelp())
+	a.ruleKVRows(&f.headers, rs.headersGen, "hrow:", locales.RulesHeaderValue, locales.RulesRemoveHeader(), func(n string, h *ruleKV, kSig *ui.Signal[string], onEdit func()) {
+		selectBox(locales.RulesHeaderName(n), kSig, headerChoices, 200).OnChange(func() {
+			h.k = kSig.Peek()
+			onEdit()
+		})
+	})
+	ui.Row().Key("hadd").Children(func() {
+		ghostButton(icons.Get("plus"), locales.RulesAddHeader(), locales.RulesAddHeaderTip(), false).
+			Disabled(func() bool { rs.headersGen.Get(); return len(f.headers) >= len(headerNames) }).
+			OnClick(func() {
+				f.headers = append(f.headers, ruleKV{k: nextHeader(f.headers)})
+				bumpRev(rs.headersGen)
+				commit()
+			})
+	})
+
+	ruleSection(locales.RulesSectionMetadata(), locales.RulesMetadataHelp())
+	a.ruleKVRows(&f.meta, rs.metaGen, "mrow:", locales.RulesMetadataValue, locales.RulesRemoveMetadata(), func(n string, m *ruleKV, kSig *ui.Signal[string], onEdit func()) {
+		ui.Box().Style(style.Width(200), style.NoShrink(true)).Children(func() {
+			inputBox(kSig, locales.RulesMetadataKey(n), locales.CommonKey(), inputOpts{mono: true}).OnChange(func() {
+				m.k = kSig.Peek()
+				onEdit()
+			})
+		})
+	})
+	ui.Row().Key("madd").Children(func() {
+		ghostButton(icons.Get("plus"), locales.RulesAddMetadata(), locales.RulesAddMetadataTip(), false).OnClick(func() {
+			f.meta = append(f.meta, ruleKV{})
+			bumpRev(rs.metaGen)
+			commit()
+		})
+	})
+
+	ruleSection(locales.RulesSectionStorage(), "")
+	classErrFn := func() string {
+		cls := rs.classSig.Get()
+		other := rs.otherClassSig.Get()
+		if cls == customClass && strings.TrimSpace(other) != "" && !classNameRe.MatchString(strings.ToUpper(strings.TrimSpace(other))) {
+			return locales.RewriteClassInvalid()
 		}
-	})
-
-	ruleSection(c, locales.RulesSectionEncryption(), "")
-	ui.Row(c).Gap(12).Children(func() {
-		cell(c, "enc", func() {
-			formFieldHelp(c, locales.RulesEncryption(), locales.RulesEncryptionHelp(), "", func() {
-				selectNone(c, locales.RulesEncryption(), &f.enc, encChoices(), 0)
-			})
+		return ""
+	}
+	formFieldHelp(locales.RulesStorageClass(), locales.RulesStorageClassHelp(), classErrFn, func() {
+		selectNone(locales.RulesStorageClass(), rs.classSig, storageClassChoices(), 240).OnChange(func() {
+			f.class = rs.classSig.Peek()
+			commit()
 		})
-		cell(c, "enc2", func() {
-			switch f.enc {
-			case "aws:kms":
-				formFieldHelp(c, locales.RulesKmsKeyId(), locales.RulesKmsKeyIdHelp(), "", func() {
-					inputBox(c, &f.kms, locales.RulesKmsKeyId(), locales.RulesKmsKeyIdPh(), inputOpts{mono: true})
-				})
-			case "SSE-C":
-				formFieldHelp(c, locales.RulesKeyRef(), locales.RulesKeyRefHelp(), "", func() {
-					selectNone(c, locales.RulesSseCKeyRef(), &f.keyRef, a.refChoices(locales.CommonChoose(), f.keyRef), 0)
-				})
-			}
+		ui.Show(func() bool { return rs.classSig.Get() == customClass }, func() {
+			inputBox(rs.otherClassSig, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{
+				mono:      true,
+				invalidFn: func() bool { return classErrFn() != "" },
+			}).OnChange(func() {
+				f.otherClass = rs.otherClassSig.Peek()
+				commit()
+			})
 		})
 	})
 
-	ruleSection(c, locales.RulesSectionCompression(), "")
-	ui.Row(c).Gap(12).Children(func() {
-		cell(c, "cmp", func() {
-			formFieldHelp(c, locales.RulesCompression(), locales.RulesCompressionHelp(), "", func() {
-				selectNone(c, locales.RulesCompression(), &f.comp, compChoices(), 0)
+	ruleSection(locales.RulesSectionEncryption(), "")
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		cell("enc", func() {
+			formFieldHelp(locales.RulesEncryption(), locales.RulesEncryptionHelp(), "", func() {
+				selectNone(locales.RulesEncryption(), rs.encSig, encChoices(), 0).OnChange(func() {
+					f.enc = rs.encSig.Peek()
+					commit()
+				})
 			})
 		})
-		cell(c, "cmp2", func() {
-			if f.comp != "" {
-				formFieldHelp(c, locales.RulesLevel(), locales.RulesLevelHelp(), "", func() {
-					selectBox(c, locales.RulesCompressionLevel(), &f.level, levelChoices(), 0)
-				})
-			}
+		cell("enc2", func() {
+			ui.DynamicOn(rs.encSig.Get, func(enc string) {
+				switch enc {
+				case "aws:kms":
+					formFieldHelp(locales.RulesKmsKeyId(), locales.RulesKmsKeyIdHelp(), "", func() {
+						inputBox(rs.kmsSig, locales.RulesKmsKeyId(), locales.RulesKmsKeyIdPh(), inputOpts{mono: true}).OnChange(func() {
+							f.kms = rs.kmsSig.Peek()
+							commit()
+						})
+					})
+				case "SSE-C":
+					formFieldHelp(locales.RulesKeyRef(), locales.RulesKeyRefHelp(), "", func() {
+						ui.Dynamic(func() {
+							a.dlgRev.Get()
+							a.toolRev.Get()
+							selectNone(locales.RulesSseCKeyRef(), rs.keyRefSig, a.refChoices(locales.CommonChoose(), rs.keyRefSig.Peek()), 0).OnChange(func() {
+								f.keyRef = rs.keyRefSig.Peek()
+								commit()
+							})
+						})
+					})
+				}
+			})
 		})
-		cell(c, "cmp3", func() {
-			if f.comp == "zipaes" {
-				formFieldHelp(c, locales.RulesPassword(), locales.RulesPasswordHelp(), "", func() {
-					selectNone(c, locales.RulesZipPasswordRef(), &f.pwRef, a.refChoices(locales.CommonChoose(), f.pwRef), 0)
+	})
+
+	ruleSection(locales.RulesSectionCompression(), "")
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		cell("cmp", func() {
+			formFieldHelp(locales.RulesCompression(), locales.RulesCompressionHelp(), "", func() {
+				selectNone(locales.RulesCompression(), rs.compSig, compChoices(), 0).OnChange(func() {
+					f.comp = rs.compSig.Peek()
+					commit()
 				})
-			}
+			})
+		})
+		cell("cmp2", func() {
+			ui.Show(func() bool { return rs.compSig.Get() != "" }, func() {
+				formFieldHelp(locales.RulesLevel(), locales.RulesLevelHelp(), "", func() {
+					selectBox(locales.RulesCompressionLevel(), rs.levelSig, levelChoices(), 0).OnChange(func() {
+						f.level = rs.levelSig.Peek()
+						commit()
+					})
+				})
+			})
+		})
+		cell("cmp3", func() {
+			ui.Show(func() bool { return rs.compSig.Get() == "zipaes" }, func() {
+				formFieldHelp(locales.RulesPassword(), locales.RulesPasswordHelp(), "", func() {
+					ui.Dynamic(func() {
+						a.dlgRev.Get()
+						a.toolRev.Get()
+						selectNone(locales.RulesZipPasswordRef(), rs.pwRefSig, a.refChoices(locales.CommonChoose(), rs.pwRefSig.Peek()), 0).OnChange(func() {
+							f.pwRef = rs.pwRefSig.Peek()
+							commit()
+						})
+					})
+				})
+			})
 		})
 	})
 }
@@ -635,23 +821,42 @@ func (a *app) ruleFields(c *ui.Context, f *ruleForm) {
 // the one whose x was clicked. Each row is keyed prefix+index: name draws the
 // name control for the row numbered n (from 1), then comes a value box that
 // takes the rest (valueLabel(n) names it) and the remove button.
-func ruleKVRows(c *ui.Context, rows *[]ruleKV, prefix string, valueLabel func(string) string, removeLabel string, name func(n string, r *ruleKV)) {
-	del := -1
-	for i := range *rows {
-		r, n := &(*rows)[i], strconv.Itoa(i+1)
-		ui.Row(c.Key(prefix + strconv.Itoa(i))).Gap(8).AlignItems(ui.Center).Children(func() {
-			name(n, r)
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				inputBox(c, &r.v, valueLabel(n), locales.CommonValue(), inputOpts{mono: true})
+func (a *app) ruleKVRows(
+	rows *[]ruleKV,
+	gen *ui.Signal[uint64],
+	prefix string,
+	valueLabel func(string) string,
+	removeLabel string,
+	name func(n string, r *ruleKV, kSig *ui.Signal[string], onEdit func()),
+) {
+	rs := &a.tl.rules
+	onEdit := func() {
+		a.rulesCommit()
+		rs.bump()
+	}
+	ui.DynamicOn(gen.Get, func(_ uint64) {
+		for i := range *rows {
+			idx := i
+			r := &(*rows)[idx]
+			n := strconv.Itoa(idx + 1)
+			kSig := ui.NewSignal(r.k)
+			vSig := ui.NewSignal(r.v)
+			ui.Row().Key(prefix+strconv.Itoa(idx)).Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				name(n, r, kSig, onEdit)
+				ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+					inputBox(vSig, valueLabel(n), locales.CommonValue(), inputOpts{mono: true}).OnChange(func() {
+						(*rows)[idx].v = vSig.Peek()
+						onEdit()
+					})
+				})
+				iconButton(icons.Get("x"), removeLabel).OnClick(func() {
+					*rows = slices.Delete(*rows, idx, idx+1)
+					bumpRev(gen)
+					onEdit()
+				})
 			})
-			if iconButton(c, icons.Get("x"), removeLabel).Clicked() {
-				del = i
-			}
-		})
-	}
-	if del >= 0 {
-		*rows = slices.Delete(*rows, del, del+1)
-	}
+		}
+	})
 }
 
 // nextHeader is the first standard header that has no row yet.
@@ -664,25 +869,38 @@ func nextHeader(rows []ruleKV) string {
 	return headerNames[0]
 }
 
-func (a *app) rulesTestStrip(c *ui.Context) {
-	k := tk(c)
+func (a *app) rulesTestStrip() {
 	rs := &a.tl.rules
-	testStrip(c, locales.RulesTest(), locales.RulesTestHelp(), func() {
-		inputBox(c, &rs.testBucket, locales.RulesTestBucket(), locales.CommonBucket(), inputOpts{width: 180, mono: true})
+	testStrip(locales.RulesTest(), locales.RulesTestHelp(), func() {
+		inputBox(rs.testBucketSig, locales.RulesTestBucket(), locales.CommonBucket(), inputOpts{width: 180, mono: true}).OnChange(func() {
+			rs.testBucket = rs.testBucketSig.Peek()
+			rs.bump()
+		})
 		// The key takes what the bucket and the result leave, so that the strip
 		// ends at the content padding.
-		ui.Box(c.Key("test-key")).Grow(1).MinWidth(120).Children(func() {
-			inputBox(c, &rs.testKey, locales.RulesTestKey(), locales.RulesObjectKey(), inputOpts{mono: true})
+		ui.Box().Key("test-key").Style(style.Grow(1), style.MinWidth(120)).Children(func() {
+			inputBox(rs.testKeySig, locales.RulesTestKey(), locales.RulesObjectKey(), inputOpts{mono: true}).OnChange(func() {
+				rs.testKey = rs.testKeySig.Peek()
+				rs.bump()
+			})
 		})
-		if rs.testBucket == "" && rs.testKey == "" {
-			return
-		}
-		res, ok := rs.draftResult()
-		col := k.Text
-		if !ok {
-			col = k.Danger
-		}
-		ui.Text(c, locales.RulesDraftResult()).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(0)
-		tipIfCut(ui.Text(c, res).FontSize(sizeSecondary).TextColor(col).SingleLine().Shrink(1).MinWidth(0), res)
+		hasInput := ui.NewMemo(func() bool {
+			rs.track()
+			return rs.testBucketSig.Get() != "" || rs.testKeySig.Get() != "" || rs.testBucket != "" || rs.testKey != ""
+		})
+		ui.Show(hasInput, func() {
+			ui.Text(locales.RulesDraftResult()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
+			ui.Dynamic(func() {
+				rs.track()
+				rs.testBucketSig.Get()
+				rs.testKeySig.Get()
+				res, ok := rs.draftResult()
+				col := style.Palette.Text
+				if !ok {
+					col = style.Palette.Danger
+				}
+				tipIfCut(ui.Text(res).Style(style.FontSize(sizeSecondary), style.TextColor(col), style.SingleLine(true), style.Shrink(1), style.MinWidth(0)), res)
+			})
+		})
 	})
 }
