@@ -248,10 +248,7 @@ func (h *harness) closeDlgFlag(open *bool, sig *ui.Signal[bool]) {
 func (h *harness) bucketOpenSection(cfg core.BucketConfig) {
 	h.t.Helper()
 	idx := bucketSectionIndex(cfg)
-	h.a.mg.bs.section = idx
-	if h.a.mg.bs.sectionSig != nil {
-		h.a.mg.bs.sectionSig.Set(idx)
-	}
+	h.a.mg.bs.pick(idx)
 	h.a.notifyDlg()
 	h.settle()
 	h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady || s.state == loadFailed })
@@ -282,23 +279,20 @@ func TestI18NBucket(t *testing.T) {
 	h.bucketOpenSection(core.ConfigPublicAccessBlock)
 	h.expectTranslated("bucket settings, public access", plain...)
 	h.bucketOpenSection(core.ConfigEncryption)
-	h.a.mg.bs.secs[core.ConfigEncryption].sse = "aws:kms"
+	h.a.mg.bs.sec(core.ConfigEncryption).Update(func(s *cfgState) { s.sse = "aws:kms" })
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("bucket settings, encryption with KMS", plain...)
 	h.bucketOpenSection(core.ConfigPolicy)
 	h.expectTranslated("bucket settings, policy", plain...)
 	if _, s := h.a.mg.bs.cur(); s.server == "" {
-		s.draft, s.configuring = h.a.mg.bs.template(core.ConfigPolicy), true
+		h.a.mg.bs.sec(core.ConfigPolicy).Update(func(s *cfgState) { s.draft, s.configuring = h.a.mg.bs.template(core.ConfigPolicy), true })
 		h.a.notifyDlg()
 		h.settle()
 		h.expectTranslated("bucket settings, policy editor", plain...)
 	}
 	sec := secDangerIndex()
-	h.a.mg.bs.section = sec
-	if h.a.mg.bs.sectionSig != nil {
-		h.a.mg.bs.sectionSig.Set(sec)
-	}
+	h.a.mg.bs.pick(sec)
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("bucket settings, empty or delete", plain...)
@@ -320,7 +314,7 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
 	h.settle()
 	h.expectTranslated("empty bucket dialog", plain...)
 	h.closeDlgFlag(&h.a.mg.eb.open, h.a.mg.eb.openSig)
@@ -385,7 +379,7 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
 	h.settle()
 	h.mustHave("清空存储桶？", "个对象")
 	h.closeDlgFlag(&h.a.mg.eb.open, h.a.mg.eb.openSig)
@@ -402,13 +396,13 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	// Plural messages: one object, five thousand objects.
-	if got := (&emptyBucketForm{state: delReady, est: core.Estimate{Objects: 1, Bytes: 10}}).summary(); got != "1 个对象 · 10 B" {
+	if got := (emptyBucketState{state: delReady, est: core.Estimate{Objects: 1, Bytes: 10}}).summary(); got != "1 个对象 · 10 B" {
 		t.Errorf("zh summary = %q", got)
 	}
 
 	// 3. Help icons, in English.
 	h.setLocale("en")
-	if got := (&emptyBucketForm{state: delReady, est: core.Estimate{Objects: 5000, Bytes: 10, Truncated: true}}).summary(); got != "at least 5,000 objects · 10 B" {
+	if got := (emptyBucketState{state: delReady, est: core.Estimate{Objects: 5000, Bytes: 10, Truncated: true}}).summary(); got != "at least 5,000 objects · 10 B" {
 		t.Errorf("en summary = %q", got)
 	}
 	h.a.openBucketSettings(bkt)
@@ -740,22 +734,22 @@ func TestI18NSettings(t *testing.T) {
 	// ---- account dialog ----------------------------------------------------------------
 	pseudo("account dialog (AWS, advanced)", func() {
 		h.a.openAccountForm(false)
-		h.a.af.advanced = true
-		h.a.af.tried = true // show every error line
+		h.a.af.update(func(f *acctState) { f.advanced = true })
+		h.a.af.update(func(f *acctState) { f.tried = true }) // show every error line
 		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 	pseudo("account dialog (S3-compatible, advanced)", func() {
 		h.a.openAccountForm(false)
-		h.a.af.provider = 1
-		h.a.af.advanced = true
-		h.a.af.tried = true
-		h.a.af.cdnURL = "ftp://cdn"
+		h.a.af.update(func(f *acctState) { f.provider = 1 })
+		h.a.af.update(func(f *acctState) { f.advanced = true })
+		h.a.af.update(func(f *acctState) { f.tried = true })
+		h.a.af.update(func(f *acctState) { f.cdnURL = "ftp://cdn" })
 		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 	pseudo("account dialog (profile)", func() {
 		h.a.openAccountForm(false)
-		h.a.af.creds = "profile"
-		h.a.af.tried = true
+		h.a.af.update(func(f *acctState) { f.creds = "profile" })
+		h.a.af.update(func(f *acctState) { f.tried = true })
 		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 
@@ -763,35 +757,40 @@ func TestI18NSettings(t *testing.T) {
 	pseudo("settings (keychain)", func() { h.openToolView("settings") }, func() {})
 	h.toVault()
 	pseudo("settings (vault)", func() { h.openToolView("settings") }, func() {})
-	h.a.sf.errs["upload"] = "x"
+	h.a.sf.now().errs["upload"] = "x"
 	h.a.notifyTool()
 	h.lockNow()
 	pseudo("settings (vault locked)", func() { h.openToolView("settings") }, func() {})
 	h.a.askUnlock("t", nil)
 	h.settle()
-	pseudo("unlock dialog", func() { h.a.vu.unlock.err = "x"; h.a.vu.unlock.open = true; h.a.notifyDlg() }, func() { h.a.closeUnlock() })
+	pseudo("unlock dialog", func() {
+		h.a.vu.unlock.st().Update(func(f *pwForm) { f.err = "x" })
+		h.a.vu.unlock.open = true
+		h.a.notifyDlg()
+	}, func() { h.a.closeUnlock() })
 
 	// ---- vault dialogs -----------------------------------------------------------------
 	pseudo("create vault dialog", func() {
-		h.a.vu.create.set(pwDialog{open: true, tried: true, pw: "short", pw2: "other"})
+		h.a.vu.create.show(pwForm{tried: true, pw: "short", pw2: "other"})
 		h.a.notifyDlg()
-	}, func() { h.a.vu.create.set(pwDialog{}); h.a.notifyDlg() })
+	}, func() { h.a.vu.create.close(); h.a.notifyDlg() })
 	pseudo("existing vault dialog", func() {
-		h.a.vu.create.set(pwDialog{open: true, existing: true, tried: true})
+		h.a.vu.create.show(pwForm{existing: true, tried: true})
 		h.a.notifyDlg()
-	}, func() { h.a.vu.create.set(pwDialog{}); h.a.notifyDlg() })
+	}, func() { h.a.vu.create.close(); h.a.notifyDlg() })
 	pseudo("keychain dialog", func() {
-		h.a.vu.toKeychain.set(pwDialog{open: true, needPW: true})
+		h.a.vu.toKeychain.show(pwForm{needPW: true})
 		h.a.notifyDlg()
-	}, func() { h.a.vu.toKeychain.set(pwDialog{}); h.a.notifyDlg() })
+	}, func() { h.a.vu.toKeychain.close(); h.a.notifyDlg() })
 	pseudo("change password dialog", func() {
-		h.a.vu.change.set(pwDialog{open: true, tried: true})
+		h.a.vu.change.show(pwForm{tried: true})
 		h.a.notifyDlg()
-	}, func() { h.a.vu.change.set(pwDialog{}); h.a.notifyDlg() })
+	}, func() { h.a.vu.change.close(); h.a.notifyDlg() })
 	pseudo("reset dialog", func() {
-		h.a.vu.reset.set(resetState{open: true, accounts: []string{"One"}, refs: []string{"ref1"}})
+		h.a.vu.reset.form.Set(resetForm{accounts: []string{"One"}, refs: []string{"ref1"}})
+		h.a.vu.reset.setOpen(true)
 		h.a.notifyDlg()
-	}, func() { h.a.vu.reset.set(resetState{}); h.a.notifyDlg() })
+	}, func() { h.a.vu.reset.close(); h.a.notifyDlg() })
 	pseudo("secrets dialog", func() { h.a.openSecrets() }, func() { h.closeDlgFlag(&h.a.tl.secrets.open, h.a.tl.secrets.openSig) })
 
 	// ---- Chinese -----------------------------------------------------------------------
@@ -799,8 +798,8 @@ func TestI18NSettings(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.settle()
 	h.mustHave("添加账户", "服务商", "测试连接", "保存", "取消", "凭证", "高级")
-	h.a.af.provider = 1
-	h.a.af.advanced = true
+	h.a.af.update(func(f *acctState) { f.provider = 1 })
+	h.a.af.update(func(f *acctState) { f.advanced = true })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("端点", "路径样式访问", "角色 ARN", "外部 ID", "会话名称", "校验和模式", "跳过 TLS 验证")
@@ -808,21 +807,22 @@ func TestI18NSettings(t *testing.T) {
 
 	h.openToolView("settings")
 	h.mustHave("外观", "主题", "语言", "传输", "并发上传数", "文件已存在时", "默认下载文件夹", "写入诊断日志", "安全", "凭证存储", "自动锁定", "15 分钟")
-	h.a.vu.create.set(pwDialog{open: true, tried: true})
+	h.a.vu.create.show(pwForm{tried: true})
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("创建主密码", "确认密码", "创建加密保险库", "至少使用 8 个字符", "再次输入密码")
-	h.a.vu.create.set(pwDialog{})
+	h.a.vu.create.close()
 	h.a.notifyDlg()
 	h.a.askUnlock("t", nil)
 	h.settle()
 	h.mustHave("解锁加密保险库", "主密码", "解锁")
 	h.a.closeUnlock()
-	h.a.vu.reset.set(resetState{open: true})
+	h.a.vu.reset.form.Set(resetForm{})
+	h.a.vu.reset.setOpen(true)
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("重置加密保险库？", "输入 RESET 以确认", "此操作无法撤销。云端的存储桶和对象不受影响。")
-	h.a.vu.reset.set(resetState{})
+	h.a.vu.reset.close()
 	h.a.notifyDlg()
 	h.setLocale("en")
 

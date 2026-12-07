@@ -254,12 +254,12 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 	h.a.openAccountForm(true)
 	h.settle()
 	h.mustHave("CDN URL", "CDN buckets")
-	h.a.af.cdnURL, h.a.af.cdnBuckets = testCDN, "acme-assets, acme-backups"
+	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = testCDN, "acme-assets, acme-backups" })
 	h.a.notifyDlg()
 	h.settle()
 	h.snapBoth("cdn-account-dialog")
-	h.a.af.cdnURL = " " + testCDN + "/ "
-	h.a.af.cdnBuckets = "acme-assets, acme-backups ,,acme-assets"
+	h.a.af.update(func(f *acctState) { f.cdnURL = " " + testCDN + "/ " })
+	h.a.af.update(func(f *acctState) { f.cdnBuckets = "acme-assets, acme-backups ,,acme-assets" })
 	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("saved", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL != "" })
@@ -272,10 +272,10 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 	// Editing again shows the stored values; clearing them removes the CDN.
 	h.a.openAccountForm(true)
 	h.settle()
-	if h.a.af.cdnURL != testCDN || h.a.af.cdnBuckets != "acme-assets, acme-backups" {
-		t.Fatalf("form %q %q", h.a.af.cdnURL, h.a.af.cdnBuckets)
+	if h.a.af.now().cdnURL != testCDN || h.a.af.now().cdnBuckets != "acme-assets, acme-backups" {
+		t.Fatalf("form %q %q", h.a.af.now().cdnURL, h.a.af.now().cdnBuckets)
 	}
-	h.a.af.cdnURL, h.a.af.cdnBuckets = "", ""
+	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "", "" })
 	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("cleared", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL == "" })
@@ -289,8 +289,8 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openAccountForm(true)
 	h.settle()
-	h.a.af.cdnURL = "ftp://cdn.example.com"
-	h.a.af.cdnBuckets = "Not_A_Bucket"
+	h.a.af.update(func(f *acctState) { f.cdnURL = "ftp://cdn.example.com" })
+	h.a.af.update(func(f *acctState) { f.cdnBuckets = "Not_A_Bucket" })
 	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.mustHave("CDN URL must be an http(s) URL without credentials, query or fragment")
@@ -300,12 +300,12 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 		t.Fatal("an invalid CDN was saved")
 	}
 
-	h.a.af.cdnURL, h.a.af.cdnBuckets = "https://{bucket}.cdn.example.com", ""
+	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "https://{bucket}.cdn.example.com", "" })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("CDN URL template with {bucket} must also contain {key}")
 	h.mustNotHave("Not_A_Bucket")
-	h.a.af.cdnURL = "https://{bucket}.cdn.example.com/{key}"
+	h.a.af.update(func(f *acctState) { f.cdnURL = "https://{bucket}.cdn.example.com/{key}" })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("must also contain")

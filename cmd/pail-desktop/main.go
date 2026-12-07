@@ -252,6 +252,10 @@ func main() {
 	}
 
 	a.close()
+	// A setting changed just before closing is still being written: wait for it.
+	if !a.drainSettings(settingsDrain) {
+		log.Printf("settings: a save did not finish within %v", settingsDrain)
+	}
 	// The single instance lock is held by the process until it exits: a
 	// second launch meanwhile waits, without a word, for this one to end.
 	// So the work after the window has gone is bounded: past quitDeadline
@@ -285,6 +289,9 @@ const (
 	// vault call that hangs). Until the process exits, a second launch
 	// waits for its single instance lock.
 	quitDeadline = shutdownTimeout + 3*time.Second
+	// settingsDrain is how long the settings saves asked for just before the
+	// window closed have to be written.
+	settingsDrain = 2 * time.Second
 )
 
 // finishWithin runs work and waits for it at most d, reporting whether it
