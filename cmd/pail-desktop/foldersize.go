@@ -203,7 +203,7 @@ func (a *app) walkFolder(fs *folderSize) {
 			}
 		})
 		a.post(func() {
-			a.busyOps.Add(-1)
+			defer a.busyOps.Add(-1)
 			a.sizes.running--
 			defer a.pumpSizes()
 			if !current() {

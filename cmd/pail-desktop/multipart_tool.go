@@ -254,7 +254,7 @@ func (a *app) mpView() {
 			ui.Show(func() bool { return sel.Len() > 0 }, func() {
 				ui.Text(func() string {
 					return locales.MultipartSelected(strconv.Itoa(sel.Len()))
-				}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+				}).Style(secondaryText)
 			})
 			secondaryButton(locales.MultipartAbort(), false).
 				Disabled(func() bool { return sel.Len() == 0 }).
@@ -300,7 +300,7 @@ func (a *app) mpView() {
 					case 3:
 						secondaryCell(u.Initiator, u.Initiator != "", s.Start)
 					case 4:
-						mono(ui.Text(shortID(u.UploadID)).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Tooltip(u.UploadID))
+						mono(ui.Text(shortID(u.UploadID)).Style(secondaryText, s.SingleLine(true)).Tooltip(u.UploadID))
 					}
 				}).SelectMany(sel).RowLabel(func(u core.MultipartUpload) string { return u.Key }).Label(locales.MultipartTableLabel())
 			}

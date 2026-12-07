@@ -212,7 +212,7 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 		a.settingsMu.Unlock()
 		close(done)
 		a.post(func() {
-			a.busyOps.Add(-1)
+			defer a.busyOps.Add(-1) // once applied
 			if a.settingsPending[key] != done {
 				return
 			}

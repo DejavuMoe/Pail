@@ -66,6 +66,13 @@ func ensureSig[T comparable](dst **ui.Signal[T], v T) *ui.Signal[T] {
 	return *dst
 }
 
+// sameSlice is the equality of a signal holding an immutable snapshot: the same
+// backing array and length. A snapshot is replaced, never edited in place, so a
+// new one wakes the readers and setting the same one again wakes nothing.
+func sameSlice[E any](a, b []E) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
 // revSig creates a revision counter signal whose updates always notify readers.
 func revSig() *ui.Signal[uint64] { return ui.NewSignalFunc(uint64(0), nil) }
 
@@ -493,9 +500,9 @@ func newApp(svc *core.Service, opts options) *app {
 			progressSet: func(mygo.ProgressBar) {},
 		},
 		appNav: appNav{
-			accountsSig:     ui.NewSignalFunc([]Account(nil), nil),
+			accountsSig:     ui.NewSignalFunc([]Account(nil), sameSlice[Account]),
 			accountIDSig:    sigOf(""),
-			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), nil),
+			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), sameSlice[Bucket]),
 			bucketsLoadSig:  sigOf(false),
 			bucketsErrSig:   sigOf(""),
 			bucketFilterSig: sigOf(""),
@@ -579,6 +586,8 @@ func (a *app) close() {
 	a.unsub()
 	a.stop()
 	a.queue.close()
+	// What was queued is dropped with its counts: nothing waits for it any more.
+	a.busyOps.Store(0)
 	a.mem.stop()
 }
 

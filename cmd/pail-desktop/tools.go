@@ -97,7 +97,7 @@ func (a *app) toolHeader() {
 			if cmd != nil {
 				ui.Icon(icons.Get(cmd.Icon)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 			}
-			ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.Text), shrinkLine)
 		})
 	})
 }

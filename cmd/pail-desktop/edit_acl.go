@@ -220,7 +220,7 @@ func (a *app) permissionsTab() {
 				for i, g := range f.acl.Grants {
 					ui.Row().Key(i).Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 						ui.Text(granteeLabel(g, f.acl.Owner)).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-						ui.Text(permissionLabel(g.Permission)).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+						ui.Text(permissionLabel(g.Permission)).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
 					})
 				}
 			})

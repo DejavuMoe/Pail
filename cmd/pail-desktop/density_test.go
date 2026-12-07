@@ -86,10 +86,13 @@ func TestBucketRowsShowARegionOnlyWhenItDiffers(t *testing.T) {
 		t.Error("no tooltip text")
 	}
 
-	// An account without a region: no row has one.
-	for i := range h.a.accounts {
-		h.a.accounts[i].Region = ""
+	// An account without a region: no row has one. The accounts are a snapshot,
+	// replaced rather than edited in place.
+	acs := slices.Clone(h.a.accounts)
+	for i := range acs {
+		acs[i].Region = ""
 	}
+	h.a.accounts = acs
 	h.a.notifyNav()
 	h.tt.Frame()
 	h.mustNotHave("us-west-2", "eu-west-1", "ap-southeast-2")

@@ -362,14 +362,14 @@ func (a *app) bucketList() {
 				ui.Show(func() bool { return len(filteredBuckets.Get()) == 0 && len(a.bucketsSig.Get()) > 0 }, func() {
 					ui.Text(func() string {
 						return locales.SidebarNoMatching()
-					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
+					}).Style(secondaryText, s.Padding(8, 16))
 				})
 				ui.Show(func() bool {
 					return len(a.bucketsSig.Get()) == 0 && !a.bucketsLoadSig.Get() && a.bucketsErrSig.Get() == "" && hasAccount.Get()
 				}, func() {
 					ui.Text(func() string {
 						return locales.SidebarNoBuckets()
-					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
+					}).Style(secondaryText, s.Padding(8, 16))
 				})
 			})
 		})

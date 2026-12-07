@@ -26,7 +26,9 @@ func (a *app) bg(work func() func()) {
 	go func() {
 		apply := work()
 		a.post(func() {
-			a.busyOps.Add(-1)
+			// Retired once applied: work that apply starts is counted
+			// before this ends, so the count never passes 0 between them.
+			defer a.busyOps.Add(-1)
 			if apply != nil {
 				apply()
 			}

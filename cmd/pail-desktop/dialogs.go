@@ -121,7 +121,7 @@ func fieldRow(label, value string, monospace bool) {
 // fieldRowC is fieldRow with the value optionally in the Danger color.
 func fieldRowC(label, value string, monospace, danger bool) {
 	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
-		ui.Text(label).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Width(64), s.NoShrink(true))
+		ui.Text(label).Style(secondaryText, s.Width(64), s.NoShrink(true))
 		col := s.Palette.Text
 		if danger {
 			col = s.Palette.Danger
@@ -159,7 +159,7 @@ func (a *app) deleteDialog() {
 			well(ui.Column().Style(s.Gap(2), s.Padding(8, 10))).Children(func() {
 				for i, key := range d.keys {
 					if i == 5 {
-						ui.Text(locales.DialogsMore(groupInt(len(d.keys)-5))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+						ui.Text(locales.DialogsMore(groupInt(len(d.keys) - 5))).Style(secondaryText)
 						break
 					}
 					mono(tipIfCut(ui.Text(key).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true)).TruncateStart(), key))
@@ -248,7 +248,7 @@ func (a *app) confirmDialog() {
 				})
 			}
 			if cf.message != "" {
-				ui.Text(cf.message).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+				ui.Text(cf.message).Style(secondaryText)
 			}
 		})
 	}, func() {

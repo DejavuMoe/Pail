@@ -45,7 +45,7 @@ func (a *app) selectionBar() {
 					return locales.SelbarSelected(a.selectedCount())
 				}).Key("n").Style(
 					s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text),
-					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					shrinkLine,
 				)
 				dot()
 				ui.Text(func() string {
@@ -53,7 +53,7 @@ func (a *app) selectionBar() {
 					return humanBytes(bytes)
 				}).Key("size").Style(
 					s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text),
-					s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+					shrinkLine,
 				)
 				ui.Show(func() bool {
 					folders, _, _ := a.selectedInfo()
@@ -63,13 +63,13 @@ func (a *app) selectionBar() {
 					mutedText(func() string {
 						folders, _, _ := a.selectedInfo()
 						return locales.SelbarFolders(folders)
-					}).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					}).Style(shrinkLine)
 				})
 				ui.Show(a.loadingSig, func() {
 					dot()
 					subtleText(func() string {
 						return locales.SelbarLoading()
-					}).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+					}).Style(shrinkLine)
 				})
 			})
 			ui.Box().Style(s.Width(6), s.NoShrink(true))

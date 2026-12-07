@@ -141,7 +141,7 @@ func listRow(row ui.Element, spec rowSpec) ui.Element {
 		}
 		ui.Text(spec.Label).Style(s.FontSize(sizeBody), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		if spec.Secondary != "" {
-			mutedText(spec.Secondary).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			mutedText(spec.Secondary).Style(shrinkLine)
 		}
 		if spec.Shortcut != "" {
 			scAttrs := []s.Attr{s.FontSize(sizeSecondary), s.SingleLine(true), s.NoShrink(true), s.FontFeatures("tnum")}
@@ -210,12 +210,12 @@ func toastViewport() {
 		// chip inside t.Root and clear t.Root's duplicate label so Find(t.Title)
 		// locates the text inside the padded chip while RoleStatus keeps its text.
 		t.Root.Label("")
+		fadeIn(t.Root) // where it rests; it goes at once
 		chip := ui.Themed(readTheme).Style(
 			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(8, 16),
 			s.MaxWidth(func() float32 { return max(240, winSize.Get().Width-48) }),
 		)
 		overlayPanel(chip, overlayTip)
-		fadeIn(chip) // where it rests; it goes at once
 		chip.Children(func() {
 			if t.Description == "" {
 				ui.Text(t.Title).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.InverseText), s.Shrink(1), s.MinWidth(0))
