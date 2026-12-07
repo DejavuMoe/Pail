@@ -32,37 +32,73 @@ func (h *harness) headCount(key string) int {
 	return n
 }
 
-// The header being typed in keeps its input, caret and draft when another
-// header of the same object refreshes: its row is not made again.
+// The header being typed in keeps its input, focus, caret and draft while a
+// real read of the same object's details, held at the server, lands with
+// another header changed: its row is not made again, and Enter and Escape
+// still commit and cancel it.
 func TestPerfHeaderEditRetainsFocus(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	p := h.chooseForHeaders("manifest.json")
+	const key = "manifest.json"
+	p := h.chooseForHeaders(key)
 	h.mustClick("Edit Cache-Control")
-	h.tt.Type("max-age")
-	if p.edit.cur() != "h4" || p.edit.text() != "max-age" {
-		t.Fatalf("the open field is %q with %q", p.edit.cur(), p.edit.text())
+	field := func(want string) {
+		t.Helper()
+		if p.edit.cur() != "h4" || p.edit.text() != want {
+			t.Fatalf("the open field is %q with %q, want h4 with %q", p.edit.cur(), p.edit.text(), want)
+		}
+		if active, _ := h.tt.TextInputActive(); !active || !h.tt.Focused("Cache-Control") {
+			t.Fatal("the Cache-Control field lost the keyboard focus")
+		}
 	}
 
-	// Content-Language of the same object is read anew and has changed.
-	d := h.a.mg.head.s().Peek().d
-	d.info.Headers = append(slices.Clone(d.info.Headers), core.Header{Name: "Content-Language", Value: "de"})
+	// From here to the end of the typing, one sample: no node is made.
 	before := h.tt.Stats()
-	h.a.headLanded(d, nil)
+	h.tt.Type("max-age")
+	field("max-age")
+
+	// The object changes on the server (its type; its metadata stays), and its
+	// details are read again; the answer is held while the user goes on typing.
+	h.env.Srv.PutObject(bkt, key, []byte(`{"v":2}`), "application/manifest+json", map[string]string{
+		"build-id": "b-20261018.4", "uploaded-by": "ci-deploy", "source-sha": "9f2c1ae",
+	})
+	held := holdAnswers(h.env.Srv, func(r *http.Request) bool {
+		return r.Method == http.MethodHead && strings.HasSuffix(r.URL.Path, "/"+key)
+	})
+	held.hold()
+	h.a.refreshHead()
+	h.waitFor("the details read to reach the server", func() bool { return held.matched.Load() > 0 })
+	for range 4 { // the caret goes back before "-age"
+		h.tt.Key(0, ui.KeyLeft)
+	}
+	h.tt.Type("=60")
+	field("max=60-age")
+
+	held.release()
+	h.waitFor("the new details", func() bool {
+		return p.data().hdr[hdrContentType].base.baseVal == "application/manifest+json"
+	})
 	h.tt.Frame()
+	field("max=60-age")
+	h.tt.Type("0") // the caret is where the user left it
+	field("max=600-age")
 	if made := h.tt.Stats().Made - before.Made; made != 0 {
-		t.Fatalf("a refresh of another header made %d nodes (want 0)", made)
+		t.Fatalf("typing through a refresh of the same object made %d nodes (want 0)", made)
 	}
-	if got := p.data().hdr[hdrContentLanguage].base.baseVal; got != "de" {
-		t.Fatalf("the refreshed header was not taken: %q", got)
+
+	// Enter commits the draft; Escape cancels the next one.
+	h.tt.Key(0, ui.KeyEnter)
+	h.tt.Frame()
+	if p.edit.cur() != "" || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "max=600-age" || !p.dirty() {
+		t.Fatalf("Enter did not commit the draft: open %q, %+v", p.edit.cur(), p.data().hdr[hdrCacheControl])
 	}
-	if p.edit.cur() != "h4" || p.edit.text() != "max-age" {
-		t.Fatalf("the refresh moved the open field: %q with %q", p.edit.cur(), p.edit.text())
-	}
-	// The caret is where it was: typing goes on at the end of the draft.
-	h.tt.Type("-60")
-	if got := p.edit.text(); got != "max-age-60" {
-		t.Fatalf("typing after the refresh gave %q", got)
+	h.mustHave("Revert")
+	h.mustClick("Edit Cache-Control")
+	h.tt.Type("no-store")
+	h.tt.Key(0, ui.KeyEscape)
+	h.tt.Frame()
+	if p.edit.cur() != "" || p.hdrVal(hdrCacheControl) != "max=600-age" {
+		t.Fatalf("Escape did not cancel the draft: open %q, %+v", p.edit.cur(), p.data().hdr[hdrCacheControl])
 	}
 	assertCleanReactivity(t, h.tt)
 }

@@ -113,13 +113,13 @@ func paneBar(key string, children func()) {
 
 // paneCreate is the create action of a list header: a ghost button with the
 // plus icon and a visible label. Every tool's list header starts with one.
-func paneCreate(label, tip string) ui.Element {
+func paneCreate[L, T ui.StringValue](label L, tip T) ui.Element {
 	return ghostButton(icons.Get("plus"), label, tip, false)
 }
 
 // paneIcon is any other action of a list header: an icon-only ghost button
 // (28x28) with a Tooltip; label is its name for assistive technology.
-func paneIcon(icon, label, tip string, disabled bool) ui.Element {
+func paneIcon[L, T ui.StringValue](icon string, label L, tip T, disabled bool) ui.Element {
 	return ghostButton(icons.Get(icon), "", tip, disabled).Label(label)
 }
 

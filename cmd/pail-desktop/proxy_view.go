@@ -184,7 +184,8 @@ func (a *app) proxyRows() {
 	ui.Show(func() bool { return schemeSig.Get() != "" }, func() {
 		a.settingsRow(locales.SettingsProxyAddress(), addrErrFn, func() {
 			ui.Box().Style(s.Basis(settingsWideW-96-8), s.Shrink(1), s.MinWidth(120)).Children(func() {
-				in := inputBox(hostSig, locales.SettingsProxyHost(), locales.SettingsProxyHost(), inputOpts{
+				label := locales.SettingsProxyHost() // said once, shown twice: both follow the language
+				in := inputBox(hostSig, label, label, inputOpts{
 					invalidFn: func() bool {
 						pr := problemMemo.Get()
 						return pr == core.ProxyHostMissing || pr == core.ProxyHostInvalid
@@ -194,7 +195,8 @@ func (a *app) proxyRows() {
 				in.OnSubmit(func() { a.applyProxy() })
 				in.Style(s.When(func() bool { return hostSig.Get() != "" }, s.Font("monospace")))
 			})
-			in := inputBox(portSig, locales.SettingsProxyPort(), locales.SettingsProxyPort(), inputOpts{
+			label := locales.SettingsProxyPort() // said once, shown twice: both follow the language
+			in := inputBox(portSig, label, label, inputOpts{
 				width: 96,
 				invalidFn: func() bool {
 					return problemMemo.Get() == core.ProxyPortInvalid

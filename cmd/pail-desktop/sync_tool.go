@@ -889,7 +889,7 @@ func (a *app) syncFields(names func(*syncTool, string) []string) {
 					if bk.names == "" {
 						inputBox(f.bucket, locales.SyncBucketLabel(), locales.SyncBucketName(), inputOpts{mono: true}).OnChange(edit)
 						if bk.hasErr {
-							ghostButton(icons.Get("rotate-cw"), locales.CommonRetry(), locales.CommonRetry(), false).OnClick(a.syncRetryBuckets)
+							ghostButton(icons.Get("rotate-cw"), locales.CommonRetry, locales.CommonRetry, false).OnClick(a.syncRetryBuckets)
 						}
 						return
 					}

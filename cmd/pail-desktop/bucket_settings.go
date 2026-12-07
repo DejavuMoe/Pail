@@ -625,7 +625,7 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 						return
 					}
 					errorLine(c.err)
-					ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(style.AlignSelf(style.Start)).OnClick(func() {
+					ghostButton(iconOf("refresh-cw"), locales.CommonRetry, locales.CommonRetry, false).Style(style.AlignSelf(style.Start)).OnClick(func() {
 						ss.Update(func(c *cfgState) { c.again() })
 					})
 				case !pk.ready:

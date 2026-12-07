@@ -334,9 +334,7 @@ func (a *app) objectTabs(key string, inspTab int) {
 			errorLine(func() string {
 				return locales.InspectorLoadFailed(view.Select(func(v *headView) string { return v.err }).Get())
 			})
-			retry := ghostButton(icons.Get("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false)
-			retry.Label(locales.CommonRetry)
-			retry.Tooltip(locales.CommonRetry)
+			retry := ghostButton(icons.Get("refresh-cw"), locales.CommonRetry, locales.CommonRetry, false)
 			retry.OnClick(a.headRetry)
 		default:
 			ctype := view.Select(func(v *headView) string { return v.d.info.ContentType })

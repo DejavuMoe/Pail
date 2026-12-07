@@ -549,6 +549,7 @@ func (h *harness) waitFollows() {
 }
 
 const (
+	hdrContentType     = 0
 	hdrContentLanguage = 2
 	hdrCacheControl    = 4
 )
