@@ -4,6 +4,20 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- The object table remembers your column order and widths, and supports multi-column sorting (`Shift`+click, or `⌘`+click on macOS, on additional column headings).
+
+### Changed
+
+- The desktop interface uses a rebuilt rendering engine that is faster and uses less memory. On Linux, Pail now uses GTK 4.14 or later and Vulkan, with built-in system tray support over D-Bus StatusNotifierItem (no `libayatana-appindicator3` package needed; requires Ubuntu 24.04+, Debian 13+, Fedora 40+, Arch Linux, or equivalent).
+
+### Removed
+
+- Removed the built-in file preview tab for S3 objects from the inspector.
+
 ## [0.8.1] - 2026-12-05
 
 ### Changed

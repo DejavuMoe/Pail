@@ -4,6 +4,20 @@
 
 本项目所有值得注意的变更都记录在此文件中。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [Unreleased]
+
+### 新增
+
+- 对象表格支持记住调整后的列顺序和列宽，并支持多列排序（按住 `Shift` 点击其他列标题，macOS 上也可按住 `⌘` 点击）。
+
+### 变更
+
+- 桌面界面采用重建的渲染引擎，响应更快且占用更少内存。在 Linux 上，Pail 现改为使用 GTK 4.14 或更高版本与 Vulkan，并内置基于 D-Bus StatusNotifierItem 的系统托盘支持（不再需要 `libayatana-appindicator3`；需要 Ubuntu 24.04+、Debian 13+、Fedora 40+、Arch Linux 或同等系统）。
+
+### 移除
+
+- 从检查器中移除了内置的 S3 对象文件预览标签页。
+
 ## [0.8.1] - 2026-12-05
 
 ### 变更
