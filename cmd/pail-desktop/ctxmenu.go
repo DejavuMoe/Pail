@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -111,7 +112,7 @@ func (it *menuItem) Radio(on bool) *menuItem {
 func (it *menuItem) Disabled(d bool) *menuItem { it.disabled = d; return it }
 
 // Shortcut shows ch by the item, as the key that does the same; the window
-// handles the key itself (pollShortcuts).
+// handles the key itself (bindShortcuts).
 func (it *menuItem) Shortcut(ch chord) *menuItem { it.shortcut = &ch; return it }
 
 // tidyMenu drops the separators at either end and the second of two in a row.
@@ -129,11 +130,10 @@ func tidyMenu(items []*menuItem) []*menuItem {
 	return out
 }
 
-// nativeItems fills a system menu with items. mygo runs the menu's function
-// as the menu opens and again in the frame after a choice, where Chosen
-// reports it: the action runs then.
+// nativeItems fills a system menu with items.
 func nativeItems(nm *ui.Menu, items []*menuItem) {
 	for _, it := range items {
+		it := it
 		switch {
 		case it.separator:
 			nm.Separator()
@@ -147,8 +147,11 @@ func nativeItems(nm *ui.Menu, items []*menuItem) {
 			if it.shortcut != nil {
 				ni.Shortcut(it.shortcut.Mods, it.shortcut.Key)
 			}
-			if ni.Chosen() && it.action != nil {
-				it.action()
+			if it.danger {
+				ni.Danger()
+			}
+			if it.action != nil {
+				ni.OnClick(it.action)
 			}
 		}
 	}
@@ -180,20 +183,14 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 		})
 		return
 	}
-	// mygo still finds which element a right-click is for, opening on the
-	// button's release on Windows and its press elsewhere, and asks for the menu
-	// here a frame later. A menu without items shows nothing: the window draws
-	// its own at the pointer.
-	el.ContextMenu(func(*ui.Menu) {
-		px, py, _ := el.PointerPosition()
-		b := el.Bounds()
-		a.openContextMenu(spec.name, build, b.X+px, b.Y+py, false)
+	var lastAt ui.Point
+	hasAt := false
+	el.OnMenuPress(func(at ui.Point) {
+		lastAt = at
+		hasAt = true
 	})
-	if spec.noKeys {
-		return
-	}
-	// Taking the keys keeps mygo from asking for a system menu for them.
-	if el.Shortcut(ui.Shift, ui.KeyF10) || el.Shortcut(0, ui.KeyContextMenu) {
+	openKey := func() {
+		hasAt = false
 		b := el.Bounds()
 		x, y := b.X, b.Y+min(b.H, 32)
 		if spec.keyAt != nil {
@@ -203,6 +200,28 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 		}
 		a.openContextMenu(spec.name, build, x, y, true)
 	}
+	// mygo finds which element a right-click is for, opening on the button's
+	// release on Windows and its press elsewhere. Leaving the system menu empty
+	// shows nothing so our in-window menu draws at the pointer.
+	el.ContextMenu(func(*ui.Menu) {
+		if hasAt {
+			at := lastAt
+			hasAt = false
+			a.openContextMenu(spec.name, build, at.X, at.Y, false)
+			return
+		}
+		if !spec.noKeys {
+			openKey()
+			return
+		}
+		b := el.Bounds()
+		a.openContextMenu(spec.name, build, b.X, b.Y+min(b.H, 32), false)
+	})
+	if spec.noKeys {
+		return
+	}
+	el.OnShortcut(ui.Shift, ui.KeyF10, openKey)
+	el.OnShortcut(0, ui.KeyContextMenu, openKey)
 }
 
 func (a *app) openContextMenu(name string, build func(m *menuBuilder), x, y float32, keyboard bool) {
@@ -210,6 +229,7 @@ func (a *app) openContextMenu(name string, build func(m *menuBuilder), x, y floa
 	build(mb)
 	if a.openMenu("", name, tidyMenu(mb.items), keyboard) {
 		a.popup.point, a.popup.x, a.popup.y = true, x, y
+		a.notifyMenu()
 	}
 }
 
@@ -217,7 +237,7 @@ func (a *app) openContextMenu(name string, build func(m *menuBuilder), x, y floa
 // opens: for a click, Enter or Space, or Down while it has the focus. owner
 // tells this button's menu from the others; name is the menu's accessible
 // name, the button's label.
-func (a *app) buttonMenu(c *ui.Context, el ui.Element, owner, name string, build func(m *menuBuilder)) {
+func (a *app) buttonMenu(el ui.Element, owner, name string, build func(m *menuBuilder)) {
 	if nativeMenus {
 		el.Menu(func(nm *ui.Menu) {
 			mb := &menuBuilder{}
@@ -226,25 +246,29 @@ func (a *app) buttonMenu(c *ui.Context, el ui.Element, owner, name string, build
 		})
 		return
 	}
-	m := &a.popup
-	open := m.open && m.owner == owner
-	el.Role(ui.RoleMenuButton).Expanded(open)
-	if open {
+	isOpen := func() bool {
+		a.menuRev.Get()
+		return a.popup.open && a.popup.owner == owner
+	}
+	el.Role(ui.RoleMenuButton).Expanded(isOpen).Style(
 		// The button stays pressed while its menu shows; the menu is the second cue.
-		el.Background(tk(c).SurfacePressed)
-		m.anchor, m.anchorSeen = el, true
+		s.When(isOpen, s.Background(s.Palette.SurfacePressed)),
+	)
+	openFrom := func(keyboard bool) {
+		mb := &menuBuilder{keyboard: keyboard}
+		build(mb)
+		if a.openMenu(owner, name, tidyMenu(mb.items), keyboard) {
+			a.popup.anchor = el
+			a.notifyMenu()
+		}
 	}
-	clicked := el.Clicked()
-	down := el.Shortcut(0, ui.KeyDown)
-	if !clicked && !down {
-		return
-	}
-	keyboard := down || el.FocusVisible()
-	mb := &menuBuilder{keyboard: keyboard}
-	build(mb)
-	if a.openMenu(owner, name, tidyMenu(mb.items), keyboard) {
-		a.popup.anchor, a.popup.anchorSeen = el, true
-	}
+	el.OnClick(func() { openFrom(el.FocusVisible()) })
+	el.OnShortcut(0, ui.KeyDown, func() { openFrom(true) })
+	ui.OnCleanup(func() {
+		if a.popup.open && a.popup.owner == owner {
+			a.closeMenu()
+		}
+	})
 }
 
 // ---- the in-window menu ------------------------------------------------------------------------
@@ -254,42 +278,41 @@ type menuLevel struct {
 	items  []*menuItem
 	cur    int // the highlighted row, -1 for none
 	parent int // the row of the level above this submenu opened from
-	scroll ui.ScrollState
+	scroll *ui.ScrollState
 	reveal bool // scroll the highlighted row into view (the keyboard moved it)
 	// ptr is where the pointer last was over the level's list; only a pointer
 	// that moves takes the highlight (as in the command palette). ptrSeen is
-	// false until the level's first frame.
-	ptr     [2]float32
-	ptrSeen bool
-	rects   []ui.Rect // the rows as last laid out, in window DIPs
-	box     ui.Rect   // the panel as last laid out
-}
-
-// menuIntent is the row the pointer came to rest on: after submenuDelay its
-// submenu opens, or the submenu of another row closes.
-type menuIntent struct {
-	on         bool
-	level, row int
-	at         time.Time
+	// false until the first pointer move.
+	ptr      [2]float32
+	ptrSeen  bool
+	ptrMoved bool
+	hoverIdx int
+	rects    []ui.Rect    // the rows as last laid out, in window DIPs
+	rows     []ui.Element // live row elements for ActiveDescendant / ScrollIntoView / Bounds
+	box      ui.Rect      // the panel as last laid out
 }
 
 // menuState is the one in-window menu: opening another replaces it.
 type menuState struct {
 	open  bool
+	gen   uint64 // incremented on every openMenu so a replacement remounts cleanly
 	owner string // the menu button it belongs to, "" for a context menu
 	name  string
 	// point is set for a context menu, which opens at (x, y); a button's menu
-	// opens below anchor (where it was last laid out), which the button sets in
-	// every frame it is built (anchorSeen): a button that goes closes its menu.
-	point      bool
-	x, y       float32
-	anchor     ui.Element
-	anchorSeen bool
-	levels     []*menuLevel
-	kbd        int        // the level the keyboard moves in
-	win        [2]float32 // the window size it opened in: a resize closes it
-	intent     menuIntent
-	shown      bool // the layer was built: it has the focus from the next frame
+	// opens below anchor.
+	point        bool
+	x, y         float32
+	anchor       ui.Element
+	levels       []*menuLevel
+	kbd          int // the level the keyboard moves in
+	cancelIntent func()
+}
+
+func (a *app) cancelMenuIntent() {
+	if a.popup.cancelIntent != nil {
+		a.popup.cancelIntent()
+		a.popup.cancelIntent = nil
+	}
 }
 
 // openMenu opens items as the in-window menu, replacing any menu open. A menu
@@ -299,17 +322,38 @@ func (a *app) openMenu(owner, name string, items []*menuItem, keyboard bool) boo
 	if len(items) == 0 {
 		return false
 	}
-	lv := &menuLevel{items: items, cur: -1}
+	a.cancelMenuIntent()
+	lv := &menuLevel{
+		items:    items,
+		cur:      -1,
+		scroll:   ui.NewScrollState(),
+		hoverIdx: -1,
+		rects:    make([]ui.Rect, len(items)),
+	}
 	if keyboard {
 		lv.cur = nextMenuItem(items, -1, 1)
 	}
-	a.popup = menuState{open: true, owner: owner, name: name, levels: []*menuLevel{lv}}
+	gen := a.popup.gen + 1
+	a.popup = menuState{
+		open:   true,
+		gen:    gen,
+		owner:  owner,
+		name:   name,
+		levels: []*menuLevel{lv},
+	}
+	a.notifyMenu()
 	return true
 }
 
-// closeMenu closes the menu chain. The layer is built once more in this frame
-// and goes in the next, giving the focus back to what had it.
-func (a *app) closeMenu() { a.popup.open = false }
+// closeMenu closes the menu chain, giving focus back to what had it.
+func (a *app) closeMenu() {
+	a.cancelMenuIntent()
+	if !a.popup.open {
+		return
+	}
+	a.popup.open = false
+	a.notifyMenu()
+}
 
 // nextMenuItem is the item after cur in direction d (1 or -1) that can be
 // chosen, going round and skipping separators and disabled items; cur -1
@@ -370,14 +414,28 @@ func menuHeight(items []*menuItem) float32 {
 // moves into it. Any other row closes what is open below li.
 func (a *app) openSubmenu(li, i int, keyboard bool) {
 	m := &a.popup
+	if li < 0 || li >= len(m.levels) || i < 0 || i >= len(m.levels[li].items) {
+		return
+	}
 	it := m.levels[li].items[i]
 	if !it.submenu || it.disabled || len(it.sub) == 0 {
-		m.levels = m.levels[:li+1]
-		m.kbd = min(m.kbd, li)
+		if len(m.levels) > li+1 {
+			m.levels = m.levels[:li+1]
+			m.kbd = min(m.kbd, li)
+			a.notifyMenu()
+		}
 		return
 	}
 	if li+1 >= len(m.levels) || m.levels[li+1].parent != i {
-		m.levels = append(m.levels[:li+1], &menuLevel{items: it.sub, cur: -1, parent: i})
+		sub := &menuLevel{
+			items:    it.sub,
+			cur:      -1,
+			parent:   i,
+			scroll:   ui.NewScrollState(),
+			hoverIdx: -1,
+			rects:    make([]ui.Rect, len(it.sub)),
+		}
+		m.levels = append(m.levels[:li+1], sub)
 	}
 	if keyboard {
 		sub := m.levels[li+1]
@@ -386,18 +444,22 @@ func (a *app) openSubmenu(li, i int, keyboard bool) {
 		}
 		m.kbd = li + 1
 	}
+	a.notifyMenu()
 }
 
 // chooseMenuItem is a click or Enter on row i of level li: a submenu opens; an
-// item closes the whole chain and runs its action in the next frame, once the
+// item closes the whole chain and runs its action in the next turn, once the
 // focus is back where it was, so a dialog the action opens keeps it.
 func (a *app) chooseMenuItem(li, i int, keyboard bool) {
 	m := &a.popup
+	if li < 0 || li >= len(m.levels) || i < 0 || i >= len(m.levels[li].items) {
+		return
+	}
 	it := m.levels[li].items[i]
 	if it.separator || it.disabled {
 		return
 	}
-	m.intent.on = false
+	a.cancelMenuIntent()
 	if it.submenu {
 		a.openSubmenu(li, i, keyboard)
 		return
@@ -409,200 +471,95 @@ func (a *app) chooseMenuItem(li, i int, keyboard bool) {
 }
 
 // menuLayer builds the open menu over the window, after the dialogs. A
-// transparent layer under it takes the presses outside the menu, which close
+// transparent modal layer under it takes presses outside the menu, which close
 // it and reach nothing else, as the system's menus do on Windows; it is modal,
-// so the window's shortcuts wait and screen readers see only the menu.
-func (a *app) menuLayer(c *ui.Context) {
-	m := &a.popup
-	if !m.open {
-		if m.levels != nil {
-			*m = menuState{}
-		}
-		return
-	}
-	w, h := c.Size()
-	if m.win == ([2]float32{}) {
-		m.win = [2]float32{w, h}
-	}
-	seen := m.anchorSeen
-	m.anchorSeen = false
-	if !m.point && !seen || m.win != [2]float32{w, h} {
-		// Its button went, or the window was resized.
-		*m = menuState{}
-		return
-	}
-	if in := m.intent; in.on {
-		if wait := submenuDelay - c.Now().Sub(in.at); wait > 0 {
-			c.After(wait)
-		} else if in.level < len(m.levels) {
-			m.intent.on = false
-			a.openSubmenu(in.level, in.row, false)
-		}
-	}
-	ui.Overlay(c, func() {
-		layer := ui.Box(c.Key("menu-layer")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Modal().KeepFocus()
-		if layer.Pressed() || layer.RightClicked() {
-			a.closeMenu()
-			c.AnimationFrame()
-		}
-		layer.Children(func() { a.menuPanels(c, h) })
+// so the window's shortcuts wait, focus returns on close, and screen readers
+// see only the menu.
+func (a *app) menuLayer() {
+	c := ui.Current()
+	winSize := c.Size()
+	winActive := c.WindowActive()
+
+	ui.Show(a.popupOpenSig, func() {
+		ui.OnCleanup(func() {
+			a.cancelMenuIntent()
+		})
+		initSize := winSize.Peek()
+		ui.Watch(winSize.Get, func(sz, _ ui.Size) {
+			if sz != initSize && a.popup.open {
+				a.closeMenu()
+			}
+		})
+		ui.Watch(winActive.Get, func(active, prev bool) {
+			if !active && prev && a.popup.open {
+				a.closeMenu()
+			}
+		})
+
+		ui.DynamicOn(func() uint64 {
+			a.menuRev.Get()
+			return a.popup.gen
+		}, func(uint64) {
+			if !a.popup.open || len(a.popup.levels) == 0 {
+				return
+			}
+			ui.Overlay(func() {
+				layer := ui.Box().Key("menu-layer").
+					Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)).
+					Modal().KeepFocus()
+				layer.OnPointer(func(ev ui.PointerEvent) {
+					if ev.Kind == ui.PointerPress {
+						a.closeMenu()
+					}
+				})
+				layer.Children(func() {
+					a.menuRootAnchor(winSize)
+				})
+			})
+		})
 	})
 }
 
-// menuPanels builds the root panel and the open submenus, each beside the row
-// it opened from. The root keeps the keyboard focus for all of them.
-func (a *app) menuPanels(c *ui.Context, winH float32) {
+// menuRootAnchor places the anchor box inside the modal layer and mounts the
+// root menu panel (and recursively any open submenus) via ui.AttachTo.
+func (a *app) menuRootAnchor(winSize ui.Reader[ui.Size]) {
 	m := &a.popup
 	var target ui.Element
-	at, self := ui.AnchorBottomStart, ui.AnchorTopStart
+	place := ui.Placement{Side: ui.SideBottom, Align: s.Start, EdgeMargin: menuWindowMargin}
 	if m.point {
-		// A context menu hangs from the point clicked: mygo flips it to the
-		// other side of the point where it would leave the window.
-		target = ui.Box(c.Key("menu-point")).Absolute().Left(m.x).Top(m.y)
-		at, self = ui.AnchorTopLeft, ui.AnchorTopLeft
+		target = ui.Box().Key("menu-point").
+			Style(s.Position(s.Absolute), s.Left(m.x), s.Top(m.y), s.Width(0), s.Height(0)).
+			PassThrough(true)
 	} else {
-		// A button's menu hangs from a box in this layer over the button, as
-		// the button was last laid out, not from the button: mygo (v0.11)
-		// puts an attached panel in the focus scope of what it is attached
-		// to, and the button is behind this modal layer, which takes the
-		// focus from anything behind it.
 		r := m.anchor.Bounds()
-		if r.W <= 0 || r.H <= 0 {
-			c.AnimationFrame() // the button was not laid out yet
-			return
-		}
-		target = ui.Box(c.Key("menu-anchor")).Absolute().Left(r.X).Top(r.Y).Width(r.W).Height(r.H)
-	}
-	var (
-		rows   [][]ui.Element
-		root   ui.Element
-		active ui.Element
-	)
-	for li := 0; li < len(m.levels); li++ {
-		panel := ui.Column(c.Key("menu-panel:" + strconv.Itoa(li)))
-		if li == 0 {
-			panel.AttachTo(target, at, self)
-			if !m.point {
-				panel.Margin(4, 0, 0, 0)
-			}
-			root = panel
-			// The keys first, so that this frame draws where they moved.
-			a.menuKeys(c, panel)
-		} else {
-			// Beside its row, the first rows lined up; on the other side where
-			// there is no room.
-			panel.AttachTo(rows[li-1][m.levels[li].parent], ui.AnchorTopEnd, ui.AnchorTopStart).Margin(0, 0, 0, 4).Top(-4)
-		}
-		rows = append(rows, a.menuPanel(c, panel, li, winH))
-		if lv := m.levels[li]; li == m.kbd && lv.cur >= 0 && rows[li][lv.cur] != (ui.Element{}) {
-			active = rows[li][lv.cur]
+		target = ui.Box().Key("menu-anchor").
+			Style(s.Position(s.Absolute), s.Left(r.X), s.Top(r.Y), s.Width(r.W), s.Height(r.H)).
+			PassThrough(true)
+		place.Offset = 4
+		winW := winSize.Peek().Width
+		if winW > 0 && r.X+menuMaxW > winW-menuWindowMargin && r.X+r.W > winW-r.X {
+			place.Align = s.End
 		}
 	}
-	root.Focusable()
-	if active != (ui.Element{}) {
-		root.ActiveDescendant(active)
-	}
-	if !m.shown {
-		// The first frame leaves the focus where it is: mygo notes it as the
-		// layer opens, to give it back as the layer goes, and then moves it into
-		// the layer (a modal), onto the root panel.
-		m.shown = true
-		c.AnimationFrame()
-		return
-	}
-	root.Focus()
-	if !root.Focused() {
-		// The window lost the keyboard: the menu closes, as the system's do.
-		a.closeMenu()
-	}
+	a.renderMenuLevel(0, target, place, ui.Element{}, winSize)
 }
 
-// menuKeys moves the keyboard through the menu: Up and Down (going round,
-// skipping separators and disabled items), Home and End, Right or Enter into a
-// submenu, Left out of it, Enter or Space to choose, Escape to close the
-// innermost level, and a letter to the next item starting with it.
-func (a *app) menuKeys(c *ui.Context, root ui.Element) {
+// renderMenuLevel mounts level li attached to target, and recursively mounts
+// level li+1 whenever a submenu of level li is open.
+func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, rootPanel ui.Element, winSize ui.Reader[ui.Size]) {
+	c := ui.Current()
 	m := &a.popup
-	var (
-		down, up     = root.Shortcut(0, ui.KeyDown), root.Shortcut(0, ui.KeyUp)
-		home, end    = root.Shortcut(0, ui.KeyHome), root.Shortcut(0, ui.KeyEnd)
-		right, left  = root.Shortcut(0, ui.KeyRight), root.Shortcut(0, ui.KeyLeft)
-		enter, space = root.Shortcut(0, ui.KeyEnter), root.Shortcut(0, ui.KeySpace)
-		esc          = root.Shortcut(0, ui.KeyEscape)
-		letter       rune
-	)
-	for k := ui.KeyA; k <= ui.KeyZ; k++ {
-		if root.Shortcut(0, k) {
-			letter = 'a' + rune(k-ui.KeyA)
-		}
-	}
-	for k := ui.Key0; k <= ui.Key9; k++ {
-		if root.Shortcut(0, k) {
-			letter = '0' + rune(k-ui.Key0)
-		}
-	}
-	if !down && !up && !home && !end && !right && !left && !enter && !space && !esc && letter == 0 {
+	if li >= len(m.levels) {
 		return
 	}
-	c.AnimationFrame()
-	m.intent.on = false
-	m.kbd = min(m.kbd, len(m.levels)-1)
-	lv := m.levels[m.kbd]
-	move := func(to int) { lv.cur, lv.reveal = to, true }
-	switch {
-	case esc:
-		if len(m.levels) > 1 {
-			m.levels = m.levels[:len(m.levels)-1]
-			m.kbd = min(m.kbd, len(m.levels)-1)
-		} else {
-			a.closeMenu()
-		}
-	case down:
-		move(nextMenuItem(lv.items, lv.cur, 1))
-	case up:
-		move(nextMenuItem(lv.items, lv.cur, -1))
-	case home:
-		move(nextMenuItem(lv.items, -1, 1))
-	case end:
-		move(nextMenuItem(lv.items, -1, -1))
-	case left:
-		if m.kbd > 0 {
-			m.levels = m.levels[:m.kbd]
-			m.kbd--
-		}
-	case right:
-		if lv.cur >= 0 && lv.items[lv.cur].submenu {
-			a.openSubmenu(m.kbd, lv.cur, true)
-		}
-	case enter, space:
-		if lv.cur >= 0 {
-			a.chooseMenuItem(m.kbd, lv.cur, true)
-		}
-	case letter != 0:
-		move(menuLetter(lv.items, lv.cur, letter))
-	}
-}
-
-// menuPanel builds level li in panel: an overlayPopover 200 to 320 wide, at
-// most the window's height, scrolling (with the bar in its gutter) when its
-// rows do not fit. It returns the rows, the zero Element for separators.
-func (a *app) menuPanel(c *ui.Context, panel ui.Element, li int, winH float32) []ui.Element {
-	m := &a.popup
 	lv := m.levels[li]
+	if lv.scroll == nil {
+		lv.scroll = ui.NewScrollState()
+	}
 	name := m.name
-	if li > 0 {
+	if li > 0 && li-1 < len(m.levels) {
 		name = m.levels[li-1].items[lv.parent].label
 	}
-	maxH := winH - 2*menuWindowMargin
-	panel.Role(ui.RoleMenu).Label(name).MinWidth(menuMinW).MaxWidth(menuMaxW).MaxHeight(maxH)
-	overlayPanel(c, panel, overlayPopover)
-	fadeIn(c, panel)
-	panel.Clicked() // a press on the panel's padding stays in it
-	// mygo (v0.10) holds an attached panel to the room the window has, so a
-	// tall one is that high and its rows scroll; the gutter is kept for the
-	// bar.
-	tall := menuHeight(lv.items) > maxH
-	lv.box = panel.Bounds()
 	slot := false
 	for _, it := range lv.items {
 		slot = slot || it.icon != ""
@@ -610,62 +567,257 @@ func (a *app) menuPanel(c *ui.Context, panel ui.Element, li int, winH float32) [
 	if len(lv.rects) != len(lv.items) {
 		lv.rects = make([]ui.Rect, len(lv.items))
 	}
-	rows := make([]ui.Element, len(lv.items))
-	panel.Children(func() {
-		list := ui.Scroll(c).TrackScroll(&lv.scroll).Shrink(1).MinHeight(0)
-		right := float32(4)
-		if tall {
-			right = scrollGutter
-			list.ScrollbarInsets(0, scrollBarInset, 0, 0)
+	lv.rows = make([]ui.Element, len(lv.items))
+
+	ui.AttachTo(target, place, func(panel ui.Element) {
+		panel.Key("menu-panel:"+strconv.Itoa(li)).
+			Role(ui.RoleMenu).
+			Label(name).
+			Style(
+				s.Direction(s.Vertical),
+				s.MinWidth(menuMinW),
+				s.MaxWidth(menuMaxW),
+				s.MaxHeight(func() float32 { return max(listRowH, winSize.Get().Height-2*menuWindowMargin) }),
+			)
+		if li > 0 {
+			panel.Style(s.Margin(-4, 0, 0, 0))
 		}
-		// The list does not move, so the pointer's place in it changes only when
-		// the pointer moves: that, and not a menu opening under a resting
-		// pointer, hands the highlight to the row under it.
-		px, py, over := list.PointerPosition()
-		moved := over && lv.ptrSeen && (px != lv.ptr[0] || py != lv.ptr[1])
-		if over {
-			lv.ptr = [2]float32{px, py}
+		overlayPanel(panel, overlayPopover)
+		fadeIn(panel)
+		// Absorb clicks on panel padding so they don't fall through to the backdrop.
+		panel.KeepFocus().OnPointer(func(ui.PointerEvent) {})
+
+		if li == 0 {
+			rootPanel = panel
+			gen := m.gen
+			panel.Focusable().AutoFocus().OnKey(a.menuOnKey).OnFocusLeave(func() {
+				if a.popup.open && a.popup.gen == gen {
+					a.closeMenu()
+				}
+			})
 		}
-		lv.ptrSeen = true
+
+		tall := func() bool {
+			maxH := winSize.Get().Height - 2*menuWindowMargin
+			return menuHeight(lv.items) > maxH
+		}
+		list := ui.ScrollView().TrackScroll(lv.scroll).
+			Style(s.Shrink(1), s.MinHeight(0)).
+			ScrollbarInsets(s.Pad(0, scrollBarInset, 0, 0))
+		list.OnPointerMove(func(x, y float32) {
+			if lv.ptrSeen && x == lv.ptr[0] && y == lv.ptr[1] {
+				return
+			}
+			lv.ptr = [2]float32{x, y}
+			lv.ptrSeen = true
+			lv.ptrMoved = true
+			if lv.hoverIdx >= 0 && lv.hoverIdx < len(lv.items) {
+				a.menuHoverRow(c, li, lv.hoverIdx)
+			}
+		})
 		list.Children(func() {
-			ui.Column(c).Padding(4, right, 4, 4).Children(func() {
+			ui.Column().Style(
+				s.Padding(4),
+				s.PaddingRight(func() float32 {
+					if tall() {
+						return scrollGutter
+					}
+					return 4
+				}),
+			).Children(func() {
 				for i, it := range lv.items {
 					if it.separator {
-						listSeparator(c)
+						listSeparator()
 						continue
 					}
-					rows[i] = a.menuRow(c, li, i, slot, moved)
+					lv.rows[i] = a.menuRow(c, li, i, slot)
 				}
 			})
 		})
+
+		// Capture laid-out geometry once after layout (0 frames at rest) and
+		// refresh row rects whenever the list scrolls.
+		captureBounds := func() bool {
+			b := panel.Bounds()
+			if b.W <= 0 {
+				return false
+			}
+			lv.box = b
+			for i, r := range lv.rows {
+				if r != (ui.Element{}) {
+					lv.rects[i] = r.Bounds()
+				}
+			}
+			return true
+		}
+		ui.OnFrame(func(ui.Frame) bool {
+			return !captureBounds()
+		})
+		ui.Effect(func() {
+			lv.scroll.Y()
+			captureBounds()
+		})
+
+		if li == 0 {
+			ui.Effect(func() {
+				a.menuRev.Get()
+				if !m.open || len(m.levels) == 0 {
+					return
+				}
+				kbd := min(m.kbd, len(m.levels)-1)
+				curLv := m.levels[kbd]
+				if curLv.cur >= 0 && curLv.cur < len(curLv.rows) && curLv.rows[curLv.cur] != (ui.Element{}) {
+					rootPanel.ActiveDescendant(curLv.rows[curLv.cur])
+					if curLv.reveal {
+						curLv.reveal = false
+						curLv.rows[curLv.cur].ScrollIntoView(ui.ScrollIntoViewOptions{})
+					}
+				} else {
+					rootPanel.ActiveDescendant(ui.Element{})
+				}
+			})
+		}
+
+		// Recursively mount the next submenu level beside its parent row.
+		ui.DynamicOn(func() int {
+			a.menuRev.Get()
+			if li+1 < len(m.levels) {
+				return m.levels[li+1].parent
+			}
+			return -1
+		}, func(parentIdx int) {
+			if parentIdx >= 0 && parentIdx < len(lv.rows) && lv.rows[parentIdx] != (ui.Element{}) {
+				subPlace := ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 4, EdgeMargin: menuWindowMargin}
+				a.renderMenuLevel(li+1, lv.rows[parentIdx], subPlace, rootPanel, winSize)
+			}
+		})
 	})
-	return rows
 }
 
-// menuRow is row i of level li (see listRow): highlighted (SurfaceHover) where
-// the keyboard or the pointer is, checked with an Accent check and weight 600,
-// dimmed and skipped when disabled, with a chevron when it opens a submenu.
-func (a *app) menuRow(c *ui.Context, li, i int, slot, moved bool) ui.Element {
+// menuHoverRow highlights row i of level li under a moving pointer and starts
+// the submenuDelay timer to open its submenu (or close an unrelated submenu).
+func (a *app) menuHoverRow(c *ui.Context, li, i int) {
+	m := &a.popup
+	if !m.open || li < 0 || li >= len(m.levels) || i < 0 || i >= len(m.levels[li].items) {
+		return
+	}
+	lv := m.levels[li]
+	it := lv.items[i]
+	if it.disabled || it.separator {
+		return
+	}
+	if lv.cur == i && m.kbd == li {
+		return
+	}
+	lv.cur, m.kbd = i, li
+	for l := li; l > 0; l-- {
+		m.levels[l-1].cur = m.levels[l].parent // the rows leading here stay lit
+	}
+	a.cancelMenuIntent()
+	gen := m.gen
+	m.cancelIntent = c.After(submenuDelay, func() {
+		m.cancelIntent = nil
+		if !m.open || m.gen != gen || li >= len(m.levels) || m.levels[li].cur != i {
+			return
+		}
+		a.openSubmenu(li, i, false)
+	})
+	a.notifyMenu()
+}
+
+// menuOnKey moves the keyboard through the menu: Up and Down (going round,
+// skipping separators and disabled items), Home and End, Right or Enter into a
+// submenu, Left out of it, Enter or Space to choose, Escape to close the
+// innermost level, and a letter to the next item starting with it.
+func (a *app) menuOnKey(ev ui.KeyEvent) bool {
+	if ev.Mods != 0 {
+		return false
+	}
+	m := &a.popup
+	if !m.open || len(m.levels) == 0 {
+		return false
+	}
+	m.kbd = min(m.kbd, len(m.levels)-1)
+	lv := m.levels[m.kbd]
+	move := func(to int) {
+		lv.ptrMoved = false
+		lv.cur, lv.reveal = to, true
+		a.cancelMenuIntent()
+		a.notifyMenu()
+	}
+	switch {
+	case ev.Key == ui.KeyEscape:
+		a.cancelMenuIntent()
+		if len(m.levels) > 1 {
+			m.levels = m.levels[:len(m.levels)-1]
+			m.kbd = min(m.kbd, len(m.levels)-1)
+			a.notifyMenu()
+		} else {
+			a.closeMenu()
+		}
+		return true
+	case ev.Key == ui.KeyDown:
+		move(nextMenuItem(lv.items, lv.cur, 1))
+		return true
+	case ev.Key == ui.KeyUp:
+		move(nextMenuItem(lv.items, lv.cur, -1))
+		return true
+	case ev.Key == ui.KeyHome:
+		move(nextMenuItem(lv.items, -1, 1))
+		return true
+	case ev.Key == ui.KeyEnd:
+		move(nextMenuItem(lv.items, -1, -1))
+		return true
+	case ev.Key == ui.KeyLeft:
+		a.cancelMenuIntent()
+		if m.kbd > 0 {
+			m.levels = m.levels[:m.kbd]
+			m.kbd--
+			a.notifyMenu()
+		}
+		return true
+	case ev.Key == ui.KeyRight:
+		a.cancelMenuIntent()
+		if lv.cur >= 0 && lv.items[lv.cur].submenu {
+			a.openSubmenu(m.kbd, lv.cur, true)
+		}
+		return true
+	case ev.Key == ui.KeyEnter, ev.Key == ui.KeySpace:
+		a.cancelMenuIntent()
+		if lv.cur >= 0 {
+			a.chooseMenuItem(m.kbd, lv.cur, true)
+		}
+		return true
+	case ev.Key >= ui.KeyA && ev.Key <= ui.KeyZ:
+		move(menuLetter(lv.items, lv.cur, 'a'+rune(ev.Key-ui.KeyA)))
+		return true
+	case ev.Key >= ui.Key0 && ev.Key <= ui.Key9:
+		move(menuLetter(lv.items, lv.cur, '0'+rune(ev.Key-ui.Key0)))
+		return true
+	}
+	return false
+}
+
+// menuRow is row i of level li (see listRow): highlighted (ActiveFill) where
+// the keyboard or the pointer is, checked with an Accent check, dimmed and
+// skipped when disabled, with a chevron when it opens a submenu.
+func (a *app) menuRow(c *ui.Context, li, i int, slot bool) ui.Element {
 	m := &a.popup
 	lv := m.levels[li]
 	it := lv.items[i]
-	row := ui.Row(c.Key("menu-item:" + strconv.Itoa(i))).Label(it.label)
+	idx := i
+	levelIdx := li
+	row := ui.Row().Key("menu-item:" + strconv.Itoa(i)).Label(it.label)
 	if it.radio {
 		row.Role(ui.RoleMenuItemRadio).Checked(it.checked)
 	} else {
 		row.Role(ui.RoleMenuItem)
 	}
 	if it.submenu {
-		row.Expanded(li+1 < len(m.levels) && m.levels[li+1].parent == i)
-	}
-	if moved && !it.disabled && row.Hovered() && (lv.cur != i || m.kbd != li) {
-		lv.cur, m.kbd = i, li
-		for l := li; l > 0; l-- {
-			m.levels[l-1].cur = m.levels[l].parent // the rows leading here stay lit
-		}
-		m.intent = menuIntent{on: true, level: li, row: i, at: c.Now()}
-		c.After(submenuDelay)
-		c.AnimationFrame() // the row that had the highlight was drawn already
+		row.Expanded(func() bool {
+			a.menuRev.Get()
+			return levelIdx+1 < len(m.levels) && m.levels[levelIdx+1].parent == idx
+		})
 	}
 	var ic *ui.SVG
 	if it.icon != "" {
@@ -675,19 +827,28 @@ func (a *app) menuRow(c *ui.Context, li, i int, slot, moved bool) ui.Element {
 	if it.shortcut != nil {
 		shortcut = it.shortcut.String()
 	}
-	listRow(c, row, rowSpec{
+	listRow(row, rowSpec{
 		Icon: ic, IconSlot: slot, Label: it.label, Shortcut: shortcut,
-		Checked: it.checked, Disabled: it.disabled, Highlighted: lv.cur == i && !it.disabled, Submenu: it.submenu,
-		Danger: it.danger,
+		Checked: it.checked, Disabled: it.disabled,
+		HighlightedFn: func() bool {
+			a.menuRev.Get()
+			return lv.cur == idx && !it.disabled
+		},
+		Submenu: it.submenu,
+		Danger:  it.danger,
 	})
-	if lv.cur == i && lv.reveal {
-		row.ScrollIntoView()
-		lv.reveal = false
-	}
-	if row.Clicked() {
-		a.chooseMenuItem(li, i, false)
-		c.AnimationFrame()
-	}
-	lv.rects[i] = row.Bounds()
+	row.OnHover(func(in bool) {
+		if in {
+			lv.hoverIdx = idx
+			if lv.ptrMoved {
+				a.menuHoverRow(c, levelIdx, idx)
+			}
+		} else if lv.hoverIdx == idx {
+			lv.hoverIdx = -1
+		}
+	})
+	row.OnClick(func() {
+		a.chooseMenuItem(levelIdx, idx, false)
+	})
 	return row
 }

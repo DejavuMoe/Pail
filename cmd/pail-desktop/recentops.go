@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -126,14 +127,14 @@ func (e opEntry) clock(now time.Time) string {
 
 // opIcon is the icon and colour of how an operation ended: three shapes, so
 // that the colour is not the only cue.
-func opIcon(k tokens, s opState) (name string, col ui.Color) {
-	switch s {
+func opIcon(st opState) (name string, col style.Color) {
+	switch st {
 	case opFailed:
-		return "circle-alert", k.Danger
+		return "circle-alert", style.Palette.Danger
 	case opCanceled:
-		return "x", k.TextMuted
+		return "x", style.Palette.TextMuted
 	}
-	return "circle-check", k.Success
+	return "circle-check", style.Palette.Success
 }
 
 // severalAccounts reports whether the list holds operations of more than one
@@ -147,57 +148,95 @@ func severalAccounts(ops []opEntry) bool {
 	return false
 }
 
-// recentOpsPopover shows the list over the status bar while a.opsOpen is set,
-// anchored to the time (anchor), newest operation first. Clicking outside it
-// or pressing Escape closes it.
-func (a *app) recentOpsPopover(c *ui.Context, anchor ui.Element) {
-	if !a.opsOpen {
-		return
-	}
-	k := tk(c)
-	winW, winH := c.Size()
-	a.trimOps() // a lowered limit shows at once
+// visibleOps returns a.ops capped to the current RecentOps setting without
+// mutating state during view rendering.
+func (a *app) visibleOps() []opEntry {
 	ops := a.ops
-	body := float32(opsEmptyH)
-	if len(ops) > 0 {
-		body = float32(len(ops))*opsRowH + 8
+	if over := len(ops) - a.opsLimit(); over > 0 {
+		ops = ops[over:]
 	}
-	maxH := min(opsMaxH, winH-statusBarH-16)
-	h := min(opsHeadH+1+body, maxH)
-	tall := opsHeadH+1+body > maxH
-	ui.PopoverBase(c, anchor, &a.opsOpen, func(panel ui.Element) {
-		panel.Width(min(opsPanelW, winW-16)).Height(h).Margin(4, 0, 0, 0).Label(locales.RecentOpsTitle())
-		overlayPanel(c, panel, overlayPopover)
-		fadeIn(c, panel)
+	return ops
+}
 
-		ui.Row(c.Key("ops-head")).Height(opsHeadH).Padding(0, 8, 0, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Text(c, locales.RecentOpsTitle()).FontSize(sizeBody).FontWeight(600).TextColor(k.Text).SingleLine()
+// recentOpsPopover shows the list over the status bar while a.opsOpenSig is
+// set, anchored to the time (anchor), newest operation first. Clicking outside
+// it or pressing Escape closes it.
+func (a *app) recentOpsPopover(anchor ui.Element) {
+	c := ui.Current()
+	winSize := c.Size()
+	ui.Watch(a.opsOpenSig.Get, func(on, _ bool) {
+		if on {
+			a.trimOps() // a lowered limit shows at once
+		}
+	})
+	ui.PopoverBase(anchor, a.opsOpenSig, func(panel ui.Element) {
+		opsMemo := ui.NewMemoFunc(func() []opEntry {
+			a.opsRev.Get()
+			a.toolRev.Get()
+			return a.visibleOps()
+		}, nil)
+		panelH := ui.NewMemo(func() float32 {
+			ops := opsMemo.Get()
+			winH := winSize.Get().Height
+			body := float32(opsEmptyH)
 			if len(ops) > 0 {
-				ui.Text(c, groupInt(len(ops))).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine()
+				body = float32(len(ops))*opsRowH + 8
 			}
-			ui.Spacer(c)
-			if len(ops) > 0 {
-				ghostButton(c, nil, locales.RecentOpsClear(), locales.RecentOpsClearTip(), false).Height(24).OnClick(a.clearOps)
-			}
+			maxH := min(opsMaxH, winH-statusBarH-16)
+			return min(opsHeadH+1+body, maxH)
 		})
-		hairline(c).Shrink(0)
-		if len(ops) == 0 {
-			emptyBlock(c, "history", locales.RecentOpsEmpty(), "", 0)
-			return
-		}
-		multi := severalAccounts(ops)
-		now := time.Now()
-		list := ui.Scroll(c.Key("ops-list")).Shrink(1).MinHeight(0)
-		right := float32(4)
-		if tall {
-			right = scrollGutter
-			list.ScrollbarInsets(0, scrollBarInset, 0, 0)
-		}
-		list.Children(func() {
-			ui.Column(c).Padding(4, right, 4, 4).Children(func() {
-				for i := len(ops) - 1; i >= 0; i-- { // the newest on top
-					a.opRow(c, ops[i], multi, now)
-				}
+		panel.Style(
+			style.Width(func() float32 { return min(opsPanelW, winSize.Get().Width-16) }),
+			style.Height(panelH),
+			style.Margin(4, 0, 0, 0),
+		).Label(func() string {
+			a.langRev.Get()
+			return locales.RecentOpsTitle()
+		})
+		overlayPanel(panel, overlayPopover)
+		fadeIn(panel)
+
+		ui.Row().Key("ops-head").Style(style.Height(opsHeadH), style.Padding(0, 8, 0, 12), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Text(func() string {
+				a.langRev.Get()
+				return locales.RecentOpsTitle()
+			}).Style(style.FontSize(sizeBody), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			ui.Show(func() bool { return len(opsMemo.Get()) > 0 }, func() {
+				ui.Text(func() string { return groupInt(len(opsMemo.Get())) }).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			})
+			ui.Spacer()
+			ui.Show(func() bool { return len(opsMemo.Get()) > 0 }, func() {
+				ui.DynamicOn(a.langRev.Get, func(uint64) {
+					ghostButton(nil, locales.RecentOpsClear(), locales.RecentOpsClearTip(), false).Style(style.Height(24)).OnClick(a.clearOps)
+				})
+			})
+		})
+		hairline().Style(style.NoShrink(true))
+		ui.Dynamic(func() {
+			ops := opsMemo.Get()
+			a.langRev.Get()
+			winH := winSize.Get().Height
+			if len(ops) == 0 {
+				emptyBlock("history", locales.RecentOpsEmpty(), "", 0)
+				return
+			}
+			body := float32(len(ops))*opsRowH + 8
+			maxH := min(opsMaxH, winH-statusBarH-16)
+			tall := opsHeadH+1+body > maxH
+			multi := severalAccounts(ops)
+			now := time.Now()
+			list := ui.ScrollView().Key("ops-list").Style(style.Shrink(1), style.MinHeight(0))
+			right := float32(4)
+			if tall {
+				right = scrollGutter
+				list.ScrollbarInsets(style.Pad(0, scrollBarInset, 0, 0))
+			}
+			list.Children(func() {
+				ui.Column().Style(style.Padding(4, right, 4, 4)).Children(func() {
+					for i := len(ops) - 1; i >= 0; i-- { // the newest on top
+						a.opRow(ops[i], multi, now)
+					}
+				})
 			})
 		})
 	})
@@ -205,22 +244,21 @@ func (a *app) recentOpsPopover(c *ui.Context, anchor ui.Element) {
 
 // opRow is one operation of the list: how it ended (an icon), what it was and
 // the details under it, how long it took and when it ended.
-func (a *app) opRow(c *ui.Context, e opEntry, withAccount bool, now time.Time) {
-	k := tk(c)
+func (a *app) opRow(e opEntry, withAccount bool, now time.Time) {
 	detail := e.detail(withAccount)
-	icon, col := opIcon(k, e.state)
-	ui.Row(c.Key("op:"+strconv.FormatUint(e.seq, 10))).Height(opsRowH).Padding(0, 8).Gap(10).AlignItems(ui.Center).Shrink(0).
+	icon, col := opIcon(e.state)
+	ui.Row().Key("op:"+strconv.FormatUint(e.seq, 10)).Style(style.Height(opsRowH), style.Padding(0, 8), style.Gap(10), style.Align(style.Center), style.NoShrink(true)).
 		Label(e.label()).Children(func() {
-		ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(col).Shrink(0)
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, e.name()).FontSize(sizeBody).TextColor(k.Text).SingleLine()
+		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(col), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+			ui.Text(e.name()).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			if detail != "" {
-				tipIfCut(ui.Text(c, detail).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine(), detail)
+				tipIfCut(ui.Text(detail).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)), detail)
 			}
 		})
-		ui.Column(c).Shrink(0).AlignItems(ui.End).Gap(2).Children(func() {
-			ui.Text(c, e.took()).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().FontFeatures("tnum")
-			ui.Text(c, e.clock(now)).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine().FontFeatures("tnum")
+		ui.Column().Style(style.NoShrink(true), style.Align(style.End), style.Gap(2)).Children(func() {
+			ui.Text(e.took()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.FontFeatures("tnum"))
+			ui.Text(e.clock(now)).Style(style.FontSize(sizeSecondary), fgTok(func(k tokens) style.Color { return k.TextSubtle }), style.SingleLine(true), style.FontFeatures("tnum"))
 		})
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,63 +15,93 @@ import (
 var toolIDs = []string{"sync", "cloudfront", "rules", "mime", "multipart"}
 
 // sidebar is the account switcher, the bucket list and the tool list.
-func (a *app) sidebar(c *ui.Context) {
-	k := tk(c)
-	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Background(k.Sidebar).Children(func() {
-		a.accountSwitcher(c)
-		a.bucketList(c)
-		a.toolList(c)
+func (a *app) sidebar() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		bgTok(func(k tokens) s.Color { return k.Sidebar }),
+	).Children(func() {
+		a.accountSwitcher()
+		a.bucketList()
+		a.toolList()
 	})
 }
 
 // accountSwitcher is the sidebar's 44px header, level with the toolbar. On
 // macOS the traffic lights take the room c.TitleBar().Left at its left end;
 // that room, like any free space here, drags the window.
-func (a *app) accountSwitcher(c *ui.Context) {
+func (a *app) accountSwitcher() {
+	c := ui.Current()
 	bar := c.TitleBar()
-	ui.Row(c).Height(topBarH).Shrink(0).AlignItems(ui.Center).DragWindow().Children(func() {
-		if bar.Left > 0 {
-			ui.Box(c).Width(bar.Left).Height(topBarH).Shrink(0)
-		}
-		a.accountButton(c)
+	ui.Row().Style(s.Height(topBarH), s.NoShrink(true), s.Align(s.Center)).DragWindow().Children(func() {
+		ui.Show(func() bool { return bar.Get().Left > 0 }, func() {
+			ui.Box().Style(
+				s.Width(func() float32 { return bar.Get().Left }),
+				s.Height(topBarH), s.NoShrink(true),
+			)
+		})
+		a.accountButton()
 	})
 }
 
 // accountButton is one 44px hover target: initial tile, name over region,
 // chevron. It opens the account menu.
-func (a *app) accountButton(c *ui.Context) {
-	k := tk(c)
-	ac := a.account()
-	name, sub := ac.Name, ac.Region
-	if sub == "" && ac.Profile != "" {
-		sub = ac.Profile
-	}
-	if sub == "" {
-		sub = ac.Endpoint
-	}
-	if ac.ID == "" {
-		name, sub = locales.SidebarNoAccount(), locales.SidebarAddOneToStart()
-	}
-	btn := ui.ButtonBase(c.Key("account")).Label(locales.CommonAccount()).Tooltip(locales.SidebarSwitchAccount()).Height(topBarH).Grow(1).MinWidth(0).Padding(0, 16).Gap(8).AlignItems(ui.Center)
-	if btn.Hovered() {
-		btn.Background(k.SurfaceHover)
-	}
-	btn.Children(func() {
-		ui.Box(c).Size(24, 24).Radius(RadiusControl).Background(k.ActiveFill).Center().Shrink(0).Children(func() {
-			ui.Text(c, initialOf(name)).FontSize(sizeSecondary).FontWeight(600).TextColor(k.Text)
-		})
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, name).FontSize(sizeBody).FontWeight(500).TextColor(k.Text).SingleLine()
-			if ac.SecretMissing {
-				secretBadge(c)
-			} else {
-				ui.Text(c, sub).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine()
-			}
-		})
-		ui.Icon(c, icons.Get("chevron-down")).FontSize(14).TextColor(k.TextMuted)
+func (a *app) accountButton() {
+	acctMemo := ui.NewMemoFunc(func() Account {
+		a.accountsSig.Get()
+		a.accountIDSig.Get()
+		a.navRev.Get()
+		return a.account()
+	}, nil)
+	nameSub := ui.NewMemo(func() [2]string {
+		a.langRev.Get()
+		ac := acctMemo.Get()
+		name, sub := ac.Name, ac.Region
+		if sub == "" && ac.Profile != "" {
+			sub = ac.Profile
+		}
+		if sub == "" {
+			sub = ac.Endpoint
+		}
+		if ac.ID == "" {
+			name, sub = locales.SidebarNoAccount(), locales.SidebarAddOneToStart()
+		}
+		return [2]string{name, sub}
 	})
-	a.buttonMenu(c, btn, "account", locales.CommonAccount(), func(m *menuBuilder) {
+	btn := ui.ButtonBase().Key("account").
+		Label(func() string { a.langRev.Get(); return locales.CommonAccount() }).
+		Tooltip(func() string { a.langRev.Get(); return locales.SidebarSwitchAccount() }).
+		Style(
+			s.Height(topBarH), s.Grow(1), s.MinWidth(0), s.Padding(0, 16), s.Gap(8), s.Align(s.Center),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+		)
+	btn.Children(func() {
+		ui.Box().Style(
+			s.Width(24), s.Height(24), s.Radius(RadiusControl),
+			bgTok(func(k tokens) s.Color { return k.ActiveFill }),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+		).Children(func() {
+			ui.Text(func() string { return initialOf(nameSub.Get()[0]) }).Style(
+				s.FontSize(sizeSecondary), s.FontWeight(600), s.TextColor(s.Palette.Text),
+			)
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(func() string { return nameSub.Get()[0] }).Style(
+				s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true),
+			)
+			ui.Show(func() bool { return acctMemo.Get().SecretMissing }, func() {
+				a.secretBadge()
+			}, func() {
+				ui.Text(func() string { return nameSub.Get()[1] }).Style(
+					s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true),
+				)
+			})
+		})
+		ui.Icon(icons.Get("chevron-down")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+	})
+	a.buttonMenu(btn, "account", locales.CommonAccount(), func(m *menuBuilder) {
+		ac := a.account()
 		for _, x := range a.accounts {
+			x := x
 			label := x.Name
 			if x.SecretMissing {
 				label = locales.SidebarAccountSecretMissing(x.Name)
@@ -90,12 +121,18 @@ func (a *app) accountButton(c *ui.Context) {
 // secretBadge replaces the region line of an account that lost its secret: a
 // Warning-tinted pill with a triangle icon (icon, fill and words; the text keeps
 // the Text color for contrast).
-func secretBadge(c *ui.Context) {
-	k := tk(c)
-	ui.Row(c).Height(16).Padding(0, 5).Gap(3).Radius(RadiusSmall).AlignItems(ui.Center).AlignSelf(ui.Start).
-		Background(k.Warning.Alpha(0.14)).Border(1, k.Warning.Alpha(0.45)).Children(func() {
-		ui.Icon(c, icons.Get("triangle-alert")).FontSize(10).TextColor(k.Warning)
-		ui.Text(c, locales.SidebarSecretMissing()).FontSize(sizeSecondary).FontWeight(500).TextColor(k.Text).SingleLine()
+func (a *app) secretBadge() {
+	ui.Row().Style(
+		s.Height(16), s.Padding(0, 5), s.Gap(3), s.Radius(RadiusSmall),
+		s.Align(s.Center), s.AlignSelf(s.Start),
+		s.Background(s.Palette.Warning.Alpha(0.14)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Warning.Alpha(0.45)),
+	).Children(func() {
+		ui.Icon(icons.Get("triangle-alert")).Style(s.FontSize(10), s.TextColor(s.Palette.Warning))
+		ui.Text(func() string {
+			a.langRev.Get()
+			return locales.SidebarSecretMissing()
+		}).Style(s.FontSize(sizeSecondary), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
 }
 
@@ -108,14 +145,17 @@ func initialOf(name string) string {
 
 // sidebarLabel is a section label row: 16px side padding, 16 above, 6 below,
 // with an optional count in TextSubtle.
-func sidebarLabel(c *ui.Context, title string, count int, trailing func()) {
-	k := tk(c)
-	ui.Row(c).Padding(16, 16, 6, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-		sectionLabel(c, title)
-		if count > 0 {
-			ui.Text(c, groupInt(count)).FontSize(sizeSecondary).TextColor(k.TextSubtle)
+func sidebarLabel[T ui.StringValue](title T, count func() int, trailing func()) {
+	ui.Row().Style(s.Padding(16, 16, 6, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
+		sectionLabel(title)
+		if count != nil {
+			ui.Show(func() bool { return count() > 0 }, func() {
+				ui.Text(func() string { return groupInt(count()) }).Style(
+					s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }),
+				)
+			})
 		}
-		ui.Spacer(c)
+		ui.Spacer()
 		if trailing != nil {
 			trailing()
 		}
@@ -125,114 +165,179 @@ func sidebarLabel(c *ui.Context, title string, count int, trailing func()) {
 // sidebarItem is one 28px source-list row. The row sits 8px in from the
 // sidebar edge with 8px padding, so icons line up with the section labels.
 // A disabled row is dimmed and does nothing.
-func (a *app) sidebarItem(c *ui.Context, id string, icon *ui.SVG, name, region string, disabled bool) ui.Element {
-	k := tk(c)
-	on := a.navSel == id
-	row := ui.ButtonBase(c.Key(id)).Label(name).Height(28).Margin(0, 8).Padding(0, 8).Gap(8).Radius(RadiusControl).AlignItems(ui.Center).Disabled(disabled)
-	switch {
-	case disabled:
-		row.Opacity(0.4)
-	case on: // currentFill is its fill
-	case row.Hovered():
-		row.Background(k.SurfaceHover)
+func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, disabled func() bool) ui.Element {
+	isDisabled := disabled
+	if isDisabled == nil {
+		isDisabled = func() bool { return false }
 	}
+	on := ui.NewMemo(func() bool {
+		return !isDisabled() && a.navSelSig.Get() == id
+	})
+	row := ui.ButtonBase().Key(id).Label(name).Disabled(isDisabled).Checked(on).Style(
+		s.Height(28), s.Margin(0, 8), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusControl), s.Align(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Transparent)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
+	)
 	row.Children(func() {
-		ic := k.TextMuted
-		if on && !disabled {
-			ic = k.Accent
-			currentFill(c, &a.navMark, id, row)
-		}
-		ui.Icon(c, icon).FontSize(14).TextColor(ic)
-		ui.Text(c, name).FontSize(sizeBody).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0)
-		if region != "" {
-			rc := k.TextSubtle
-			if on && !disabled {
-				rc = k.TextMuted // TextSubtle on ActiveFill is under 3:1
-			}
-			ui.Text(c, region).FontSize(sizeSecondary).TextColor(rc).SingleLine().Shrink(0)
+		rowMark(&a.navMark, id, on.Get, row)
+		ui.Icon(icon).Style(
+			s.FontSize(14), s.TextColor(s.Palette.TextMuted),
+			s.When(on, s.TextColor(s.Palette.Accent)),
+		)
+		ui.Text(name).Style(
+			s.FontSize(sizeBody), s.TextColor(s.Palette.Text),
+			s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+		)
+		if region != nil {
+			ui.Show(func() bool { return region() != "" }, func() {
+				ui.Text(region).Style(
+					s.FontSize(sizeSecondary),
+					s.TextColor(ldTextSubtle),
+					s.When(on, s.TextColor(s.Palette.TextMuted)), // TextSubtle on ActiveFill is under 3:1
+					s.SingleLine(true), s.NoShrink(true),
+				)
+			})
 		}
 	})
-	if !disabled && row.Clicked() {
+	row.OnClick(func() {
+		if isDisabled() {
+			return
+		}
 		a.navSel = id
+		a.navSelSig.Set(id)
 		a.navigate()
-	}
+	})
 	return row
 }
 
-func (a *app) bucketList(c *ui.Context) {
-	k := tk(c)
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		sidebarLabel(c, locales.SidebarBuckets(), len(a.buckets), func() {
-			if a.bucketsLoad {
-				ui.Spinner(c).Size(12, 12)
+func (a *app) bucketList() {
+	ui.Watch(a.bucketFilterSig.Get, func(v, _ string) {
+		a.bucketFilter = v
+	})
+	hasAccount := ui.NewMemo(func() bool {
+		a.accountsSig.Get()
+		a.accountIDSig.Get()
+		return a.hasAccount()
+	})
+	filteredBuckets := ui.NewMemoFunc(func() []Bucket {
+		bs := a.bucketsSig.Get()
+		filter := strings.ToLower(strings.TrimSpace(a.bucketFilterSig.Get()))
+		a.navRev.Get()
+		if filter == "" {
+			return bs
+		}
+		var out []Bucket
+		for _, b := range bs {
+			label := a.bucketLabel(b.Name)
+			if b.Prefix != "" && label == b.Name {
+				label = b.Name + "/" + b.Prefix
 			}
-			if a.hasAccount() {
-				if iconButton(c, icons.Get("plus"), locales.SidebarNewBucket()).Clicked() {
-					a.openNewBucket()
-				}
+			if strings.Contains(strings.ToLower(b.Name), filter) || strings.Contains(strings.ToLower(label), filter) {
+				out = append(out, b)
 			}
-		})
-		// Its edge on the rows' fills (8), its icon on their icons (16).
-		ui.Box(c).Margin(0, 8, 8, 8).Children(func() {
-			searchBox(c, &a.bucketFilter, &a.filterH, locales.SidebarFilterBuckets(), locales.SidebarFilterBuckets(), 0, icons.Get("search"), icons.Get("x"))
-		})
-		if a.bucketsErr != "" {
-			ui.Column(c).Margin(0, 8, 8, 8).Padding(8).Gap(6).Radius(RadiusControl).
-				Background(k.Danger.Alpha(0.10)).Border(1, k.Danger.Alpha(0.35)).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-					ui.Icon(c, icons.Get("circle-alert")).FontSize(14).TextColor(k.Danger).Shrink(0).MarginY(1)
-					ui.Text(c, a.bucketsErrText()).FontSize(sizeSecondary).TextColor(k.Text).Grow(1).MinWidth(0)
-				})
-				ui.Row(c).Justify(ui.End).Gap(8).Children(func() {
-					switch a.bucketsFix {
-					case fixUnlock:
-						secondaryButton(c, locales.SidebarUnlock(), a.bucketsLoad).OnClick(func() {
-							id := a.accountID
-							a.askUnlock("buckets", func() {
-								if a.accountID == id {
-									a.loadBuckets(true)
-								}
-							})
-						})
-					case fixSecret:
-						secondaryButton(c, locales.SidebarEnterSecret(), false).OnClick(func() { a.openAccountForm(true) })
-					case fixNameBuckets:
-						// A refused list keeps Retry (the policy may just have been
-						// granted) and adds the way out for a key that may not list.
-						secondaryButton(c, locales.CommonRetry(), a.bucketsLoad).OnClick(func() { a.loadBuckets(true) })
-						secondaryButton(c, locales.SidebarNameBuckets(), false).OnClick(func() { a.openAccountForm(true) })
-					default:
-						secondaryButton(c, locales.CommonRetry(), a.bucketsLoad).OnClick(func() { a.loadBuckets(true) })
-					}
+		}
+		return out
+	}, nil)
+
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		sidebarLabel(func() string {
+			a.langRev.Get()
+			return locales.SidebarBuckets()
+		}, func() int {
+			return len(a.bucketsSig.Get())
+		}, func() {
+			ui.Show(a.bucketsLoadSig, func() {
+				ui.Spinner().Style(s.Width(12), s.Height(12))
+			})
+			ui.Show(hasAccount, func() {
+				ui.DynamicOn(a.langRev.Get, func(uint64) {
+					iconButton(icons.Get("plus"), locales.SidebarNewBucket()).OnClick(func() {
+						a.openNewBucket()
+					})
 				})
 			})
-		}
-		paneScroll(c, func() {
-			ui.Column(c).Gap(0).Children(func() {
-				filter := strings.ToLower(strings.TrimSpace(a.bucketFilter))
-				shown := 0
-				accountRegion := a.account().Region
-				for _, b := range a.buckets {
-					label := a.bucketLabel(b.Name)
-					if b.Prefix != "" && label == b.Name {
-						// Several folders of buckets tell apart by their paths; an
-						// alias the user gave stands for both.
-						label = b.Name + "/" + b.Prefix
+		})
+		// Its edge on the rows' fills (8), its icon on their icons (16).
+		ui.Box().Style(s.Margin(0, 8, 8, 8)).Children(func() {
+			ui.DynamicOn(a.langRev.Get, func(uint64) {
+				searchBox(a.bucketFilterSig, &a.filterEl, locales.SidebarFilterBuckets(), locales.SidebarFilterBuckets(), 0, icons.Get("search"), icons.Get("x"))
+			})
+		})
+		ui.Show(func() bool { return a.bucketsErrSig.Get() != "" }, func() {
+			ui.Dynamic(func() {
+				a.bucketsErrSig.Get()
+				a.navRev.Get()
+				a.langRev.Get()
+				ui.Column().Style(
+					s.Margin(0, 8, 8, 8), s.Padding(8), s.Gap(6), s.Radius(RadiusControl),
+					s.Background(s.Palette.Danger.Alpha(0.10)),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.35)),
+				).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Start)).Children(func() {
+						ui.Icon(icons.Get("circle-alert")).Style(s.FontSize(14), s.TextColor(s.Palette.Danger), s.NoShrink(true), s.Margin(1, 0, 1, 0))
+						ui.Text(a.bucketsErrText()).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
+					})
+					ui.Row().Style(s.Justify(s.End), s.Gap(8)).Children(func() {
+						switch a.bucketsFix {
+						case fixUnlock:
+							secondaryButton(locales.SidebarUnlock(), false).Disabled(a.bucketsLoadSig).OnClick(func() {
+								id := a.accountID
+								a.askUnlock("buckets", func() {
+									if a.accountID == id {
+										a.loadBuckets(true)
+									}
+								})
+							})
+						case fixSecret:
+							secondaryButton(locales.SidebarEnterSecret(), false).OnClick(func() { a.openAccountForm(true) })
+						case fixNameBuckets:
+							// A refused list keeps Retry (the policy may just have been
+							// granted) and adds the way out for a key that may not list.
+							secondaryButton(locales.CommonRetry(), false).Disabled(a.bucketsLoadSig).OnClick(func() { a.loadBuckets(true) })
+							secondaryButton(locales.SidebarNameBuckets(), false).OnClick(func() { a.openAccountForm(true) })
+						default:
+							secondaryButton(locales.CommonRetry(), false).Disabled(a.bucketsLoadSig).OnClick(func() { a.loadBuckets(true) })
+						}
+					})
+				})
+			})
+		})
+		paneScroll(func() {
+			ui.Column().Style(s.Gap(0)).Children(func() {
+				ui.For(filteredBuckets, func(b Bucket) string { return b.Name }, func(b Bucket) {
+					name := b.Name
+					prefix := b.Prefix
+					bRegion := b.Region
+					labelFn := func() string {
+						a.navRev.Get()
+						label := a.bucketLabel(name)
+						if prefix != "" && label == name {
+							// Several folders of buckets tell apart by their paths; an
+							// alias the user gave stands for both.
+							label = name + "/" + prefix
+						}
+						return label
 					}
-					if filter != "" && !strings.Contains(strings.ToLower(b.Name), filter) && !strings.Contains(strings.ToLower(label), filter) {
-						continue
+					regionFn := func() string {
+						a.accountsSig.Get()
+						a.accountIDSig.Get()
+						return rowRegion(bRegion, a.account().Region)
 					}
-					shown++
-					tip := a.bucketTip(b.Name)
-					if b.Region != "" {
-						tip += " · " + b.Region
+					tipFn := func() string {
+						a.navRev.Get()
+						a.langRev.Get()
+						tip := a.bucketTip(name)
+						if bRegion != "" {
+							tip += " · " + bRegion
+						}
+						if prefix != "" { // a named bucket opens in this folder
+							tip += " · " + prefix
+						}
+						return tip
 					}
-					if b.Prefix != "" { // a named bucket opens in this folder
-						tip += " · " + b.Prefix
-					}
-					item := a.sidebarItem(c, "b:"+b.Name, icons.Get("database"), label, rowRegion(b.Region, accountRegion), false).Tooltip(tip)
-					a.contextMenu(item, menuSpec{name: locales.MenuBucketActions(b.Name)}, func(m *menuBuilder) {
-						name := b.Name
+					item := a.sidebarItem("b:"+name, icons.Get("database"), labelFn, regionFn, nil).Tooltip(tipFn)
+					a.contextMenu(item, menuSpec{name: locales.MenuBucketActions(name)}, func(m *menuBuilder) {
 						m.Item(locales.SidebarOpen(), func() { a.openBucket(name) }).Icon("folder-open")
 						m.Item(locales.SidebarBucketSettings(), func() { a.openBucketSettings(name) }).Icon("sliders-horizontal")
 						m.Item(locales.SidebarSetAlias(), func() { a.openAliasDialog(name) }).Icon("pencil")
@@ -258,13 +363,21 @@ func (a *app) bucketList(c *ui.Context) {
 							a.toast(locales.SidebarBucketNameCopied())
 						}).Icon("tag")
 					})
-				}
-				if shown == 0 && len(a.buckets) > 0 {
-					ui.Text(c, locales.SidebarNoMatching()).FontSize(sizeSecondary).TextColor(k.TextMuted).Padding(8, 16)
-				}
-				if len(a.buckets) == 0 && !a.bucketsLoad && a.bucketsErr == "" && a.hasAccount() {
-					ui.Text(c, locales.SidebarNoBuckets()).FontSize(sizeSecondary).TextColor(k.TextMuted).Padding(8, 16)
-				}
+				})
+				ui.Show(func() bool { return len(filteredBuckets.Get()) == 0 && len(a.bucketsSig.Get()) > 0 }, func() {
+					ui.Text(func() string {
+						a.langRev.Get()
+						return locales.SidebarNoMatching()
+					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
+				})
+				ui.Show(func() bool {
+					return len(a.bucketsSig.Get()) == 0 && !a.bucketsLoadSig.Get() && a.bucketsErrSig.Get() == "" && hasAccount.Get()
+				}, func() {
+					ui.Text(func() string {
+						a.langRev.Get()
+						return locales.SidebarNoBuckets()
+					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
+				})
 			})
 		})
 	})
@@ -285,21 +398,31 @@ func rowRegion(bucket, account string) string {
 // header folds the group (collapseTools in settings.json); folded, only the
 // row of the tool that is open stays, so that the sidebar still says where the
 // user is. Settings shows either way.
-func (a *app) toolList(c *ui.Context) {
-	a.toolSync()
+func (a *app) toolList() {
 	row := func(id string) {
 		cmd := a.cmd("tool." + id)
-		a.sidebarItem(c, "t:"+id, icons.Get(cmd.Icon), cmd.text(), "", !a.enabled(cmd))
-	}
-	ui.Column(c).Padding(0, 0, 8, 0).Children(func() {
-		a.toolsHeader(c)
-		for _, id := range toolIDs {
-			if a.collapseTools && id != a.tool {
-				continue
-			}
-			row(id)
+		disabledFn := func() bool {
+			a.cmdRev.Get()
+			a.navRev.Get()
+			a.toolRev.Get()
+			return !a.enabled(cmd)
 		}
-		ui.Box(c).Height(8).Shrink(0)
+		a.sidebarItem("t:"+id, icons.Get(cmd.Icon), func() string {
+			a.langRev.Get()
+			return cmd.text()
+		}, nil, disabledFn)
+	}
+	ui.Column().Style(s.Padding(0, 0, 8, 0)).Children(func() {
+		a.toolsHeader()
+		for _, id := range toolIDs {
+			id := id
+			ui.Show(func() bool {
+				return !a.collapseToolsSig.Get() || a.toolSig.Get() == id
+			}, func() {
+				row(id)
+			})
+		}
+		ui.Box().Style(s.Height(8), s.NoShrink(true))
 		row("settings")
 	})
 }
@@ -307,31 +430,40 @@ func (a *app) toolList(c *ui.Context) {
 // toolsHeader is the "TOOLS" label as a button: the label, then a 12px chevron
 // (down while the group shows, right while it is folded). The row is inset
 // like the list rows (8 and 8), so the label stays level with their icons.
-func (a *app) toolsHeader(c *ui.Context) {
-	k := tk(c)
-	tip, icon := locales.SidebarToolsCollapse(), "chevron-down"
-	if a.collapseTools {
-		tip, icon = locales.SidebarToolsExpand(), "chevron-right"
-	}
-	b := ui.ButtonBase(c.Key("tools-header")).Label(locales.SidebarTools()).Tooltip(tip).Expanded(!a.collapseTools).
-		Height(24).Margin(10, 8, 2, 8).Padding(0, 8).Gap(4).Radius(RadiusControl).AlignItems(ui.Center).AlignSelf(ui.Start)
-	if b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
+func (a *app) toolsHeader() {
+	b := ui.ButtonBase().Key("tools-header").
+		Label(func() string { a.langRev.Get(); return locales.SidebarTools() }).
+		Tooltip(func() string {
+			a.langRev.Get()
+			if a.collapseToolsSig.Get() {
+				return locales.SidebarToolsExpand()
+			}
+			return locales.SidebarToolsCollapse()
+		}).
+		Expanded(func() bool { return !a.collapseToolsSig.Get() }).
+		Style(
+			s.Height(24), s.Margin(10, 8, 2, 8), s.Padding(0, 8), s.Gap(4), s.Radius(RadiusControl),
+			s.Align(s.Center), s.AlignSelf(s.Start),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+		)
 	b.Children(func() {
-		sectionLabel(c, locales.SidebarTools())
-		ui.Icon(c, icons.Get(icon)).FontSize(12).TextColor(k.TextSubtle)
+		sectionLabel(func() string { a.langRev.Get(); return locales.SidebarTools() })
+		ui.Show(a.collapseToolsSig, func() {
+			ui.Icon(icons.Get("chevron-right")).Style(s.FontSize(12), s.TextColor(ldTextSubtle))
+		}, func() {
+			ui.Icon(icons.Get("chevron-down")).Style(s.FontSize(12), s.TextColor(ldTextSubtle))
+		})
 	})
-	if b.Clicked() {
-		a.setCollapseTools(!a.collapseTools)
-	}
+	b.OnClick(func() {
+		a.setCollapseTools(!a.collapseToolsSig.Peek())
+	})
 }
 
-// setCollapseTools folds or unfolds the TOOLS group and saves the choice.
+// setCollapseTools folds or unfolds the TOOLS group and persists the choice.
 func (a *app) setCollapseTools(on bool) {
-	a.collapseTools = on
+	a.setCollapseToolsState(on)
 	a.applySetting("collapseTools", func(st *core.Settings) { st.CollapseTools = on }, func() {
-		a.collapseTools = a.svc.Settings().CollapseTools
+		a.setCollapseToolsState(a.svc.Settings().CollapseTools)
 	})
 }
 
@@ -356,7 +488,7 @@ const (
 )
 
 // bucketsErrText is the error line of the bucket list. The missing-secret
-// message is said again every frame, so it follows a language change.
+// message is computed on read, so it follows a language change.
 func (a *app) bucketsErrText() string {
 	if a.bucketsFix == fixSecret {
 		return locales.StateBucketsSecretMissing()
