@@ -2,6 +2,7 @@ package main
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
@@ -160,6 +161,9 @@ func sidebarLabel[T ui.StringValue](title T, count func() int, trailing func()) 
 	})
 }
 
+// sidebarRowH is the height of a sidebar row (sidebarItem).
+const sidebarRowH = 28
+
 // sidebarItem is one 28px source-list row. The row sits 8px in from the
 // sidebar edge with 8px padding, so icons line up with the section labels.
 // A disabled row is dimmed and does nothing.
@@ -172,7 +176,7 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 		return !isDisabled() && a.isNavSel(id)
 	})
 	row := ui.ButtonBase().Key(id).Label(name).Disabled(isDisabled).Checked(on).Style(
-		s.Height(28), s.Margin(0, 8), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusControl), s.Align(s.Center),
+		s.Height(sidebarRowH), s.Margin(0, 8), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusControl), s.Align(s.Center),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Checked(s.Background(s.Transparent)),
 		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
@@ -210,8 +214,17 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 
 func (a *app) bucketList() {
 	// The box writes bucketFilterSig; the twin is for the files that read it.
-	ui.Watch(a.bucketFilterSig.Get, func(v, _ string) {
+	var list *ui.ListElement[Bucket, string]
+	ui.Watch(a.bucketFilterSig.Get, func(v, was string) {
 		a.bucketFilter = v
+		if v == "" && was != "" && list != nil {
+			// Cleared, the list is whole again: the bucket chosen through the
+			// filter stays in view rather than the list going back to its top.
+			sel := a.navSelSig.Peek()
+			if i := slices.IndexFunc(a.bucketsSig.Peek(), func(b Bucket) bool { return "b:"+b.Name == sel }); i >= 0 {
+				list.ScrollTo(i, s.Center)
+			}
+		}
 	})
 	hasAccount := ui.NewMemo(func() bool {
 		a.accountsSig.Get()
@@ -300,81 +313,89 @@ func (a *app) bucketList() {
 				})
 			})
 		})
-		paneScroll(func() {
-			ui.Column().Style(s.Gap(0)).Children(func() {
-				ui.For(filteredBuckets, func(b Bucket) string { return b.Name }, func(b Bucket) {
-					name := b.Name
-					prefix := b.Prefix
-					bRegion := b.Region
-					labelFn := func() string {
-						a.accountsSig.Get() // the alias (bucketLabel)
-						a.accountIDSig.Get()
-						label := a.bucketLabel(name)
-						if prefix != "" && label == name {
-							// Several folders of buckets tell apart by their paths; an
-							// alias the user gave stands for both.
-							label = name + "/" + prefix
-						}
-						return label
-					}
-					regionFn := func() string {
-						a.accountsSig.Get()
-						a.accountIDSig.Get()
-						return rowRegion(bRegion, a.account().Region)
-					}
-					tipFn := func() string {
-						a.accountsSig.Get()
-						a.accountIDSig.Get()
-						tip := a.bucketTip(name)
-						if bRegion != "" {
-							tip += " · " + bRegion
-						}
-						if prefix != "" { // a named bucket opens in this folder
-							tip += " · " + prefix
-						}
-						return tip
-					}
-					item := a.sidebarItem("b:"+name, icons.Get("database"), labelFn, regionFn, nil).Tooltip(tipFn)
-					a.contextMenu(item, menuSpec{name: locales.MenuBucketActions(name)}, func(m *menuBuilder) {
-						m.Item(locales.SidebarOpen(), func() { a.openBucket(name) }).Icon("folder-open")
-						m.Item(locales.SidebarBucketSettings(), func() { a.openBucketSettings(name) }).Icon("sliders-horizontal")
-						m.Item(locales.SidebarSetAlias(), func() { a.openAliasDialog(name) }).Icon("pencil")
-						m.Separator()
-						m.Item(locales.SidebarDownloadBucket(), func() { a.downloadBucket(name) }).Icon("download")
-						m.Item(locales.SidebarCopyContents(), func() { a.openBucketCopy(name, false) }).Icon("copy")
-						m.Item(locales.SidebarMoveContents(), func() { a.openBucketCopy(name, true) }).Icon("arrow-left-right")
-						m.Separator()
-						m.Item(locales.SidebarChangeClass(), func() {
-							a.openRewrite(false, rewriteScope{loc: a.bucketRoot(name), all: true})
-						}).Icon("layers")
-						m.Item(locales.SidebarChangeEncryption(), func() {
-							a.openRewrite(true, rewriteScope{loc: a.bucketRoot(name), all: true})
-						}).Icon("file-lock")
-						if a.cfAvailable() {
-							m.Item(locales.SidebarInvalidateCloudFront(), func() { a.invalidateBucket(name) }).Icon("cloud")
-						}
-						// Emptying and deleting the bucket on the service are in
-						// Bucket settings › Empty or delete, not one click away here.
-						m.Separator()
-						m.Item(locales.SidebarCopyName(), func() {
-							a.copyText(name)
-							a.toast(locales.SidebarBucketNameCopied())
-						}).Icon("tag")
-					})
-				})
-				ui.Show(func() bool { return len(filteredBuckets.Get()) == 0 && len(a.bucketsSig.Get()) > 0 }, func() {
-					ui.Text(func() string {
-						return locales.SidebarNoMatching()
-					}).Style(secondaryText, s.Padding(8, 16))
-				})
-				ui.Show(func() bool {
-					return len(a.bucketsSig.Get()) == 0 && !a.bucketsLoadSig.Get() && a.bucketsErrSig.Get() == "" && hasAccount.Get()
-				}, func() {
-					ui.Text(func() string {
-						return locales.SidebarNoBuckets()
-					}).Style(secondaryText, s.Padding(8, 16))
-				})
+		ui.Show(func() bool { return len(filteredBuckets.Get()) == 0 && len(a.bucketsSig.Get()) > 0 }, func() {
+			ui.Text(func() string {
+				return locales.SidebarNoMatching()
+			}).Style(secondaryText, s.Padding(8, 16))
+		})
+		ui.Show(func() bool {
+			return len(a.bucketsSig.Get()) == 0 && !a.bucketsLoadSig.Get() && a.bucketsErrSig.Get() == "" && hasAccount.Get()
+		}, func() {
+			ui.Text(func() string {
+				return locales.SidebarNoBuckets()
+			}).Style(secondaryText, s.Padding(8, 16))
+		})
+		// The rows are made only while in view, and two beyond each edge: an
+		// account of ten thousand buckets costs what one of a hundred does.
+		list = ui.List(filteredBuckets, func(b Bucket) string { return b.Name }, func(b Bucket, _ ui.ListRow) {
+			a.vc.builds.bucketRows++
+			a.vc.bucketRowsLive++
+			ui.OnCleanup(func() { a.vc.bucketRowsLive-- })
+			name := b.Name
+			prefix := b.Prefix
+			bRegion := b.Region
+			labelFn := func() string {
+				a.accountsSig.Get() // the alias (bucketLabel)
+				a.accountIDSig.Get()
+				label := a.bucketLabel(name)
+				if prefix != "" && label == name {
+					// Several folders of buckets tell apart by their paths; an
+					// alias the user gave stands for both.
+					label = name + "/" + prefix
+				}
+				return label
+			}
+			regionFn := func() string {
+				a.accountsSig.Get()
+				a.accountIDSig.Get()
+				return rowRegion(bRegion, a.account().Region)
+			}
+			tipFn := func() string {
+				a.accountsSig.Get()
+				a.accountIDSig.Get()
+				tip := a.bucketTip(name)
+				if bRegion != "" {
+					tip += " · " + bRegion
+				}
+				if prefix != "" { // a named bucket opens in this folder
+					tip += " · " + prefix
+				}
+				return tip
+			}
+			item := a.sidebarItem("b:"+name, icons.Get("database"), labelFn, regionFn, nil).Tooltip(tipFn)
+			a.contextMenu(item, menuSpec{nameIn: func() string { return locales.MenuBucketActions(name) }}, func(m *menuBuilder) {
+				m.Item(locales.SidebarOpen(), func() { a.openBucket(name) }).Icon("folder-open")
+				m.Item(locales.SidebarBucketSettings(), func() { a.openBucketSettings(name) }).Icon("sliders-horizontal")
+				m.Item(locales.SidebarSetAlias(), func() { a.openAliasDialog(name) }).Icon("pencil")
+				m.Separator()
+				m.Item(locales.SidebarDownloadBucket(), func() { a.downloadBucket(name) }).Icon("download")
+				m.Item(locales.SidebarCopyContents(), func() { a.openBucketCopy(name, false) }).Icon("copy")
+				m.Item(locales.SidebarMoveContents(), func() { a.openBucketCopy(name, true) }).Icon("arrow-left-right")
+				m.Separator()
+				m.Item(locales.SidebarChangeClass(), func() {
+					a.openRewrite(false, rewriteScope{loc: a.bucketRoot(name), all: true})
+				}).Icon("layers")
+				m.Item(locales.SidebarChangeEncryption(), func() {
+					a.openRewrite(true, rewriteScope{loc: a.bucketRoot(name), all: true})
+				}).Icon("file-lock")
+				if a.cfAvailable() {
+					m.Item(locales.SidebarInvalidateCloudFront(), func() { a.invalidateBucket(name) }).Icon("cloud")
+				}
+				// Emptying and deleting the bucket on the service are in
+				// Bucket settings › Empty or delete, not one click away here.
+				m.Separator()
+				m.Item(locales.SidebarCopyName(), func() {
+					a.copyText(name)
+					a.toast(locales.SidebarBucketNameCopied())
+				}).Icon("tag")
 			})
+		}).RowHeight(sidebarRowH).Overscan(2).Label(locales.SidebarBuckets).Style(s.Grow(1), s.MinHeight(0))
+		list.ScrollbarInsets(s.Pad(0, 2, 0, 0)) // as paneScroll's
+		a.bucketRows = list
+		ui.OnCleanup(func() {
+			if a.bucketRows == list {
+				a.bucketRows = nil
+			}
 		})
 	})
 }

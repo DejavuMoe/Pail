@@ -6,11 +6,14 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// viewCache holds the counters of what the object browser derives (tests pin
-// that unchanged turns build nothing), and what edit_props.go keeps of the
-// selection's signature (selectionSig) until Wave 3 moves it there.
+// viewCache holds the counters of what the object browser and the sidebar
+// derive and make (tests pin that unchanged turns build nothing), and what
+// edit_props.go keeps of the selection's signature (selectionSig) until Wave 3
+// moves it there.
 type viewCache struct {
-	builds struct{ keys, selSum, folderSum, shown, sorted, clip, folded, rowText int }
+	builds struct{ keys, selSum, folderSum, shown, sorted, clip, folded, rowText, bucketRows int }
+	// bucketRowsLive is how many rows of the sidebar's bucket list are made.
+	bucketRowsLive int
 
 	sig             string
 	sigSel, sigRows uint64

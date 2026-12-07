@@ -335,6 +335,8 @@ type appNav struct {
 	// navIs tells each sidebar row whether it is the current one, waking the
 	// two rows whose answer changed; it is made with the view (shell.go).
 	navIs *ui.Selector[string]
+	// bucketRows is the sidebar's list of buckets while it is mounted.
+	bucketRows *ui.ListElement[Bucket, string]
 }
 
 // appListing is the open folder: what was loaded, and the rows the table

@@ -163,12 +163,23 @@ func nativeItems(nm *ui.Menu, items []*menuItem) {
 // technology calls it.
 type menuSpec struct {
 	name string // the menu's accessible name
+	// nameIn, when set, says the name as the menu opens, in the language then:
+	// a row made once keeps no text of the language it was made in.
+	nameIn func() string
 	// keyAt is where Shift+F10 or the menu key opens it, in window DIPs; nil
 	// opens it below the top of the element.
 	keyAt func() (x, y float32, ok bool)
 	// noKeys leaves Shift+F10 and the menu key to what has the focus inside the
 	// element, as a text input with its own editing menu.
 	noKeys bool
+}
+
+// title is the menu's accessible name as it opens.
+func (s menuSpec) title() string {
+	if s.nameIn != nil {
+		return s.nameIn()
+	}
+	return s.name
 }
 
 // contextMenu gives el a context menu, which build fills as it opens: where el
@@ -198,7 +209,7 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 				x, y = kx, ky
 			}
 		}
-		a.openContextMenu(spec.name, build, x, y, true)
+		a.openContextMenu(spec.title(), build, x, y, true)
 	}
 	// mygo finds which element a right-click is for, opening on the button's
 	// release on Windows and its press elsewhere. Leaving the system menu empty
@@ -207,7 +218,7 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 		if hasAt {
 			at := lastAt
 			hasAt = false
-			a.openContextMenu(spec.name, build, at.X, at.Y, false)
+			a.openContextMenu(spec.title(), build, at.X, at.Y, false)
 			return
 		}
 		if !spec.noKeys {
@@ -215,7 +226,7 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 			return
 		}
 		b := el.Bounds()
-		a.openContextMenu(spec.name, build, b.X, b.Y+min(b.H, 32), false)
+		a.openContextMenu(spec.title(), build, b.X, b.Y+min(b.H, 32), false)
 	})
 	if spec.noKeys {
 		return
