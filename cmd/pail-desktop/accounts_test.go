@@ -28,6 +28,7 @@ func closedPortURL(t *testing.T) string {
 func (h *harness) fillAccount(name, endpoint, access, secret string) {
 	f := &h.a.af
 	f.provider, f.name, f.endpoint, f.access, f.secret = 1, name, endpoint, access, secret
+	h.a.notifyDlg()
 	h.settle()
 }
 
@@ -66,14 +67,17 @@ func TestAccountDialogValidation(t *testing.T) {
 	}
 	// S3-compatible shows the endpoint and path-style, and checks the URL.
 	h.a.af.provider, h.a.af.endpoint = 1, "ftp://nope"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Endpoint", "Path-style addressing", "Use an http:// or https:// URL")
 	// Credentials follow the select.
 	h.a.af.creds = core.CredProfile
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Profile", "Enter a profile name")
 	h.mustNotHave("Secret access key")
 	h.a.af.creds = core.CredAnonymous
+	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Profile", "Access key ID")
 	// Advanced opens on click.
@@ -102,6 +106,7 @@ func TestAccountTestConnectionSuccessAndFailure(t *testing.T) {
 	}
 
 	h.a.af.endpoint = closedPortURL(t)
+	h.a.notifyDlg()
 	h.mustClick("Test connection")
 	h.waitFor("failed test", func() bool { return h.a.af.test == testFailed })
 	if !strings.Contains(h.a.af.testMsg, "Can't reach the server") {
@@ -119,6 +124,7 @@ func TestAccountSaveAddsAndSwitches(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.fillAccount("Staging", h.env.Srv.URL, "demo", "demo-secret")
 	h.a.af.path = true
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
 	accts := h.env.Svc.Accounts()
@@ -163,6 +169,7 @@ func TestEditAccountKeepsSecretWhenLeftEmpty(t *testing.T) {
 	}
 	h.mustHave("Edit account")
 	h.a.af.name = "Demo renamed"
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("renamed", func() bool { return h.env.Svc.Accounts()[0].Name == "Demo renamed" && !h.a.af.open })
 	// The old secret still works: the buckets load again.
@@ -219,7 +226,7 @@ func (h *harness) showSetting(label string) {
 		if r.H > 0 && mid >= 120 && mid <= testH-300 {
 			return
 		}
-		h.tt.Scroll(700, 300, 0, mid-300)
+		h.tt.Scroll(ui.Point{X: 700, Y: 300}, 0, mid-300)
 		h.settle()
 	}
 }
@@ -245,7 +252,7 @@ func (h *harness) settingRowEnd(label string) (x, y float32) {
 func (h *harness) settingField(label string) {
 	h.t.Helper()
 	x, y := h.settingRowEnd(label)
-	h.tt.ClickAt(x-settingsNumW+16, y)
+	h.tt.ClickAt(ui.Point{X: x - settingsNumW + 16, Y: y})
 	h.settle()
 }
 
@@ -258,7 +265,7 @@ func (h *harness) fieldBefore(text string) {
 	if !ok {
 		h.t.Fatalf("no element shows %q; have %q", text, h.tt.Texts())
 	}
-	h.tt.ClickAt(r.X-8-40, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X - 8 - 40, Y: r.Y + r.H/2})
 	h.settle()
 }
 
@@ -465,9 +472,10 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 			}
 			h.a.saveAccount()
 			old := nextCompletion(t, h.a)
-			h.a.af.open = false
+			h.a.setAfOpen(false)
 			h.a.openAccountForm(false)
 			h.a.af.name = "later-unsent-account"
+			h.a.notifyDlg()
 			old()
 			if f := h.a.af; !f.open || f.name != "later-unsent-account" || f.saving || f.saveErr != "" || h.a.accountID != h.env.Account.ID {
 				t.Fatalf("old account save changed new dialog/selection: open=%v name=%q saving=%v err=%q account=%q", f.open, f.name, f.saving, f.saveErr, h.a.accountID)
@@ -506,11 +514,13 @@ func TestAccountTestResultFollowsTheForm(t *testing.T) {
 	h.a.openAccountForm(true)
 	h.settle()
 	h.a.af.saveErr = "the keychain refused" // as a failed save leaves it
+	h.a.notifyDlg()
 	h.a.testAccount()
 	h.waitFor("test done", func() bool { return h.a.af.test == testOK })
 	h.settle()
 	h.mustHave("Connected")
 	h.a.af.endpoint = "http://elsewhere.invalid:9000"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Connected")
 }

@@ -166,7 +166,9 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.tt.ClickWith(ui.Shift, "manifest.json")
+	h.tt.HoldModifiers(ui.Shift)
+	_ = h.tt.Click("manifest.json")
+	h.tt.HoldModifiers(0)
 	h.settle()
 	h.mustClick("Headers")
 	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
@@ -216,7 +218,9 @@ func TestMultiSelectClearsAMixedField(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.tt.ClickWith(ui.Shift, "manifest.json")
+	h.tt.HoldModifiers(ui.Shift)
+	_ = h.tt.Click("manifest.json")
+	h.tt.HoldModifiers(0)
 	h.settle()
 	h.mustClick("Headers")
 	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
@@ -229,21 +233,22 @@ func TestMultiSelectClearsAMixedField(t *testing.T) {
 }
 
 func TestMultiSelectIgnoresAnEarlierLoadOfTheSameSelection(t *testing.T) {
+	ui.TakeTurn(t)
 	env, err := newDemoEnv(t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(env.Close)
 	posted := make(chan func(), 1)
-	a := &app{svc: env.Svc, ctx: context.Background(), post: func(f func()) { posted <- f }}
+	a := &app{svc: env.Svc, ctx: context.Background(), post: func(f func()) { posted <- f }, appSelection: appSelection{selSet: ui.NewSet[string]()}}
 	a.scope = Scope{AccountID: env.Account.ID, Bucket: bkt}
 	a.raw = []Entry{{Key: "manifest.json"}, {Key: "README.txt"}, {Key: "report.pdf"}}
 	a.rebuildRows()
 	load := func(other string) func() {
 		t.Helper()
-		a.sel.Clear()
-		a.sel.Add("manifest.json")
-		a.sel.Add(other)
+		a.selSet.Clear()
+		a.selSet.Add("manifest.json")
+		a.selSet.Add(other)
 		a.ensureProps()
 		select {
 		case apply := <-posted:
@@ -378,12 +383,12 @@ func TestTagsDraftClearsWhenSelectionChanges(t *testing.T) {
 			h.typeAndEnter("prod")
 			switch mode {
 			case "none":
-				h.a.sel.Clear()
+				h.a.selSet.Clear()
 			case "folder":
-				h.a.sel.Clear()
-				h.a.sel.Add("website/")
+				h.a.selSet.Clear()
+				h.a.selSet.Add("website/")
 			case "multiple":
-				h.a.sel.Add("README.txt")
+				h.a.selSet.Add("README.txt")
 			}
 			h.settle()
 			h.mustNotHave("Save", "Revert")
@@ -566,7 +571,7 @@ func waitStarted(t *testing.T, started <-chan struct{}) {
 // chooseForHeaders selects key alone on the Headers tab and waits for its form.
 func (h *harness) chooseForHeaders(key string) *propsForm {
 	h.t.Helper()
-	h.a.inspTab = 1
+	h.a.setInspTab(1)
 	h.a.setSingle(key)
 	p := &h.a.mg.props
 	h.waitFor("headers of "+key, func() bool {
@@ -744,7 +749,7 @@ func TestN1StorageClassRewriteKeepsTagDraft(t *testing.T) {
 	h := newHarness(t, "light")
 	started, release := holdRequests(t, h, isCopy)
 	h.chooseForHeaders("manifest.json")
-	h.a.inspTab = 2
+	h.a.setInspTab(2)
 	tg := &h.a.mg.tags
 	h.waitFor("tags", func() bool { return tg.ready && tg.key == "manifest.json" })
 	h.a.openRewriteSelection(false)
@@ -790,12 +795,13 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 				h.a.askDeleteVersions(loc, []core.ObjectRef{ref})
 				h.a.confirm.run()
 				h.a.confirm = confirmState{}
+				h.a.setConfirmOpen(false)
 			}
 			waitStarted(t, started)
 
 			p := h.chooseForHeaders("report.pdf")
 			p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-store"
-			h.a.inspTab = 4
+			h.a.setInspTab(4)
 			f := &h.a.mg.vers
 			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.state == loadReady && len(f.rows) > 0 })
 			vid := f.rows[0].VersionID
@@ -813,7 +819,7 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			if f.key != "report.pdf" || !f.sel[vid] {
 				t.Errorf("report.pdf's chosen versions lost: key=%q sel=%v", f.key, f.sel)
 			}
-			h.a.inspTab = 1
+			h.a.setInspTab(1)
 			h.tt.Frame()
 			if h.a.headKey != "report.pdf" || p.sig != h.a.selectionSig() || !p.hdrSet[hdrCacheControl] || !p.dirty() {
 				t.Fatalf("report.pdf's draft lost: headKey=%q set=%v", h.a.headKey, p.hdrSet)

@@ -80,7 +80,7 @@ func TestUploadCreatesTaskAndObject(t *testing.T) {
 	h := newHarness(t, "light")
 	data := bytes.Repeat([]byte("Pail"), 4096)
 	p := writeTemp(t, "hello.bin", data)
-	h.a.transfersOpen = false
+	h.a.setTransfersOpen(false)
 	h.a.uploadPaths([]string{p}) // what a drop onto the table calls
 	h.settle()
 	if !h.a.transfersOpen {
@@ -416,7 +416,7 @@ func TestNewFolderValidationAndCreate(t *testing.T) {
 	h.settle()
 	h.mustNotHave("Names cannot contain /")
 	h.mustClick("Create")
-	h.waitFor("folder created and selected", func() bool { return h.has("reports2/") && h.a.sel.Has("reports2/") })
+	h.waitFor("folder created and selected", func() bool { return h.has("reports2/") && h.a.selSet.Has("reports2/") })
 	if _, ok := h.env.Srv.Object(bkt, "reports2/"); !ok {
 		t.Error("the folder placeholder is not on the server")
 	}

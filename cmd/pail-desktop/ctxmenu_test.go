@@ -90,7 +90,7 @@ func (h *harness) chooseMenu(path ...string) error {
 		if r.W <= 0 {
 			return fmt.Errorf("the item %q is not laid out", label)
 		}
-		h.tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+		h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	}
 	// The action runs in the frame after the menu closed.
 	h.tt.Frame()
@@ -123,6 +123,7 @@ func (h *harness) openTestMenu(x, y float32, items func(m *menuBuilder)) {
 		h.t.Fatal("the test menu has no items")
 	}
 	h.a.popup.point, h.a.popup.x, h.a.popup.y = true, x, y
+	h.a.notifyMenu()
 	h.tt.Frame()
 	h.tt.Frame()
 	h.playOut()
@@ -243,13 +244,15 @@ func TestMenuKeyboardNavigation(t *testing.T) {
 func TestMenuSubmenuByKeyboardAndEscape(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("manifest.json") // the table has the focus
-	table := locales.ObjectsTable()
-	if !h.tt.Focused(table) {
+	// In MyGo 1.0 ui.Table folds keyboard focus onto tb.Rows inside the labeled
+	// table element, so Tester.Focused checks a row inside tb.Rows.
+	tableFocused := func() bool { return h.tt.Focused("manifest.json") }
+	if !tableFocused() {
 		t.Fatal("the table does not have the focus")
 	}
 	var log []string
 	h.openTestMenu(400, 200, testItems(&log))
-	if h.tt.Focused(table) {
+	if tableFocused() {
 		t.Fatal("the menu did not take the focus")
 	}
 	for _, k := range []ui.Key{ui.KeyEnd, ui.KeyUp} { // to Delta
@@ -285,7 +288,7 @@ func TestMenuSubmenuByKeyboardAndEscape(t *testing.T) {
 	if len(log) != 0 {
 		t.Errorf("closing ran %q", log)
 	}
-	if !h.tt.Focused(table) {
+	if !tableFocused() {
 		t.Error("the focus did not go back to the table")
 	}
 }
@@ -300,7 +303,7 @@ func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 		t.Fatal("no Inspector toggle")
 	}
 	h.openTestMenu(400, 200, testItems(&log))
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.settle()
 	if h.a.popup.open {
 		t.Fatal("a click outside left the menu open")
@@ -310,7 +313,7 @@ func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 	}
 	// A right-click outside closes it too.
 	h.openTestMenu(400, 200, testItems(&log))
-	h.tt.RightClickAt(900, 700)
+	h.tt.RightClickAt(ui.Point{X: 900, Y: 700})
 	h.settle()
 	if h.a.popup.open {
 		t.Error("a right-click outside left the menu open")
@@ -327,12 +330,12 @@ func TestMenuPointerHoverOpensSubmenuAndClickRuns(t *testing.T) {
 	var log []string
 	h.openTestMenu(400, 200, testItems(&log))
 	lv := h.a.popup.levels[0]
-	center := func(li, i int) (float32, float32) {
+	center := func(li, i int) ui.Point {
 		r := h.a.popup.levels[li].rects[i]
-		return r.X + r.W/2, r.Y + r.H/2
+		return ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
 	}
 	delta := slices.IndexFunc(lv.items, func(it *menuItem) bool { return it.label == "Delta" })
-	h.tt.Move(center(0, delta))
+	h.tt.MoveTo(center(0, delta))
 	h.tt.Frame()
 	if lv.cur != delta {
 		t.Fatalf("the pointer lit row %d, want Delta (%d)", lv.cur, delta)
@@ -349,13 +352,13 @@ func TestMenuPointerHoverOpensSubmenuAndClickRuns(t *testing.T) {
 		t.Fatal("resting on Delta did not open its submenu")
 	}
 	// Into the submenu: its row lights, Delta stays lit.
-	h.tt.Move(center(1, 1))
+	h.tt.MoveTo(center(1, 1))
 	h.tt.Frame()
 	if sub := h.a.popup.levels[1]; sub.cur != 1 || lv.cur != delta {
 		t.Fatalf("submenu cur %d, root cur %d", sub.cur, lv.cur)
 	}
 	// Disabled rows take no hover.
-	h.tt.Move(center(0, 1))
+	h.tt.MoveTo(center(0, 1))
 	h.tt.Frame()
 	if lv.cur == 1 {
 		t.Error("the pointer lit the disabled Bravo")
@@ -401,7 +404,7 @@ func TestMenuClosesOnResizeAndBlur(t *testing.T) {
 	// right-click outside the menu closes it and opens no second.
 	h.openTestMenu(40, 40, testItems(&log))
 	row := h.a.rowRects["manifest.json"]
-	h.tt.RightClickAt(row.X+row.W/2, row.Y+row.H/2)
+	h.tt.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	h.settle()
 	if h.a.popup.open {
 		t.Error("a right-click outside the open menu must close it, not open a second")
@@ -458,9 +461,9 @@ func TestMenuCheckedAndDisabledCues(t *testing.T) {
 				t.Errorf("disabled text contrast %.2f is not dimmer than enabled %.2f", dis, en)
 			}
 			r := lv.rects[1]
-			h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			h.tt.Frame()
-			h.tt.Move(r.X+r.W/2+2, r.Y+r.H/2)
+			h.tt.MoveTo(ui.Point{X: r.X + r.W/2 + 2, Y: r.Y + r.H/2})
 			h.tt.Frame()
 			if got := px(h.tt.Image(), r.X+2, r.Y+r.H/2); near(got, k.SurfaceHover, 2) {
 				t.Errorf("the disabled row is lit (%v)", got)
@@ -482,7 +485,7 @@ func TestMenusStayInsideTheSmallestWindow(t *testing.T) {
 			if !ok {
 				t.Fatal("no object table")
 			}
-			h.tt.RightClickAt(tbl.X+tbl.W-6, tbl.Y+tbl.H-6)
+			h.tt.RightClickAt(ui.Point{X: tbl.X + tbl.W - 6, Y: tbl.Y + tbl.H - 6})
 			h.tt.Frame()
 			h.tt.Frame()
 			if !h.a.popup.open {
@@ -706,7 +709,7 @@ func TestMenuSnapshots(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.tt.Frame()
-			h.tt.Move(1, 1) // away from the menu: no row lit
+			h.tt.MoveTo(ui.Point{X: 1, Y: 1}) // away from the menu: no row lit
 			h.tt.Frame()
 			h.tt.Key(0, ui.KeyDown)
 			h.tt.Frame()
@@ -720,7 +723,7 @@ func TestMenuSnapshots(t *testing.T) {
 			lv := h.a.popup.levels[0]
 			theme := slices.IndexFunc(lv.items, func(it *menuItem) bool { return it.label == locales.ChromeTheme() })
 			r := lv.rects[theme]
-			h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			h.tt.Frame()
 			h.tt.Advance(time.Second)
 			h.tt.Frame()

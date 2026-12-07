@@ -1,6 +1,11 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
 
 // The Settings page (settings_layout.go): the rail of sections beside the
 // column of cards.
@@ -31,11 +36,11 @@ func TestSettingsRailBringsASectionIntoView(t *testing.T) {
 	if n.pin != "diagnostics" {
 		t.Fatalf("the rail marks %q, want the section that was chosen", n.pin)
 	}
-	if n.scroll.Y <= 0 {
+	if n.scrollState().Y() <= 0 {
 		t.Fatal("the page did not scroll")
 	}
 
-	h.tt.Scroll(700, 300, 0, -200)
+	h.tt.Scroll(ui.Point{X: 700, Y: 300}, 0, -200)
 	h.settle()
 	h.tt.Frame()
 	if n.pin != "" {
@@ -46,8 +51,18 @@ func TestSettingsRailBringsASectionIntoView(t *testing.T) {
 // spied follows the scroll position, and the end of the page belongs to the
 // last section even when it is too short to reach the top.
 func TestSettingsRailFollowsThePage(t *testing.T) {
+	ui.TakeTurn(t)
 	n := settingsRail{tops: map[string]float32{"appearance": 0, "transfers": 300, "downloads": 700, "about": 1100}}
-	n.scroll.MaxY = 900
+	st := n.scrollState()
+	tt := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(st).Style(style.Width(200), style.Height(200)).Children(func() {
+			ui.Box().Style(style.Width(200), style.Height(1100))
+		})
+	}, 200, 200)
+	tt.Frame()
+	if got := st.MaxY(); got != 900 {
+		t.Fatalf("MaxY = %v, want 900", got)
+	}
 	for _, c := range []struct {
 		y    float32
 		want string
@@ -58,7 +73,8 @@ func TestSettingsRailFollowsThePage(t *testing.T) {
 		{699, "downloads"},
 		{899.5, "about"}, // the end of the page
 	} {
-		n.scroll.Y = c.y
+		st.ScrollTo(0, c.y)
+		tt.Frame()
 		if got := n.spied(); got != c.want {
 			t.Errorf("at %v the page stands in %q, want %q", c.y, got, c.want)
 		}

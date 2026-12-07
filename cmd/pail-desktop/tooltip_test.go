@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,13 +15,15 @@ import (
 // for the pointer to rest, then shows on an Inverse chip.
 func TestTooltipIsMygosOwnInTheInverseColours(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	const tip = "Calculate folder sizes"
 	for _, theme := range []string{"light", "dark"} {
 		k := tokensFor(theme == "dark")
-		view := func(c *ui.Context) {
-			k := applyTheme(c, theme)
-			ui.Column(c).Fill().Background(k.Background).Padding(80).Children(func() {
-				ui.ButtonBase(c).Label("calc").Tooltip(tip).Size(28, 28).Background(k.Surface)
+		view := func() {
+			themedTestRoot(theme, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(80)).Children(func() {
+					ui.ButtonBase().Label("calc").Tooltip(tip).Style(style.Width(28), style.Height(28), style.Background(style.Palette.Surface))
+				})
 			})
 		}
 		tt := ui.NewTester(view, 320, 200)
@@ -29,7 +32,7 @@ func TestTooltipIsMygosOwnInTheInverseColours(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: no button", theme)
 		}
-		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		tt.Frame()
 		tt.Advance(200 * time.Millisecond)
 		tt.Frame()
@@ -79,7 +82,7 @@ func (h *harness) hover(text string) {
 	if !ok {
 		h.t.Fatalf("no element with text %q; have %q", text, h.tt.Texts())
 	}
-	h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.tt.Frame()
 	h.tt.Advance(800 * time.Millisecond)
 	h.tt.Frame()
@@ -99,7 +102,7 @@ func (h *harness) hoverHelp(help string) {
 	if !h.tipShown(help) {
 		h.t.Errorf("the tip %q is not shown on hover; have %q", help, h.tt.Texts())
 	}
-	h.tt.Move(0, 0)
+	h.tt.MoveTo(ui.Point{})
 	h.tt.Frame()
 }
 
@@ -148,7 +151,7 @@ func TestCutNameShowsWholeInItsTip(t *testing.T) {
 	// tips counts the name's texts once the pointer has rested on its cell, less
 	// those before: the row's own label and text are there either way.
 	tips := func(name string) int {
-		h.tt.Move(0, 0)
+		h.tt.MoveTo(ui.Point{})
 		h.tt.Frame()
 		h.tt.Advance(800 * time.Millisecond)
 		h.tt.Frame()
@@ -157,7 +160,7 @@ func TestCutNameShowsWholeInItsTip(t *testing.T) {
 		if !ok {
 			t.Fatalf("no name cell for %q", name)
 		}
-		h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 		h.tt.Frame()
 		h.tt.Advance(800 * time.Millisecond)
 		h.tt.Frame()

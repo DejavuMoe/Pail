@@ -63,6 +63,7 @@ func TestProxyFieldsAreAppliedTogether(t *testing.T) {
 		{"127.0.0.1", "7890", "", "secret", "A password needs a user name"},
 	} {
 		f.host, f.port, f.user, f.pass = c.host, c.port, c.user, c.pass
+		h.a.notifyTool()
 		h.mustClick("Apply")
 		h.mustHave(c.want)
 		if h.env.Svc.Settings().Proxy != (core.ProxySettings{}) {
@@ -72,6 +73,7 @@ func TestProxyFieldsAreAppliedTogether(t *testing.T) {
 
 	// A good address is saved as it was cleaned.
 	f.host, f.port, f.user, f.pass = " [127.0.0.1] ", "7890", "", ""
+	h.a.notifyTool()
 	h.mustClick("Apply")
 	h.waitFor("proxy saved", func() bool { return h.env.Svc.Settings().Proxy.Scheme == core.ProxySOCKS5 })
 	h.settle()
@@ -89,6 +91,7 @@ func TestProxyFieldsAreAppliedTogether(t *testing.T) {
 
 	// A user name and password: the password goes to the secret store.
 	f.user, f.pass = "robin", "s3cret-pw"
+	h.a.notifyTool()
 	h.tt.Frame()
 	if !h.hasExactText("Apply") {
 		t.Fatal("no Apply for a typed password")
@@ -113,6 +116,7 @@ func TestProxyFieldsAreAppliedTogether(t *testing.T) {
 		t.Fatalf("saving another setting changed the proxy to %+v", got)
 	}
 	h.a.sf.loaded = false
+	h.a.notifyTool()
 	h.tt.Frame()
 	if f := h.a.sf.proxy; f.scheme != "socks5" || f.host != "127.0.0.1" || f.port != "7890" || f.user != "robin" || f.pass != "" {
 		t.Fatalf("the reloaded form shows %+v", f)
@@ -141,6 +145,7 @@ func TestProxyFormShowsAFailedSave(t *testing.T) {
 	h.pickProxyProtocol("Proxy server", "From environment", "HTTP")
 	f := &h.a.sf.proxy
 	f.host, f.port = "proxy.lan", "3128"
+	h.a.notifyTool()
 	cfg := filepath.Join(h.env.Dir, "settings.json")
 	if err := os.Remove(cfg); err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
@@ -171,21 +176,25 @@ func TestProxySectionInChinese(t *testing.T) {
 	h.mustClick("应用")
 	h.mustHave("请输入主机名或 IP 地址")
 	h.a.sf.proxy.host, h.a.sf.proxy.port = "proxy.lan", "99999"
+	h.a.notifyTool()
 	h.mustClick("应用")
 	h.mustHave("请输入 1 到 65535 的端口")
 	h.a.sf.proxy.port, h.a.sf.proxy.pass = "443", "x"
+	h.a.notifyTool()
 	h.mustClick("应用")
 	h.mustHave("填写密码时需要同时填写用户名")
+	h.setLocale("en")
 }
 
 func TestProxySectionIsTranslated(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openToolView("settings")
 	h.a.sf.proxy = proxyForm{scheme: core.ProxySOCKS5, host: "!", port: "x", pass: "p", tried: true, err: "x"}
+	h.a.notifyTool()
 	h.tt.Frame()
 	h.showSetting("Proxy server")
-	open := func() { h.a.sf.proxy.tried = true }
-	allowed := map[string]bool{"HTTP": true, "HTTPS": true, "SOCKS5": true, "!": true, "x": true}
+	open := func() { h.a.sf.proxy.tried = true; h.a.notifyTool() }
+	allowed := map[string]bool{"Divider": true, "HTTP": true, "HTTPS": true, "SOCKS5": true, "!": true, "x": true}
 	h.setLocale("en-XA")
 	h.expectTranslated("the Network section", plainIn(allowed), plainIn(settingsI18NAllow), plainPrefix("acme-"))
 	open()
@@ -204,6 +213,7 @@ func TestVaultResetListsTheProxyPassword(t *testing.T) {
 	h.mustClick("Reset vault…")
 	h.mustHave("Reset vault?", "Settings that lose their secret", "Proxy password")
 	h.a.vu.reset.typed = "RESET"
+	h.a.notifyDlg()
 	h.mustClick("Reset vault")
 	h.waitFor("reset", func() bool { return !h.a.vu.reset.open && !h.a.vaultMode() })
 	if h.env.Svc.Settings().Proxy.HasPassword || h.env.Svc.Settings().Proxy.Username != "robin" {
@@ -218,4 +228,5 @@ func TestVaultResetListsTheProxyPassword(t *testing.T) {
 	}
 	h.setLocale("zh-Hans")
 	h.mustHave("代理密码已丢失，请在“设置 › 网络”中重新输入。")
+	h.setLocale("en")
 }

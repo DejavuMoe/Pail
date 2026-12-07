@@ -84,17 +84,20 @@ func TestStatusBarShowsHowLongTheLastOperationTook(t *testing.T) {
 
 	// A longer time reads as seconds, in either language.
 	h.a.took = opTime{what: tookUpload, d: 3500 * time.Millisecond}
+	h.a.notifyOps()
 	h.tt.Frame()
 	h.mustHave("3.5 s", "The upload took 3.5 s")
 	h.setLocale("zh-Hans")
 	h.mustHave("3.5 s", "上传用时 3.5 s")
 	h.a.took = opTime{what: tookDelete, d: 12 * time.Second}
+	h.a.notifyOps()
 	h.tt.Frame()
 	h.mustHave("12 s", "删除用时 12 s")
 	h.setLocale("en")
 
 	// Another account's time says nothing here: switching clears it.
 	h.a.took = opTime{what: tookList, d: time.Second}
+	h.a.notifyOps()
 	h.a.selectAccount("")
 	if h.a.took.what != "" {
 		t.Fatalf("the time survived an account switch: %+v", h.a.took)
@@ -123,8 +126,8 @@ func TestUploadTimeIsNotReplacedByTheListThatFollowsIt(t *testing.T) {
 	// So is a delete, again followed by a refresh that keeps its time.
 	h.a.openScope(core.Location{AccountID: h.a.accountID, Bucket: bkt})
 	h.settle()
-	h.a.sel.Clear()
-	h.a.sel.Add("timed.bin")
+	h.a.selSet.Clear()
+	h.a.selSet.Add("timed.bin")
 	h.a.askDelete()
 	h.settle()
 	h.mustClick("Delete 1 item")

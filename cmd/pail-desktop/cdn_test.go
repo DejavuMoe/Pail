@@ -114,10 +114,12 @@ func TestCDNCommandsFollowTheSelection(t *testing.T) {
 
 	// Several objects plus a folder: the objects' links, newline-joined; open is single only.
 	h.mustClick("assets")
-	h.tt.ClickWith(ui.Cmd, "manifest.json")
-	h.tt.ClickWith(ui.Cmd, "README.txt")
+	h.tt.HoldModifiers(ui.Cmd)
+	_ = h.tt.Click("manifest.json")
+	_ = h.tt.Click("README.txt")
+	h.tt.HoldModifiers(0)
 	h.settle()
-	if n := h.a.sel.Len(); n != 3 {
+	if n := h.a.selSet.Len(); n != 3 {
 		t.Fatalf("selection = %d, want 3 (%v)", n, h.a.selectedKeys())
 	}
 	if h.a.enabled(h.a.cmd("opencdn")) {
@@ -197,7 +199,7 @@ func TestSignedURLDialogCopiesTheCDNURLWhenConfigured(t *testing.T) {
 	h.mustClick("Close")
 
 	h.setCDN(testCDN)
-	h.a.inspectorOpen = false // its own Copy CDN URL button would be found first
+	h.a.setInspectorOpen(false) // its own Copy CDN URL button would be found first
 	h.a.run("copysigned", "test")
 	h.settle()
 	h.mustClick("Generate")
@@ -253,10 +255,12 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 	h.settle()
 	h.mustHave("CDN URL", "CDN buckets")
 	h.a.af.cdnURL, h.a.af.cdnBuckets = testCDN, "acme-assets, acme-backups"
+	h.a.notifyDlg()
 	h.settle()
 	h.snapBoth("cdn-account-dialog")
 	h.a.af.cdnURL = " " + testCDN + "/ "
 	h.a.af.cdnBuckets = "acme-assets, acme-backups ,,acme-assets"
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("saved", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL != "" })
 	got := h.env.Svc.Accounts()[0]
@@ -272,6 +276,7 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 		t.Fatalf("form %q %q", h.a.af.cdnURL, h.a.af.cdnBuckets)
 	}
 	h.a.af.cdnURL, h.a.af.cdnBuckets = "", ""
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("cleared", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL == "" })
 	if b := h.env.Svc.Accounts()[0].CDNBuckets; len(b) != 0 {
@@ -286,6 +291,7 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 	h.settle()
 	h.a.af.cdnURL = "ftp://cdn.example.com"
 	h.a.af.cdnBuckets = "Not_A_Bucket"
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.mustHave("CDN URL must be an http(s) URL without credentials, query or fragment")
 	h.mustHave("Not_A_Bucket: bucket name")
@@ -295,10 +301,12 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 	}
 
 	h.a.af.cdnURL, h.a.af.cdnBuckets = "https://{bucket}.cdn.example.com", ""
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("CDN URL template with {bucket} must also contain {key}")
 	h.mustNotHave("Not_A_Bucket")
 	h.a.af.cdnURL = "https://{bucket}.cdn.example.com/{key}"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("must also contain")
 	h.mustClick("Save")

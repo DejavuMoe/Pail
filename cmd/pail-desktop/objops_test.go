@@ -24,11 +24,11 @@ import (
 func (h *harness) snapBoth(name string) {
 	h.t.Helper()
 	was := h.a.opts.theme
-	h.a.opts.theme = "light"
+	h.a.setThemeMode("light")
 	h.snap(name + "-light")
-	h.a.opts.theme = "dark"
+	h.a.setThemeMode("dark")
 	h.snap(name + "-dark")
-	h.a.opts.theme = was
+	h.a.setThemeMode(was)
 	h.tt.Frame()
 }
 
@@ -41,7 +41,7 @@ func (h *harness) clickBeside(text string, dx float32) {
 	if !ok {
 		h.t.Fatalf("no element shows %q; have %q", text, h.tt.Texts())
 	}
-	h.tt.ClickAt(r.X+r.W+8+dx, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W + 8 + dx, Y: r.Y + r.H/2})
 	h.settle()
 }
 
@@ -95,7 +95,9 @@ func TestChangeStorageClassOfTheSelection(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.tt.ClickWith(ui.Shift, "manifest.json")
+	h.tt.HoldModifiers(ui.Shift)
+	_ = h.tt.Click("manifest.json")
+	h.tt.HoldModifiers(0)
 	h.settle()
 	if err := h.tt.RightClick("manifest.json"); err != nil {
 		t.Fatal(err)
@@ -119,7 +121,7 @@ func TestChangeStorageClassOfTheSelection(t *testing.T) {
 	if !ok {
 		t.Fatal("no rewrite hint")
 	}
-	h.tt.ClickAt(r.X+40, r.Y+r.H/2-58)
+	h.tt.ClickAt(ui.Point{X: r.X + 40, Y: r.Y + r.H/2 - 58})
 	h.settle()
 	h.mustHave("One Zone-IA", "Intelligent-Tiering", "Glacier IR", "Glacier", "Deep Archive", "Reduced Redundancy", "Other…")
 	h.snap("class-select-light")
@@ -165,6 +167,7 @@ func TestChangeStorageClassOfAFolderCountsFirst(t *testing.T) {
 	h.mustNotHave("Counting…")
 
 	h.a.objOps.rw.class = "GLACIER_IR"
+	h.a.notifyDlg()
 	h.mustClick("Apply")
 	h.waitTask("Set storage class GLACIER_IR on reports", core.StatusSucceeded)
 	for _, k := range []string{"reports/2026-Q1-financials.pdf", "reports/customers-export.csv", "reports/exports/2026-10-17.csv"} {
@@ -202,6 +205,7 @@ func TestChangeStorageClassOfAWholeBucketFromTheBucketMenu(t *testing.T) {
 	h.mustHave("Change storage class", "Whole bucket", "acme-media-archive", "3 objects")
 	h.snap("class-bucket-light")
 	h.a.objOps.rw.class = "DEEP_ARCHIVE"
+	h.a.notifyDlg()
 	h.mustClick("Apply")
 	h.waitTask("Set storage class DEEP_ARCHIVE on everything in acme-media-archive", core.StatusSucceeded)
 	for _, k := range []string{"2024/shoot-a/IMG_0001.jpg", "2024/shoot-a/IMG_0002.jpg", "2024/shoot-b/clip.mp4"} {
@@ -219,6 +223,7 @@ func TestStorageClassFreeTextForCompatibleProviders(t *testing.T) {
 	h.settle()
 	h.a.objOps.rw.class = customClass
 	h.a.objOps.rw.custom = "cold storage"
+	h.a.notifyDlg()
 	h.tt.Frame()
 	h.mustHave("Use capital letters, digits and underscores")
 	if h.a.rewriteValid() {
@@ -226,6 +231,7 @@ func TestStorageClassFreeTextForCompatibleProviders(t *testing.T) {
 	}
 	h.snap("class-custom-light")
 	h.a.objOps.rw.custom = "cold_tier"
+	h.a.notifyDlg()
 	h.tt.Frame()
 	if !h.a.rewriteValid() || h.a.objOps.rw.classValue() != "COLD_TIER" {
 		t.Fatalf("free text class = %q valid=%v", h.a.objOps.rw.classValue(), h.a.rewriteValid())
@@ -367,6 +373,7 @@ func TestCopyContentsToAnotherBucket(t *testing.T) {
 	}
 	h.a.objOps.bc.dest = "acme-backups"
 	h.a.objOps.bc.prefix = "mirror"
+	h.a.notifyDlg()
 	h.tt.Frame()
 	h.snapBoth("copy-contents")
 	h.mustClick("Copy contents")
@@ -392,6 +399,7 @@ func TestCopyContentsRefusesBadPrefixAndNeedsATarget(t *testing.T) {
 	h.settle()
 	f := &h.a.objOps.bc
 	f.prefix = "a//b"
+	h.a.notifyDlg()
 	h.tt.Frame()
 	h.mustHave("No empty folder names")
 	if f.canSubmit() {
@@ -415,6 +423,7 @@ func TestMoveContentsNeedsTheExtraConfirmation(t *testing.T) {
 	h.mustNotHave("Move everything")
 	h.a.objOps.bc.dest = "acme-logs"
 	h.a.objOps.bc.prefix = "site/"
+	h.a.notifyDlg()
 	h.mustClick("Continue")
 	h.mustHave("Move everything in acme-website?", "To", "acme-logs/site/", "Each object is deleted from acme-website once it is copied. This cannot be undone.",
 		"Back", "Move everything")
@@ -478,6 +487,7 @@ func TestSignedURLPresets(t *testing.T) {
 			t.Errorf("%s signs X-Amz-Expires=%s, want %s", label, got, want)
 		}
 		h.a.objOps.sg.res = nil // back to the options
+		h.a.notifyDlg()
 		h.tt.Frame()
 	}
 }
@@ -522,6 +532,7 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 		t.Helper()
 		f := &h.a.objOps.sg
 		f.amount, f.unit = amount, unit
+		h.a.notifyDlg()
 		h.tt.Frame()
 		ttl, msg := f.ttl()
 		if ttl != wantTTL || msg != wantErr {
@@ -545,6 +556,7 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 
 	// An invalid amount cannot be generated; a valid one signs it.
 	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "8", 2
+	h.a.notifyDlg()
 	h.tt.Frame()
 	h.a.generateSigned()
 	h.settle()
@@ -553,6 +565,7 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 	}
 	h.snap("signed-custom-invalid-light")
 	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "", 1
+	h.a.notifyDlg()
 	h.tt.Frame()
 	h.tt.Type("36") // the amount field has the keyboard
 	h.settle()
@@ -605,6 +618,7 @@ func TestSignedURLVersionIDIsPrefilledFromTheVersionsTab(t *testing.T) {
 	}
 	// A version chosen in the tab is prefilled in the dialog the command opens.
 	h.a.mg.vers.sel = map[string]bool{vs[1].VersionID: true} // the row's click, whose short id is the same on every row of the test server
+	h.a.notifyHead()
 	h.tt.Frame()
 	h.a.run("copysigned", "test")
 	h.settle()
@@ -624,7 +638,10 @@ func TestSignedURLVersionIDIsPrefilledFromTheVersionsTab(t *testing.T) {
 
 	// The row's own button opens the dialog for that very version.
 	h.a.mg.vers.sel = nil
-	h.a.objOps.sg = signedForm{}
+	sig := h.a.objOps.sg.openSig
+	h.a.objOps.sg = signedForm{openSig: sig}
+	h.a.notifyDlg()
+	h.a.notifyHead()
 	h.tt.Frame() // the "1 version selected" bar is gone and the rows moved up
 	h.mustClick("Signed URL for this version")
 	if !h.a.objOps.sg.open || h.a.objOps.sg.version != vs[0].VersionID {
@@ -636,7 +653,9 @@ func TestSignedURLForSeveralObjects(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.tt.ClickWith(ui.Shift, "manifest.json")
+	h.tt.HoldModifiers(ui.Shift)
+	_ = h.tt.Click("manifest.json")
+	h.tt.HoldModifiers(0)
 	h.settle()
 	h.a.run("copysigned", "test")
 	h.settle()
@@ -653,7 +672,8 @@ func TestSignedURLForSeveralObjects(t *testing.T) {
 	}
 	// A folder in the selection is not an object: nothing to sign for it alone.
 	h.a.objOps.sg.open = false
-	h.a.sel.Clear()
+	h.a.notifyDlg()
+	h.a.selSet.Clear()
 	h.mustClick("assets")
 	if h.a.enabled(h.a.cmd("copysigned")) {
 		t.Error("signed URL enabled for a folder")
@@ -888,6 +908,7 @@ func TestLateSignedURLStaysOutOfANewDialog(t *testing.T) {
 	h.a.openSigned([]string{"README.txt"}, "")
 	h.a.generateSigned()
 	h.a.objOps.sg.open = false
+	h.a.notifyDlg()
 	h.a.openSigned([]string{"manifest.json"}, "")
 	h.waitFor("idle", func() bool { return h.a.idle() })
 	h.settle()

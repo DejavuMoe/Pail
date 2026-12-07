@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image/color"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestShiftClickOnABoxExtends(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.mustClick("assets")
-	if err := h.tt.ClickWith(ui.Shift, "Select logs"); err != nil {
+	if err := h.clickWith(ui.Shift, "Select logs"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
@@ -216,14 +217,14 @@ func (h *harness) rowMid(name string) (checkX, y float32) {
 // dragTo presses at (x0, y0), moves to (x1, y1) in a few steps and releases.
 func (h *harness) dragTo(x0, y0, x1, y1 float32) {
 	h.t.Helper()
-	h.tt.Move(x0, y0)
-	h.tt.Press(x0, y0)
+	h.tt.MoveTo(ui.Point{X: x0, Y: y0})
+	h.tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	for i := 1; i <= 4; i++ {
 		f := float32(i) / 4
-		h.tt.Move(x0+(x1-x0)*f, y0+(y1-y0)*f)
+		h.tt.MoveTo(ui.Point{X: x0 + (x1-x0)*f, Y: y0 + (y1-y0)*f})
 		h.tt.Frame()
 	}
-	h.tt.Release(x1, y1)
+	h.tt.Release(ui.Point{X: x1, Y: y1})
 	h.settle()
 }
 
@@ -252,33 +253,32 @@ func TestBlankSpaceDragSelects(t *testing.T) {
 	_, tmp := h.rowMid("tmp")
 	x := h.a.tblRect.X + h.a.tblRect.W/2
 	blank := last + tableRowH*2
-	h.tt.Move(x, blank)
-	h.tt.Press(x, blank)
-	h.tt.Move(x-40, (blank+tmp)/2)
+	h.tt.MoveTo(ui.Point{X: x, Y: blank})
+	h.tt.Press(ui.Point{X: x, Y: blank}, 0)
+	h.tt.MoveTo(ui.Point{X: x - 40, Y: (blank + tmp) / 2})
 	h.tt.Frame()
-	h.tt.Move(x-60, tmp)
+	h.tt.MoveTo(ui.Point{X: x - 60, Y: tmp})
 	h.tt.Frame()
 	h.tt.Frame()
 	if _, ok := h.a.dragSelRect(h.a.tblRect); !ok {
 		t.Error("no selection rectangle while dragging from blank space")
 	}
 	h.snapBoth("drag-select-rectangle")
-	h.tt.Release(x-60, tmp)
+	h.tt.Release(ui.Point{X: x - 60, Y: tmp})
 	h.settle()
 	if _, ok := h.a.dragSelRect(h.a.tblRect); ok {
 		t.Error("the rectangle stayed after the release")
 	}
 	h.expectChosen("tmp/", "website/", "manifest.json", "README.txt")
 
-	// Tester.Press carries no modifiers: the Ctrl/Cmd drag goes to the
-	// table's input handler as the window would give it.
+	// With Ctrl/Cmd held, dragging from blank space adds to the choice.
 	h.mustClick("assets")
-	at := func(kind ui.InputKind, wy float32) {
-		h.a.dragSelInput(ui.InputEvent{Kind: kind, X: x - h.a.tblRect.X, Y: wy - h.a.tblRect.Y, Mods: ui.Cmd})
-	}
-	at(ui.InputPointerDown, blank)
-	at(ui.InputPointerMove, last)
-	at(ui.InputPointerUp, last)
+	h.tt.HoldModifiers(ui.Cmd)
+	h.tt.Press(ui.Point{X: x, Y: blank}, ui.Cmd)
+	h.tt.MoveTo(ui.Point{X: x, Y: last})
+	h.tt.Release(ui.Point{X: x, Y: last})
+	h.tt.HoldModifiers(0)
+	h.settle()
 	h.expectChosen("assets/", "README.txt")
 }
 
@@ -291,7 +291,7 @@ func TestBlankSpaceClick(t *testing.T) {
 	h.mustClick("Select manifest.json")
 	_, last := h.rowMid("README.txt")
 	x, blank := h.a.tblRect.X+h.a.tblRect.W/2, last+tableRowH*2
-	h.tt.ClickAtWith(ui.Cmd, x, blank)
+	h.clickAtWith(ui.Cmd, ui.Point{X: x, Y: blank})
 	h.settle()
 	h.expectChosen("README.txt", "manifest.json")
 	h.dragTo(x, blank, x+2, blank+1)
@@ -305,16 +305,16 @@ func TestEscGivesUpADrag(t *testing.T) {
 	h.mustClick("README.txt")
 	x, y0 := h.rowMid("assets")
 	_, y1 := h.rowMid("logs")
-	h.tt.Move(x, y0)
-	h.tt.Press(x, y0)
-	h.tt.Move(x, y1)
+	h.tt.MoveTo(ui.Point{X: x, Y: y0})
+	h.tt.Press(ui.Point{X: x, Y: y0}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y1})
 	h.tt.Frame()
 	h.expectChosen("README.txt", "assets/", "backups/", "logs/")
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
 	h.expectChosen("README.txt")
-	h.tt.Move(x, y1+tableRowH)
-	h.tt.Release(x, y1+tableRowH)
+	h.tt.MoveTo(ui.Point{X: x, Y: y1 + tableRowH})
+	h.tt.Release(ui.Point{X: x, Y: y1 + tableRowH})
 	h.settle()
 	h.expectChosen("README.txt")
 }
@@ -326,25 +326,25 @@ func TestCanceledPressCommitsNothing(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
 	x, y := h.rowMid("assets")
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
 	h.tt.CancelPress()
 	h.settle()
 	h.expectChosen("README.txt")
 
 	_, last := h.rowMid("README.txt")
 	x, blank := h.a.tblRect.X+h.a.tblRect.W/2, last+tableRowH*2
-	h.tt.Move(x, blank)
-	h.tt.Press(x, blank)
+	h.tt.MoveTo(ui.Point{X: x, Y: blank})
+	h.tt.Press(ui.Point{X: x, Y: blank}, 0)
 	h.tt.CancelPress()
 	h.settle()
 	h.expectChosen("README.txt")
 
 	x, y0 := h.rowMid("assets")
 	_, y1 := h.rowMid("logs")
-	h.tt.Move(x, y0)
-	h.tt.Press(x, y0)
-	h.tt.Move(x, y1)
+	h.tt.MoveTo(ui.Point{X: x, Y: y0})
+	h.tt.Press(ui.Point{X: x, Y: y0}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: y1})
 	h.tt.Frame()
 	h.expectChosen("README.txt", "assets/", "backups/", "logs/")
 	h.tt.CancelPress()
@@ -364,23 +364,23 @@ func TestDragSelectScrolls(t *testing.T) {
 	}
 	first := h.a.rows[0].Name
 	x, y0 := h.rowMid(first)
-	_, shown := h.a.list.Visible()
+	_, shown := h.a.rowsTable.Rows.Visible()
 	below := h.a.tblRect.Y + h.a.tblRect.H + 20
-	h.tt.Move(x, y0)
-	h.tt.Press(x, y0)
-	h.tt.Move(x, below)
+	h.tt.MoveTo(ui.Point{X: x, Y: y0})
+	h.tt.Press(ui.Point{X: x, Y: y0}, 0)
+	h.tt.MoveTo(ui.Point{X: x, Y: below})
 	h.tt.Frame()
 	for range 40 {
 		h.tt.Advance(50 * time.Millisecond)
 		h.tt.Frame()
 	}
-	h.tt.Release(x, below)
+	h.tt.Release(ui.Point{X: x, Y: below})
 	h.settle()
 	n := len(h.chosenKeys())
 	if n <= shown+1 {
 		t.Fatalf("the drag chose %d rows; %d were in view: it did not scroll", n, shown+1)
 	}
-	if !h.a.sel.Has(h.a.rows[0].Key) || !h.a.sel.Has(h.a.rows[n-1].Key) {
+	if !h.a.selSet.PeekHas(h.a.rows[0].Key) || !h.a.selSet.PeekHas(h.a.rows[n-1].Key) {
 		t.Fatalf("the drag did not choose rows 0 to %d in a run", n-1)
 	}
 }
@@ -405,13 +405,14 @@ func TestHiddenSelectionDisablesItsCommands(t *testing.T) {
 // benchApp lists n objects and selects all of them, as Ctrl+A does.
 func benchApp(n int) *app {
 	a := &app{sort: ui.SortOrder{Column: "name"}}
+	a.selSet = ui.NewSet[string]()
 	for i := 0; i < n; i++ {
 		name := fmt.Sprintf("folder/report-%08d.json", i)
 		a.raw = append(a.raw, Entry{Key: name, Name: name, Size: int64(i)})
 	}
 	a.rebuildRows()
 	for _, e := range a.rows {
-		a.sel.Add(e.Key)
+		a.selSet.Add(e.Key)
 	}
 	return a
 }
@@ -446,16 +447,17 @@ func BenchmarkSelectedCount(b *testing.B) {
 
 func TestSoleSelected(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := benchApp(5)
 	if _, one := a.soleSelected(); one {
 		t.Fatal("five chosen rows reported as one")
 	}
-	a.sel.Clear()
+	a.selSet.Clear()
 	if _, one := a.soleSelected(); one {
 		t.Fatal("no chosen row reported as one")
 	}
-	a.sel.Add("folder/report-00000003.json")
-	a.sel.Add("gone-since-listing") // a key that is no longer listed does not count
+	a.selSet.Add("folder/report-00000003.json")
+	a.selSet.Add("gone-since-listing") // a key that is no longer listed does not count
 	if k, one := a.soleSelected(); !one || k != "folder/report-00000003.json" {
 		t.Fatalf("soleSelected = %q, %v", k, one)
 	}
@@ -467,11 +469,12 @@ func TestSoleSelected(t *testing.T) {
 // A selection signature tells selections apart, whatever their size.
 func TestSelectionSigDistinguishes(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, n := range []int{3, sigExactMax, sigExactMax + 1, 500} {
 		a := benchApp(n + 2)
-		a.sel.Clear()
+		a.selSet.Clear()
 		for i := 0; i < n; i++ {
-			a.sel.Add(a.rows[i].Key)
+			a.selSet.Add(a.rows[i].Key)
 		}
 		base := a.selectionSig()
 		if again := a.selectionSig(); again != base {
@@ -484,16 +487,16 @@ func TestSelectionSigDistinguishes(t *testing.T) {
 		}
 		a.sort.Descending = false
 		a.rebuildRows()
-		a.sel.Selection.Add(a.rows[n].Key) // mygo can add a row through the embedded selection
+		a.selSet.Add(a.rows[n].Key)
 		more := a.selectionSig()
 		a.scope.Prefix = "another-folder/"
 		if a.selectionSig() == more {
 			t.Fatalf("n=%d: the signature did not follow the scope", n)
 		}
 		a.scope.Prefix = ""
-		a.sel.Remove(a.rows[n].Key)
-		a.sel.Remove(a.rows[0].Key)
-		a.sel.Add(a.rows[n+1].Key) // the same number of rows, one of them another
+		a.selSet.Delete(a.rows[n].Key)
+		a.selSet.Delete(a.rows[0].Key)
+		a.selSet.Add(a.rows[n+1].Key) // the same number of rows, one of them another
 		swapped := a.selectionSig()
 		if base == more || base == swapped || more == swapped {
 			t.Fatalf("n=%d: signatures collide (%q)", n, fmt.Sprint(base == more, base == swapped, more == swapped))
@@ -501,11 +504,12 @@ func TestSelectionSigDistinguishes(t *testing.T) {
 	}
 }
 
-// The shared selection summary follows every change: through sel, a search
-// that hides chosen rows, and a touch for what mygo's table does on its own.
+// The shared selection summary follows every change: through selSet and a
+// search that hides chosen rows.
 func TestSelectionSummaryFollowsChanges(t *testing.T) {
 	t.Parallel()
-	a := benchApp(6) // all six chosen; even sizes are 0, 2, 4
+	ui.TakeTurn(t)
+	a := benchApp(6) // all six chosen; sizes are 0..5 (sum 15)
 	check := func(when string, files int, bytes int64) {
 		t.Helper()
 		if f, n, b := a.selectedInfo(); f != 0 || n != files || b != bytes || a.selectedCount() != files {
@@ -513,9 +517,9 @@ func TestSelectionSummaryFollowsChanges(t *testing.T) {
 		}
 	}
 	check("all", 6, 15)
-	a.sel.Remove(a.rows[5].Key)
+	a.selSet.Delete(a.rows[5].Key)
 	check("remove", 5, 10)
-	a.sel.Add(a.rows[5].Key)
+	a.selSet.Add(a.rows[5].Key)
 	check("add", 6, 15)
 	a.search = "0003"
 	a.rebuildRows()
@@ -523,10 +527,9 @@ func TestSelectionSummaryFollowsChanges(t *testing.T) {
 	a.search = ""
 	a.rebuildRows()
 	check("search cleared", 6, 15)
-	a.sel.Selection.Remove(a.rows[0].Key) // as mygo does, past the counter
-	a.sel.touch()
-	check("touched", 5, 15)
-	a.sel.Clear()
+	a.selSet.Delete(a.rows[0].Key)
+	check("delete first", 5, 15)
+	a.selSet.Clear()
 	check("clear", 0, 0)
 }
 
@@ -538,7 +541,6 @@ func BenchmarkSelectionFrameReads(b *testing.B) {
 			a := benchApp(n)
 			b.ReportAllocs()
 			for b.Loop() {
-				a.sel.touch() // the frame starts
 				for range 3 {
 					if a.selectedCount() != n {
 						b.Fatal("wrong count")
@@ -601,5 +603,297 @@ func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 			t.Errorf("%s: chosen row fill %v without the focus, want SurfacePressed %v", theme, got, k.SurfacePressed)
 		}
 		h.expectChosen("README.txt", "manifest.json")
+	}
+}
+
+// Multi-column sort (Decision 5B): clicking a header sets the primary sort and
+// Shift-clicking another adds a secondary tie-breaker while folders stay first.
+func TestMultiColumnSort(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	// Add two files with equal size so the secondary column breaks the tie.
+	h.env.Srv.PutObject("acme-assets", "tie-a.txt", []byte("1234567890"), "", nil)
+	h.env.Srv.PutObject("acme-assets", "tie-z.txt", []byte("0987654321"), "", nil)
+	h.a.reload()
+	h.settle()
+
+	// Click Size (ascending), then Shift-click Name (ascending), then Shift-click
+	// Name again (descending) to reverse the tie-breaker.
+	h.mustClick("Size")
+	if err := h.clickWith(ui.Shift, "Name"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	wantAsc := []ui.SortOrder{{Column: "size"}, {Column: "name"}}
+	if got := h.a.sortBySig.Peek(); !slices.Equal(got, wantAsc) {
+		t.Fatalf("sortBySig = %+v, want %+v", got, wantAsc)
+	}
+	if !h.a.rows[0].Folder {
+		t.Fatalf("folders must stay first, got %q", h.a.rows[0].Key)
+	}
+	if h.a.byKey["tie-a.txt"] >= h.a.byKey["tie-z.txt"] {
+		t.Fatalf("ascending secondary name sort: tie-a at %d, tie-z at %d", h.a.byKey["tie-a.txt"], h.a.byKey["tie-z.txt"])
+	}
+
+	if err := h.clickWith(ui.Shift, "Name"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	wantDesc := []ui.SortOrder{{Column: "size"}, {Column: "name", Descending: true}}
+	if got := h.a.sortBySig.Peek(); !slices.Equal(got, wantDesc) {
+		t.Fatalf("sortBySig = %+v, want %+v", got, wantDesc)
+	}
+	if h.a.byKey["tie-z.txt"] >= h.a.byKey["tie-a.txt"] {
+		t.Fatalf("descending secondary name sort: tie-z at %d, tie-a at %d", h.a.byKey["tie-z.txt"], h.a.byKey["tie-a.txt"])
+	}
+}
+
+// Column layout persistence (Decision 5B): changes to tableLayoutSig persist
+// to Settings.TableColumns and are restored when a new app opens.
+func TestTableColumnLayoutPersistence(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	want := ui.TableLayout{
+		Order:  []string{"check", "name", "modified", "size", "type", "class"},
+		Widths: map[string]float32{"size": 120, "modified": 180},
+	}
+	h.a.tableLayoutSig.Set(want)
+	h.settle()
+	h.waitFor("tableColumns saved", func() bool {
+		tc := h.env.Svc.Settings().TableColumns
+		return slices.Equal(tc.Order, want.Order) && maps.Equal(tc.Widths, want.Widths)
+	})
+	a2 := newApp(h.env.Svc, options{theme: "light", width: testW, height: testH, demo: true, still: true})
+	t.Cleanup(a2.close)
+	got := a2.tableLayoutSig.Peek()
+	if !got.Equal(want) {
+		t.Fatalf("restored tableLayoutSig = %+v, want %+v", got, want)
+	}
+}
+
+// Reordering columns in narrow tier 2 merges only the visible columns into
+// their previous slots in the full order, keeping hidden columns (class, type)
+// at their custom positions and preserving their saved widths.
+func TestNarrowReorderPreservesHiddenColumns(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.a.setInspectorOpen(true)
+	h.resize(1440, 900)
+	if h.a.lay.colTier != 0 {
+		t.Fatalf("colTier at 1440 = %d, want 0", h.a.lay.colTier)
+	}
+
+	// Custom wide order placing hidden columns ("class", "type") between visible ones.
+	custom := ui.TableLayout{
+		Order:  []string{"check", "name", "class", "size", "type", "modified"},
+		Widths: map[string]float32{"size": 130, "type": 150, "modified": 170, "class": 160},
+	}
+	h.a.tableLayoutSig.Set(custom)
+	h.settle()
+
+	// Shrink to narrow tier 2 (hides "type" and "class").
+	h.resize(960, 600)
+	if h.a.lay.colTier != 2 {
+		t.Fatalf("colTier at 960 = %d, want 2", h.a.lay.colTier)
+	}
+
+	// Perform a real header drag reorder in tier 2: drag "Size" past "Modified".
+	sizeHdr, ok := h.tt.Find("Size")
+	if !ok {
+		t.Fatal("Size header not found in tier 2")
+	}
+	modHdr, ok := h.tt.Find("Modified")
+	if !ok {
+		t.Fatal("Modified header not found in tier 2")
+	}
+	if sizeHdr.X >= modHdr.X {
+		t.Fatalf("before narrow drag: Size at %.1f, Modified at %.1f (want Size left of Modified)", sizeHdr.X, modHdr.X)
+	}
+	y := sizeHdr.Y + sizeHdr.H/2
+	h.dragTo(sizeHdr.X+sizeHdr.W/2, y, modHdr.X+modHdr.W-4, y)
+
+	// Hidden columns "class" (slot 2) and "type" (slot 4) must keep their custom
+	// positions and saved widths, while "size" and "modified" swap.
+	wantOrder := []string{"check", "name", "class", "modified", "type", "size"}
+	got := h.a.tableLayoutSig.Peek()
+	if !slices.Equal(got.Order, wantOrder) {
+		t.Fatalf("after narrow reorder: full Order = %v, want %v", got.Order, wantOrder)
+	}
+	if !maps.Equal(got.Widths, custom.Widths) {
+		t.Fatalf("after narrow reorder: full Widths = %v, want %v", got.Widths, custom.Widths)
+	}
+
+	// Widen back to tier 0 and verify headers render in the merged order.
+	h.resize(1440, 900)
+	if h.a.lay.colTier != 0 {
+		t.Fatalf("colTier after widening = %d, want 0", h.a.lay.colTier)
+	}
+	titles := []string{"Name", "Storage class", "Modified", "Type", "Size"}
+	prevX := float32(-1)
+	for _, title := range titles {
+		r, ok := h.tt.Find(title)
+		if !ok {
+			t.Fatalf("wide header %q not found", title)
+		}
+		if r.X <= prevX {
+			t.Fatalf("wide header %q at x=%.1f is not right of previous (%.1f)", title, r.X, prevX)
+		}
+		prevX = r.X
+	}
+	assertCleanReactivity(t, h.tt)
+}
+
+// Narrow tier 2 uses an independent width budget so oversized saved wide widths
+// never overflow the 960px viewport, while preserving saved wide widths intact;
+// the checkbox column is both Fixed and Frozen.
+func TestNarrowTierIgnoresWideWidthsAndFreezesCheck(t *testing.T) {
+	t.Parallel()
+	cols := objectColumns()
+	if cols[0].ID != "check" || !cols[0].Fixed || !cols[0].Frozen {
+		t.Fatalf("check column = %+v, want Fixed and Frozen", cols[0])
+	}
+
+	h := newHarness(t, "light")
+	h.a.setInspectorOpen(true)
+	h.resize(1440, 900)
+
+	wide := ui.TableLayout{
+		Widths: map[string]float32{"name": 380, "size": 240, "type": 200, "modified": 260, "class": 220},
+	}
+	h.a.tableLayoutSig.Set(wide)
+	h.settle()
+
+	// Shrink to 960x600 (tier 2): wide saved widths must not overflow the table.
+	h.resize(960, 600)
+	if h.a.lay.colTier != 2 {
+		t.Fatalf("colTier at 960 = %d, want 2", h.a.lay.colTier)
+	}
+	var date string
+	for i := range h.a.rows {
+		if !h.a.rows[i].Folder && !h.a.rows[i].Modified.IsZero() {
+			date = formatTime(h.a.rows[i].Modified)
+			break
+		}
+	}
+	if date == "" {
+		t.Fatal("no file with a date in the table")
+	}
+	r, ok := h.tt.Find(date)
+	if !ok {
+		t.Fatalf("date %q not shown in tier 2", date)
+	}
+	tbl := h.a.tblRect
+	if gap := tbl.X + tbl.W - (r.X + r.W); gap < scrollGutter {
+		t.Fatalf("narrow tier overflowed with wide saved widths: date ends %.1f short of table end (want >= %d)", gap, scrollGutter)
+	}
+	if !maps.Equal(h.a.tableLayoutSig.Peek().Widths, wide.Widths) {
+		t.Fatalf("tier 2 mutated saved wide widths: got %v, want %v", h.a.tableLayoutSig.Peek().Widths, wide.Widths)
+	}
+
+	// Widening back restores the saved wide widths.
+	h.resize(1440, 900)
+	if !maps.Equal(h.a.tableLayoutSig.Peek().Widths, wide.Widths) {
+		t.Fatalf("wide widths lost after returning to tier 0: got %v, want %v", h.a.tableLayoutSig.Peek().Widths, wide.Widths)
+	}
+	sizeHdr, ok := h.tt.Find("Size")
+	if !ok {
+		t.Fatal("Size header not found after widening")
+	}
+	if sizeHdr.W < 200 {
+		t.Fatalf("Size header width = %.1f after widening back, want saved wide width (~240)", sizeHdr.W)
+	}
+	assertCleanReactivity(t, h.tt)
+}
+
+// Reordering or updating the listing mid-drag cancels an active marquee or
+// checkbox auto-scroll drag cleanly so unrelated keys are never selected.
+func TestMarqueeDragCancelsOnListingReorder(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.mustClick("README.txt")
+	_, last := h.rowMid("README.txt")
+	_, tmp := h.rowMid("tmp")
+	_, assets := h.rowMid("assets")
+	x := h.a.tblRect.X + h.a.tblRect.W/2
+	blank := last + tableRowH*2
+
+	// Start marquee drag from blank space and select up to "tmp".
+	h.tt.MoveTo(ui.Point{X: x, Y: blank})
+	h.tt.Press(ui.Point{X: x, Y: blank}, 0)
+	h.tt.MoveTo(ui.Point{X: x - 40, Y: tmp})
+	h.tt.Frame()
+	if !h.a.drag.on {
+		t.Fatal("marquee drag did not start")
+	}
+	h.expectChosen("tmp/", "website/", "manifest.json", "README.txt")
+
+	// Listing reorders mid-drag.
+	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.rebuildRows()
+	h.tt.Frame()
+	if _, ok := h.a.dragSelRect(h.a.tblRect); ok {
+		t.Fatal("marquee rectangle still shown after listing reorder")
+	}
+
+	// Further pointer movement cancels the drag and restores pre-drag base.
+	h.tt.MoveTo(ui.Point{X: x - 40, Y: assets})
+	h.tt.Frame()
+	if h.a.drag.on {
+		t.Fatal("marquee drag stayed active after listing reorder")
+	}
+	h.expectChosen("README.txt")
+	h.tt.Release(ui.Point{X: x - 40, Y: assets})
+	h.settle()
+	h.expectChosen("README.txt")
+
+	// Auto-scroll timer also cancels cleanly when rowsGen advances mid-drag.
+	h.a.sort = ui.SortOrder{Column: "name"}
+	h.a.openPrefix("logs/access/")
+	h.settle()
+	if len(h.a.rows) < 50 {
+		t.Fatalf("logs/access/ lists only %d rows", len(h.a.rows))
+	}
+	baseKey := h.a.rows[0].Key
+	h.a.setSingle(baseKey)
+	h.settle()
+	cx, y1 := h.rowMid(h.a.rows[1].Name)
+	below := h.a.tblRect.Y + h.a.tblRect.H + 20
+	h.tt.MoveTo(ui.Point{X: cx, Y: y1})
+	h.tt.Press(ui.Point{X: cx, Y: y1}, 0)
+	h.tt.MoveTo(ui.Point{X: cx, Y: below})
+	h.tt.Frame()
+	if !h.a.drag.on {
+		t.Fatal("auto-scroll checkbox drag did not start")
+	}
+	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.rebuildRows()
+	h.tt.Advance(50 * time.Millisecond)
+	h.tt.Frame()
+	if h.a.drag.on {
+		t.Fatal("auto-scroll drag did not cancel on listing reorder")
+	}
+	h.tt.Release(ui.Point{X: cx, Y: below})
+	h.settle()
+	h.expectChosen(baseKey)
+}
+
+// The object table header is 32px (MyGo 1.0's fixed header height), while data
+// rows remain 30px; selectAllBox and bodyTop match the 32px header + 1px line.
+func TestObjectTableHeaderAlignment(t *testing.T) {
+	t.Parallel()
+	if tableHeaderH != 32 || tableRowH != 30 || tableBodyTop != 33 {
+		t.Fatalf("metrics = header %v, row %v, bodyTop %v; want 32, 30, 33", tableHeaderH, tableRowH, tableBodyTop)
+	}
+	h := newHarness(t, "light")
+	h.settle()
+	sa, ok := h.tt.Find("Select all")
+	if !ok {
+		t.Fatal("Select all box not found")
+	}
+	if sa.H != tableHeaderH {
+		t.Fatalf("Select all height = %.1f, want %d", sa.H, tableHeaderH)
+	}
+	if bt := h.a.bodyTop(); bt != tableBodyTop {
+		t.Fatalf("bodyTop() = %.1f, want %d", bt, tableBodyTop)
 	}
 }

@@ -83,6 +83,7 @@ func TestCreateBucketWithObjectLockAndDuplicateName(t *testing.T) {
 	if !h.a.mg.nb.lock {
 		// the label is not clickable; flip it as the switch would
 		h.a.mg.nb.lock = true
+		h.a.notifyDlg()
 	}
 	h.mustClick("Create")
 	h.waitFor("created", func() bool { return h.hasBucket("acme-locked") })
@@ -312,6 +313,7 @@ func TestBucketSettingsPolicyJSON(t *testing.T) {
 	_, s := h.a.mg.bs.cur()
 	good := s.draft
 	s.draft = `{"Version": "2012-10-17",`
+	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Validate")
 	h.mustHave("Invalid JSON")
@@ -320,6 +322,7 @@ func TestBucketSettingsPolicyJSON(t *testing.T) {
 		t.Fatalf("invalid JSON reached the server: %s", got)
 	}
 	s.draft = good
+	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Save")
 	h.waitFor("policy saved", func() bool { return strings.Contains(h.bucketConfig(bkt, core.ConfigPolicy), "AllowRead") })
@@ -394,6 +397,7 @@ func TestBucketSettingsSimpleForms(t *testing.T) {
 	h.mustHave("Block public ACLs", "Ignore public ACLs", "Block public bucket policies", "Restrict public buckets")
 	_, s := h.a.mg.bs.cur()
 	s.pab[0], s.pab[2] = true, true
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("public access set", func() bool {
 		js := h.bucketConfig(bkt, core.ConfigPublicAccessBlock)
@@ -413,6 +417,7 @@ func TestBucketSettingsSimpleForms(t *testing.T) {
 	h.waitFor("payer read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady })
 	_, s = h.a.mg.bs.cur()
 	s.requester = true
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("payer set", func() bool { return strings.Contains(h.bucketConfig(bkt, core.ConfigRequestPayment), "Requester") })
 }
@@ -479,7 +484,13 @@ func TestNewBucketCompletionPreservesReopenedDialog(t *testing.T) {
 			}
 			h.a.openNewBucket()
 			h.a.mg.nb.name = "second-unsent-bucket"
+			h.a.notifyDlg()
+			if h.a.uiCtx != nil {
+				h.a.uiCtx.CloseToast("")
+			}
+			h.tt.Frame()
 			old()
+			h.tt.Frame()
 			f := h.a.mg.nb
 			if !f.open || f.name != "second-unsent-bucket" || f.busy || f.err != "" || h.a.scope.Bucket != bkt {
 				t.Errorf("old create changed new dialog/navigation: form=%+v scope=%+v", f, h.a.scope)
@@ -492,8 +503,12 @@ func TestNewBucketCompletionPreservesReopenedDialog(t *testing.T) {
 			if created == fail {
 				t.Fatalf("server operation outcome: created=%v fail=%v", created, fail)
 			}
-			if len(h.a.toasts) == 0 {
-				t.Error("stale operation outcome was not reported")
+			wantToast := "Created bucket first-created-bucket"
+			if fail {
+				wantToast = "Access denied"
+			}
+			if !h.tt.HasText(wantToast) {
+				t.Errorf("stale operation outcome %q was not reported; texts=%q", wantToast, h.tt.Texts())
 			}
 		})
 	}
@@ -572,11 +587,13 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 	// Both names find the bucket in the sidebar filter.
 	for _, q := range []string{"storefront", "acme-assets"} {
 		h.a.bucketFilter = q
+		h.a.notifyNav()
 		h.tt.Frame()
 		h.mustHave("Storefront assets")
 		h.mustNotHave("acme-logs")
 	}
 	h.a.bucketFilter = ""
+	h.a.notifyNav()
 
 	// It is still the same bucket: browsing, the object URI and the real name in
 	// the dialogs that act on it.
@@ -591,6 +608,7 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 	h.settle()
 	h.mustHave("Delete bucket?", "acme-assets")
 	h.a.mg.db.open = false
+	h.a.notifyDlg()
 	h.settle()
 
 	// Another bucket keeps its own name in the path bar, then this one shows the alias again.
@@ -609,7 +627,7 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 		h.settle()
 		h.mustHave("Storefront assets")
 	}
-	h.a.pal.open = false
+	h.a.setPalOpen(false)
 	h.settle()
 
 	// It survives a restart, and is Chinese-ready.
@@ -618,7 +636,7 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 	}
 	h.zhDialog(func() { h.a.openAliasDialog("acme-assets") }, "存储桶别名", "存储桶", "别名", "保存", "取消",
 		"在侧边栏、路径栏和命令面板里显示，代替存储桶名称。存储桶本身不会被重命名。")
-	h.a.alias.open = false
+	h.a.setAliasOpen(false)
 	h.settle()
 }
 
@@ -628,6 +646,7 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.text = "  Shop  "
+	h.a.notifyDlg()
 	h.settle()
 	h.a.saveAlias()
 	h.waitFor("saved", func() bool { return !h.a.alias.open })
@@ -641,6 +660,7 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 		t.Fatalf("the dialog starts with %q", h.a.alias.text)
 	}
 	h.a.alias.text = "Shop (live)"
+	h.a.notifyDlg()
 	h.a.saveAlias()
 	h.waitFor("renamed", func() bool { return !h.a.alias.open })
 	h.settle()
@@ -652,6 +672,7 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 	// Emptying it removes the alias.
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.text = ""
+	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Save")
 	h.waitFor("removed", func() bool { return !h.a.alias.open })
@@ -666,6 +687,7 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 	// Cancel changes nothing.
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.text = "Never saved"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Cancel")
 	if h.env.Svc.BucketAlias(acct, "acme-assets") != "" || h.a.alias.open {
@@ -684,6 +706,7 @@ func TestBucketAliasErrorsStayInTheDialog(t *testing.T) {
 	// Another bucket cannot take the same alias; the Save button is off.
 	h.a.openAliasDialog("acme-logs")
 	h.a.alias.text = "Shop"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Already used by acme-assets")
 	h.mustClick("Save")
@@ -692,10 +715,12 @@ func TestBucketAliasErrorsStayInTheDialog(t *testing.T) {
 	}
 	// A name this bucket already has is fine.
 	h.a.alias.text = "Shop 2"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Already used by acme-assets")
 
 	h.a.alias.text = strings.Repeat("长", core.MaxAliasRunes+1)
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Use at most 64 characters")
 	h.mustClick("Save")
@@ -703,11 +728,13 @@ func TestBucketAliasErrorsStayInTheDialog(t *testing.T) {
 		t.Fatal("a too long alias closed the dialog")
 	}
 	h.a.alias.text = strings.Repeat("长", core.MaxAliasRunes)
+	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Use at most 64 characters")
 
 	// A failure of the service is reported in the dialog, which stays open.
 	h.a.alias.text = "Logs"
+	h.a.notifyDlg()
 	h.a.accountID = "gone"
 	h.a.saveAlias()
 	h.waitFor("failure shown", func() bool { return h.a.alias.err != "" })
@@ -728,25 +755,27 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	open := func() {
 		h.a.openAliasDialog("acme-assets")
 		h.a.alias.text = "Taken" // shows the "already used" line
+		h.a.notifyDlg()
 	}
 	if left := h.newPlainTexts(open); len(left) > 0 {
 		t.Errorf("the alias dialog has texts that are not translated: %q", left)
 	}
-	h.a.alias.open = false
+	h.a.setAliasOpen(false)
 	h.settle()
 	open = func() {
 		h.a.openAliasDialog("acme-assets")
 		h.a.alias.text = strings.Repeat("x", core.MaxAliasRunes+1)
+		h.a.notifyDlg()
 	}
 	if left := h.newPlainTexts(open); len(left) > 0 {
 		t.Errorf("the alias dialog (too long) has texts that are not translated: %q", left)
 	}
-	h.a.alias.open = false
+	h.a.setAliasOpen(false)
 	h.settle()
 
 	for _, what := range []string{tookBuckets, tookList, tookUpload, tookDownload, tookDelete} {
 		w := what
-		if left := h.newPlainTexts(func() { h.a.took = opTime{what: w, d: 4200 * time.Millisecond} }); len(left) > 0 {
+		if left := h.newPlainTexts(func() { h.a.took = opTime{what: w, d: 4200 * time.Millisecond}; h.a.notifyOps() }); len(left) > 0 {
 			t.Errorf("the status bar after %s has texts that are not translated: %q", w, left)
 		}
 	}
@@ -754,6 +783,7 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	for what, want := range map[string]string{tookBuckets: "加载存储桶用时 4.2 s", tookList: "加载列表用时 4.2 s",
 		tookUpload: "上传用时 4.2 s", tookDownload: "下载用时 4.2 s", tookDelete: "删除用时 4.2 s"} {
 		h.a.took = opTime{what: what, d: 4200 * time.Millisecond}
+		h.a.notifyOps()
 		h.setLocale("zh-Hans")
 		h.mustHave(want)
 		h.setLocale("en")

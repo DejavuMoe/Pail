@@ -41,6 +41,7 @@ func (h *harness) openCloudFront() *fakeCF {
 	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
 	h.a.accountID = "aws1"
 	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
+	h.a.notifyNav()
 	h.openToolView("cloudfront")
 	h.waitFor("distributions", func() bool { return len(h.a.tl.cf.invs) == 1 })
 	return fake
@@ -53,6 +54,7 @@ func (h *harness) openAdvancedAccountForm() {
 	h.a.openAccountForm(false)
 	h.a.af.provider = 1
 	h.a.af.advanced = true
+	h.a.notifyDlg()
 	h.settle()
 }
 
@@ -91,10 +93,16 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 	rs.form.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
 	rs.form.meta = []ruleKV{{"owner", "web"}}
 	rs.form.class = "STANDARD_IA"
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	h.a.rulesAdd()
 	rs.form.name, rs.form.key = "Logs", "logs/*"
 	rs.form.comp, rs.form.level = "gzip", "6"
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	h.a.rulesMove(-1) // Logs first
 	h.settle()
@@ -108,6 +116,9 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 
 	// The draft result evaluates the unsaved list.
 	rs.testBucket, rs.testKey = "acme-assets", "hero.png"
+	setSig(&rs.testBucketSig, rs.testBucket)
+	setSig(&rs.testKeySig, rs.testKey)
+	rs.bump()
 	h.tt.Frame()
 	want, ok := rs.draftResult()
 	if !ok || !strings.Contains(want, "Cache-Control: max-age=60") || !strings.Contains(want, "STANDARD_IA") || !strings.Contains(want, "meta owner=web") {
@@ -136,6 +147,9 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 
 	// Revert drops edits.
 	rs.form.name = "Renamed"
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	if !rs.dirty() {
 		t.Fatal("edit did not make the draft dirty")
@@ -147,6 +161,9 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 
 	// A rule the service rejects shows its error and saves nothing.
 	rs.form.headers = []ruleKV{{"Expires", "tomorrow"}}
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	if rs.problem() == "" {
 		t.Fatal("bad Expires was not flagged")
@@ -180,6 +197,7 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 	h.mustHave("Secrets", "No secrets yet", "Done")
 	s := &h.a.tl.secrets
 	s.name, s.value = "backup-zip", "p4ss"
+	h.a.notifyDlg()
 	h.snap("secrets-dialog-light")
 	h.mustClick("Add")
 	h.waitFor("secret saved", func() bool { return slices.Contains(h.a.svc.SecretRefs(), "backup-zip") })
@@ -190,6 +208,7 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 	}
 	// An empty value is refused before the service is asked.
 	s.name = "x"
+	h.a.notifyDlg()
 	h.mustClick("Add")
 	if s.err != "Enter a value" {
 		t.Errorf("error = %q", s.err)
@@ -208,7 +227,7 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 		t.Fatal("asking must not delete")
 	}
 	h.a.confirm.run()
-	h.a.confirm.open = false
+	h.a.setConfirmOpen(false)
 	h.waitFor("secret deleted", func() bool { return len(h.a.svc.SecretRefs()) == 0 })
 	h.settle()
 	h.mustHave("No secrets yet")
@@ -225,11 +244,17 @@ func TestRuleEncryptionAndZipPasswordReferences(t *testing.T) {
 	rs := &h.a.tl.rules
 	rs.form.enc, rs.form.keyRef = "SSE-C", "ssec-key"
 	rs.form.comp, rs.form.level, rs.form.pwRef = "zipaes", "-1", ""
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	if rs.problem() != "Choose a password reference for AES-256 ZIP" {
 		t.Errorf("problem = %q", rs.problem())
 	}
 	rs.form.pwRef = "ssec-key"
+	h.a.rulesCommit()
+	rs.syncFormSigs()
+	rs.bump()
 	h.tt.Frame()
 	if rs.problem() != "" {
 		t.Errorf("problem = %q", rs.problem())
@@ -254,34 +279,51 @@ func TestMIMEAddEditDeleteSaveAndTest(t *testing.T) {
 	h.mustHave("No custom types", "Extension", "Content type")
 
 	m.addExt, m.addType = "XYZ", "bad"
+	setSig(&m.addExtSig, m.addExt)
+	setSig(&m.addTypeSig, m.addType)
+	m.bump()
 	h.mustClick("Add")
 	if m.addErr == "" {
 		t.Fatal("a type without a slash was accepted")
 	}
 	m.addType = "application/x-xyz"
+	setSig(&m.addTypeSig, m.addType)
+	m.bump()
 	h.mustClick("Add")
 	if len(m.rows) != 1 || m.rows[0].ext != ".xyz" || m.rows[0].typ != "application/x-xyz" {
 		t.Fatalf("rows = %+v", m.rows)
 	}
 	m.addExt, m.addType = "xyz", "text/plain"
+	setSig(&m.addExtSig, m.addExt)
+	setSig(&m.addTypeSig, m.addType)
+	m.bump()
 	h.mustClick("Add")
 	if m.addErr == "" {
 		t.Error("a duplicate extension was accepted")
 	}
 	m.addExt, m.addType, m.addErr = "", "", ""
+	setSig(&m.addExtSig, m.addExt)
+	setSig(&m.addTypeSig, m.addType)
 
 	m.rows[0].typ = "application/x-xyz2" // inline edit
+	m.rebuildEntries(true)
 	m.testName = "movie.XYZ"
+	setSig(&m.testNameSig, m.testName)
+	m.bump()
 	h.settle()
 	if got := m.draftType("movie.XYZ"); got != "application/x-xyz2" {
 		t.Errorf("draft type = %q", got)
 	}
 	h.mustHave("Draft result", "application/x-xyz2")
 	m.testName = "x.nosuchext"
+	setSig(&m.testNameSig, m.testName)
+	m.bump()
 	if got := m.draftType("x.nosuchext"); got != "application/octet-stream" {
 		t.Errorf("fallback = %q", got)
 	}
 	m.testName = "a.xyz"
+	setSig(&m.testNameSig, m.testName)
+	m.bump()
 	h.snap("mime-light")
 	if len(h.a.svc.MIMETypes()) != 0 {
 		t.Fatal("editing must not save")
@@ -333,7 +375,7 @@ func TestMultipartListAndAbort(t *testing.T) {
 	h.snap("multipart-light")
 
 	for _, u := range m.items {
-		m.sel.Add(u.UploadID)
+		m.selSet().Add(u.UploadID)
 	}
 	h.tt.Frame()
 	h.mustHave("2 selected")
@@ -343,7 +385,7 @@ func TestMultipartListAndAbort(t *testing.T) {
 	}
 	h.mustHave("Abort 2 uploads?", bkt)
 	h.a.confirm.run()
-	h.a.confirm.open = false
+	h.a.setConfirmOpen(false)
 	h.waitFor("list emptied after the abort", func() bool { return m.loaded && len(m.items) == 0 })
 	h.settle()
 	h.mustHave("No incomplete uploads")
@@ -358,6 +400,8 @@ func TestMultipartNeedsABucketSelection(t *testing.T) {
 	h.a.openTool("multipart")
 	h.a.scope = Scope{AccountID: h.a.accountID}
 	h.a.tl.active = ""
+	h.a.notifyNav()
+	h.a.notifyTool()
 	h.settle()
 	h.mustHave("Choose a bucket")
 }
@@ -463,12 +507,17 @@ func TestCloudFrontInvalidationFlowWithAFake(t *testing.T) {
 
 	// The helper only appears for distributions of the bucket.
 	cf.cursor = 1
+	cf.bump()
 	h.settle()
 	h.a.cfOpenDialog("")
 	h.waitFor("dialog", func() bool { return cf.dlg.open && cf.dlg.forBucket != nil })
 	h.settle()
 	h.mustNotHave("Invalidate whole bucket")
 	cf.dlg.open = false
+	if cf.dlgOpenSig != nil {
+		cf.dlgOpenSig.Set(false)
+	}
+	cf.bump()
 
 	// Opened with a browser selection.
 	h.a.openInvalidation(invalidationPaths([]string{"a.txt", "dir/"}))
@@ -514,6 +563,8 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	s.f.name, s.f.dir = "Site", dir
 	s.f.acct, s.f.bucket, s.f.prefix = h.env.Account.ID, "acme-website", "sync-it/"
 	s.f.excludes = "*.tmp"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.tt.Frame()
 	h.snap("sync-editor-light")
 	h.mustClick("Save")
@@ -547,12 +598,16 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 
 	// Editing the job makes the preview stale.
 	s.f.prefix = "other/"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.tt.Frame()
 	if s.pv != nil {
 		t.Fatal("the preview survived an edit")
 	}
 	h.mustHave("Save")
 	s.f.prefix = "sync-it/"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.mustClick("Preview")
 	h.waitFor("preview again", func() bool { return s.pv != nil })
 
@@ -588,6 +643,8 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	// Mirror mode: the extra object is deleted, and the dialog says so.
 	h.env.Srv.PutObject("acme-website", "sync-it/extra.txt", []byte("stale"), "text/plain", nil)
 	s.f.mode = "mirror"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.tt.Frame()
 	h.mustHave("Deletes extra files at the destination")
 	h.mustClick("Preview")
@@ -608,7 +665,7 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	h.mustHave("1 file will be deleted at the destination")
 	h.snap("sync-confirm-deletes-light")
 	h.a.confirm.run()
-	h.a.confirm.open = false
+	h.a.setConfirmOpen(false)
 	h.waitFor("extra object deleted", func() bool {
 		_, ok := h.env.Srv.Object("acme-website", "sync-it/extra.txt")
 		return !ok
@@ -625,6 +682,8 @@ func TestSyncDownloadDeleteConfirmMentionsTrash(t *testing.T) {
 	s.f.dir, s.f.up, s.f.mode = t.TempDir(), 1, "mirror"
 	s.f.acct, s.f.bucket = h.env.Account.ID, "acme-website"
 	os.WriteFile(filepath.Join(s.f.dir, "local-only.txt"), []byte("x"), 0o600)
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.settle()
 	h.mustClick("Preview")
 	h.waitFor("preview", func() bool { return s.pv != nil })
@@ -649,7 +708,7 @@ func TestSyncDeleteJobAsksFirst(t *testing.T) {
 		t.Fatal("delete must ask first")
 	}
 	h.a.confirm.run()
-	h.a.confirm.open = false
+	h.a.setConfirmOpen(false)
 	h.waitFor("job deleted", func() bool { return len(h.a.svc.SyncJobs()) == 0 })
 }
 
@@ -677,7 +736,7 @@ func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	waitTasksDone(h)
 
 	// A manual collapse sticks while tasks exist, even when more arrive.
-	h.a.transfersOpen = false
+	h.a.setTransfersOpen(false)
 	h.tt.Frame()
 	before := len(h.a.tasks)
 	upload("two.txt")
@@ -689,7 +748,7 @@ func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	h.mustHave("Transfers", "0 active", "0 failed") // tasks are on the list: the collapsed strip shows
 
 	// Clearing the list collapses it; the next task opens it again.
-	h.a.transfersOpen = true
+	h.a.setTransfersOpen(true)
 	h.tt.Frame()
 	h.a.clearFinished()
 	h.waitFor("tasks cleared", func() bool { return len(h.a.tasks) == 0 })
@@ -718,6 +777,8 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	h.a.syncSelect(0)
 	h.settle()
 	s.f.name = "Docs v2"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.tt.Frame()
 	h.mustClick("New")
 	h.mustHave("Discard changes to Docs v2?", "Cancel", "Discard", "Save")
@@ -739,6 +800,8 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	}
 	// Back with edits asks too; Save stores them and then leaves.
 	s.f.name, s.f.dir, s.f.acct, s.f.bucket = "Draft", t.TempDir(), h.env.Account.ID, "acme-website"
+	s.syncSigs()
+	h.a.syncOnFormEdit()
 	h.tt.Frame()
 	h.mustClick("Back")
 	h.mustHave("Discard changes to Draft?")
@@ -747,7 +810,7 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	if !ok {
 		t.Fatal("no Discard button")
 	}
-	h.tt.ClickAt(r.X+r.W+50, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W + 50, Y: r.Y + r.H/2})
 	h.settle()
 	h.waitFor("saved and left", func() bool { return len(h.a.svc.SyncJobs()) == 2 && h.a.tool == "" })
 }
@@ -766,6 +829,7 @@ func TestInvalidateOnlyForAWSAccounts(t *testing.T) {
 	h.closeMenu()
 	h.settle()
 	h.a.accounts = []Account{{ID: h.a.accountID, Name: "Production AWS", Provider: core.ProviderAWS}}
+	h.a.notifyNav()
 	if err := h.tt.RightClick("manifest.json"); err != nil {
 		t.Fatal(err)
 	}
@@ -928,7 +992,7 @@ func TestCloudFrontDisableAsksFirst(t *testing.T) {
 		t.Fatal("changed before the confirmation")
 	}
 	h.a.confirm.run()
-	h.a.confirm.open = false
+	h.a.setConfirmOpen(false)
 	h.waitToast("E1ABC is being disabled")
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
@@ -1120,8 +1184,16 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 			h.a.cfSubmit()
 			old := nextCompletion(t, h.a)
 			h.a.tl.cf.dlg.open = false
+			if h.a.tl.cf.dlgOpenSig != nil {
+				h.a.tl.cf.dlgOpenSig.Set(false)
+			}
 			h.a.cfOpenDialog("/later-unsent")
+			if h.a.uiCtx != nil {
+				h.a.uiCtx.CloseToast("")
+			}
+			h.tt.Frame()
 			old()
+			h.tt.Frame()
 			d := h.a.tl.cf.dlg
 			if !d.open || d.paths != "/later-unsent" || d.busy || d.err != "" || d.result != nil {
 				t.Fatalf("old invalidation changed new dialog: %+v", d)
@@ -1129,8 +1201,12 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 			if !fail && (len(api.paths) != 1 || api.paths[0][0] != "/old") {
 				t.Fatalf("submitted paths=%v", api.paths)
 			}
-			if len(h.a.toasts) == 0 {
-				t.Error("stale operation outcome was not reported")
+			wantToast := "Invalidation INEW1 · InProgress"
+			if fail {
+				wantToast = "submit denied"
+			}
+			if !h.tt.HasText(wantToast) {
+				t.Errorf("stale operation outcome %q was not reported; texts=%q", wantToast, h.tt.Texts())
 			}
 		})
 	}
@@ -1220,14 +1296,15 @@ func TestMultipartAbortPartialUsesActualResults(t *testing.T) {
 	h.settle()
 	h.a.tl.mp = mpState{bucket: loc.Bucket, loc: loc}
 	h.a.tool = "multipart"
-	h.a.toasts = nil
-	h.a.follow(id, h.a.mpAborted(loc)) // the task has finished: reported at once
-	if len(h.a.toasts) != 1 {
-		t.Fatalf("completion toast count=%d", len(h.a.toasts))
+	h.a.notifyTool()
+	if h.a.uiCtx != nil {
+		h.a.uiCtx.CloseToast("")
 	}
-	msg := h.a.toasts[0].msg
-	if !strings.HasPrefix(msg, "Aborted 1 upload · Could not abort:") || !strings.Contains(msg, "AccessDenied") {
-		t.Fatalf("partial abort message=%q", msg)
+	h.tt.Frame()
+	h.a.follow(id, h.a.mpAborted(loc)) // the task has finished: reported at once
+	h.tt.Frame()
+	if !h.tt.HasText("Aborted 1 upload · Could not abort:") || !h.tt.HasText("AccessDenied") {
+		t.Fatalf("partial abort toast missing; texts=%q", h.tt.Texts())
 	}
 	remaining, err := h.a.svc.MultipartUploads(context.Background(), loc)
 	if err != nil || len(remaining) != 1 || remaining[0].Key != "abort-denied.bin" {
@@ -1284,26 +1361,36 @@ func TestMultipartAbortReportsTerminalOutcome(t *testing.T) {
 				h.a.tasks[0].ItemsFailed = 1
 			}
 			h.a.reindexTasks()
-			h.a.toasts = nil
+			if h.a.uiCtx != nil {
+				h.a.uiCtx.CloseToast("")
+			}
+			h.tt.Frame()
 			// The abort task is followed like any queued action's: its finish is
 			// reported in the turn it arrives, tool open or not.
 			h.a.follow("abort", h.a.mpAborted(Scope{}))
-			if len(h.a.toasts) != 1 {
-				t.Fatalf("completion toast count=%d", len(h.a.toasts))
-			}
-			msg := h.a.toasts[0].msg
+			h.tt.Frame()
+			texts := h.tt.Texts()
 			if status == core.StatusSucceeded {
-				if msg != "Aborted 2 uploads" {
-					t.Fatalf("success message=%q", msg)
+				if !h.tt.HasText("Aborted 2 uploads") {
+					t.Fatalf("success message missing; texts=%q", texts)
 				}
 			} else if status == core.StatusCanceled {
-				if !strings.Contains(strings.ToLower(msg), "cancel") {
-					t.Fatalf("cancellation reported as success: %q", msg)
+				found := false
+				for _, s := range texts {
+					if strings.Contains(strings.ToLower(s), "cancel") {
+						found = true
+						break
+					}
 				}
-			} else if status == core.StatusPartiallyFailed && msg != "Aborted 1 upload · Could not abort: denied" {
-				t.Fatalf("partial failure count/message=%q", msg)
-			} else if !strings.Contains(msg, "denied") || msg == "Aborted 2 uploads" {
-				t.Fatalf("failure reported as success: %q", msg)
+				if !found {
+					t.Fatalf("cancellation reported as success; texts=%q", texts)
+				}
+			} else if status == core.StatusPartiallyFailed {
+				if !h.tt.HasText("Aborted 1 upload · Could not abort: denied") {
+					t.Fatalf("partial failure count/message missing; texts=%q", texts)
+				}
+			} else if !h.tt.HasText("denied") || h.tt.HasText("Aborted 2 uploads") {
+				t.Fatalf("failure reported as success; texts=%q", texts)
 			}
 			if len(h.a.mg.follows) != 0 {
 				t.Fatal("finished abort still followed")
@@ -1390,6 +1477,8 @@ func TestSyncDraftSurvivesLeavingTheTool(t *testing.T) {
 	h.openToolView("sync")
 	h.a.syncNew()
 	h.a.tl.sync.f.name = "my unsaved job"
+	h.a.tl.sync.syncSigs()
+	h.a.syncOnFormEdit()
 	h.settle()
 	h.mustClick("acme-backups")
 	h.settle()

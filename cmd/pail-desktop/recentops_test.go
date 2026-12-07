@@ -15,6 +15,10 @@ import (
 // ---- the lines of the list -----------------------------------------------------------------
 
 func TestOperationLinesSayWhatHappened(t *testing.T) {
+	ui.TakeTurn(t)
+	// Clear any leftover mygo TesterLocale from an earlier locale-switching test.
+	ui.NewTester(func() {}, 1, 1)
+	testLocale.Store("en")
 	at := time.Date(2026, 11, 5, 14, 3, 9, 0, time.Local)
 	for name, c := range map[string]struct {
 		e       opEntry
@@ -446,8 +450,8 @@ func TestRecentOperationsAreTranslated(t *testing.T) {
 		e.account, e.accountName = acct, "Demo"
 		h.a.noteOp(e)
 	}
-	h.a.opsOpen = false
-	if left := h.newPlainTexts(func() { h.a.opsOpen = true }); len(left) > 0 {
+	h.a.setOpsOpen(false)
+	if left := h.newPlainTexts(func() { h.a.setOpsOpen(true) }); len(left) > 0 {
 		t.Errorf("the list has texts that are not translated: %q", left)
 	}
 

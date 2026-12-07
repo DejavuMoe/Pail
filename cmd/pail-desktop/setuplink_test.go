@@ -36,6 +36,7 @@ func TestSetupLinkFillsTheFormAndKeepsValidation(t *testing.T) {
 	}
 
 	f.access, f.secret = "demo", "demo-secret"
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
 	var got core.Account
@@ -87,6 +88,7 @@ func TestPasteSetupLink(t *testing.T) {
 	h.mustHave("This is not a Pail setup link.")
 	h.snap("paste-link-error-light")
 	h.a.links.paste.text = core.SetupLink{Name: "Pasted", Credentials: core.CredAnonymous}.URL()
+	h.a.notifyDlg()
 	h.mustClick("Continue")
 	if h.a.links.paste.open || !h.a.af.open || h.a.af.name != "Pasted" || h.a.af.creds != core.CredAnonymous {
 		t.Fatalf("paste did not open the form: %+v", h.a.af)
@@ -121,6 +123,7 @@ func TestSetupLinkOnFirstRun(t *testing.T) {
 		t.Fatalf("form not filled in: %+v", f)
 	}
 	f.access, f.secret = "demo", "demo-secret"
+	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("first account saved", func() bool { return len(env.Svc.Accounts()) == 1 && !h.a.af.open })
 	h.waitFor("sidebar shows the account", func() bool { return h.a.hasAccount() && len(h.a.buckets) == 1 })
@@ -158,13 +161,16 @@ func TestI18NSetupLink(t *testing.T) {
 	h.settle()
 	h.expectTranslated("share setup link", plain...)
 	h.a.links.share.access, h.a.links.share.secret = "AKIAFORQUANT", "s"
+	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("share setup link with keys", append(plain, plainIn(map[string]bool{"AKIAFORQUANT": true}))...)
 	h.a.links.share.open = false
+	h.a.notifyDlg()
 	h.a.openPasteLink()
 	h.settle()
 	h.expectTranslated("paste setup link", plain...)
 	h.a.links.paste.open = false
+	h.a.notifyDlg()
 	h.a.openSetupLink(core.SetupLink{Name: "Quant", Provider: core.ProviderS3, Endpoint: h.env.Srv.URL}.URL())
 	h.settle()
 	h.expectTranslated("account form from a link", append(plain, plainIn(map[string]bool{h.env.Srv.URL: true}))...)
@@ -196,6 +202,7 @@ func TestShareSetupLink(t *testing.T) {
 	h.snap("share-link-light")
 
 	h.a.links.share.access, h.a.links.share.secret = "AKIAFORQUANT", "quant-secret"
+	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Anyone who has this link can use these keys.")
 	h.mustNotHave("quant-secret", "Leave both empty") // the secret is copied, not shown; the warning replaces the hint
