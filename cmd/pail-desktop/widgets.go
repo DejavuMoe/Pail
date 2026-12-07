@@ -3,98 +3,117 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // The shared controls every view builds from: buttons, labels, banners, wells
 // and search boxes. Their colours and radii come from theme.go.
 
+func readStringValue[V ui.StringValue](v V) string {
+	switch x := any(v).(type) {
+	case string:
+		return x
+	case func() string:
+		return x()
+	case ui.Reader[string]:
+		return x.Get()
+	default:
+		return ""
+	}
+}
+
 // errorBanner is the inline failure strip above a list or a tool body: a
 // Danger wash with a Danger hairline, 12px outside, 8/12 inside, an alert icon,
 // the message and a Retry button. margin overrides the outside margin (top,
 // right, bottom, left) when it has four values.
-func errorBanner(c *ui.Context, margin []float32, msg string, retryOff bool, retry func()) {
-	k := tk(c)
-	r := ui.Row(c).Margin(12).Padding(8, 12).Gap(10).AlignItems(ui.Center).Radius(RadiusControl).Shrink(0)
+func errorBanner[M ui.StringValue, D ui.BoolValue](margin []float32, msg M, retryOff D, retry func()) {
+	marginAttr := s.Margin(12)
 	if len(margin) == 4 {
-		r.Margin(margin[0], margin[1], margin[2], margin[3])
+		marginAttr = s.Margin(margin[0], margin[1], margin[2], margin[3])
 	}
-	r.Background(k.Danger.Alpha(0.10)).Border(1, k.Danger.Alpha(0.35)).Children(func() {
-		ui.Icon(c, icons.Get("circle-alert")).TextColor(k.Danger)
-		ui.Text(c, msg).Grow(1).MinWidth(0).TextColor(k.Text)
-		secondaryButton(c, locales.CommonRetry(), retryOff).OnClick(retry)
+	ui.Row().Style(
+		marginAttr, s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(RadiusControl), s.NoShrink(true),
+		s.Background(s.Palette.Danger.Alpha(0.10)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.35)),
+	).Children(func() {
+		ui.Icon(icons.Get("circle-alert")).Style(s.TextColor(s.Palette.Danger))
+		ui.Text(msg).Style(s.Grow(1), s.MinWidth(0), s.TextColor(s.Palette.Text))
+		secondaryButton(locales.CommonRetry(), false).Disabled(retryOff).OnClick(retry)
 	})
 }
 
 // sectionTitle is a 15px region heading.
-func sectionTitle(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(sizeTitle).FontWeight(600).SingleLine()
+func sectionTitle[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(sizeTitle), s.FontWeight(600), s.SingleLine(true))
 }
 
-// sectionLabel is an 11px source-list group label ("BUCKETS", "TOOLS").
-func sectionLabel(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(sizeSecondary).FontWeight(500).TextColor(tk(c).TextMuted).SingleLine()
+// sectionLabel is a 12px weight-500 source-list group label ("BUCKETS", "TOOLS").
+func sectionLabel[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(sizeSecondary), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
 }
 
 // mutedText is 12px secondary text.
-func mutedText(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(sizeSecondary).TextColor(tk(c).TextMuted)
+func mutedText[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
 }
 
 // subtleText is 12px tertiary text (regions, timestamps, hints).
-func subtleText(c *ui.Context, s string) ui.Element {
-	return ui.Text(c, s).FontSize(sizeSecondary).TextColor(tk(c).TextSubtle)
+func subtleText[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }))
 }
 
 // loadingLine is a 14px Spinner followed by muted text ("Loading…").
-func loadingLine(c *ui.Context, s string) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Spinner(c).Size(14, 14)
-		mutedText(c, s)
+func loadingLine[V ui.StringValue](v V) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Spinner().Style(s.Width(14), s.Height(14))
+		mutedText(v)
 	})
 }
 
 // mono switches an element to the monospace family (keys, ETags, version ids).
-func mono(e ui.Element) ui.Element { return e.Font("monospace") }
+func mono(e ui.Element) ui.Element { return e.Style(s.Font("monospace")) }
 
 // iconButton is a 24x24 borderless icon button with hover and pressed
 // states, for places outside a ui.Toolbar (rows, headers).
-func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	return iconButtonOff(c, icon, label, false)
+func iconButton(icon *ui.SVG, label string) ui.Element {
+	return iconButtonOff(icon, label, false)
 }
 
 // iconButtonTip is iconButton whose tooltip says more than its name.
-func iconButtonTip(c *ui.Context, icon *ui.SVG, label, tip string) ui.Element {
-	return iconButtonFull(c, icon, label, tip, false)
+func iconButtonTip(icon *ui.SVG, label, tip string) ui.Element {
+	return iconButtonFull(icon, label, tip, false)
 }
 
 // iconButtonOff is iconButton that can be disabled: 0.4 opacity and no hover.
-func iconButtonOff(c *ui.Context, icon *ui.SVG, label string, disabled bool) ui.Element {
-	return iconButtonFull(c, icon, label, label, disabled)
+func iconButtonOff(icon *ui.SVG, label string, disabled bool) ui.Element {
+	return iconButtonFull(icon, label, label, disabled)
 }
 
-func iconButtonFull(c *ui.Context, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Size(24, 24).Radius(RadiusControl).Center().Disabled(disabled)
-	switch {
-	case disabled:
-		b.Opacity(0.4)
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
+func iconButtonFull(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
+		s.Width(24), s.Height(24), s.Radius(RadiusControl),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
+	)
+	if disabled {
+		b.Disabled(true)
 	}
-	return b.Children(func() { ui.Icon(c, icon).FontSize(14).TextColor(k.TextMuted) })
+	return b.Children(func() {
+		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+	})
 }
 
 // hairline is a 1px separator in the border color.
-func hairline(c *ui.Context) ui.Element {
-	return ui.Box(c).Height(1).Background(tk(c).Border)
+func hairline() ui.Element {
+	return ui.Box().Style(s.Height(1), s.Background(s.Palette.Border))
 }
 
 // vline is a 1px vertical separator of a given height.
-func vline(c *ui.Context, h float32) ui.Element {
-	return ui.Box(c).Width(1).Height(h).Background(tk(c).Border)
+func vline(h float32) ui.Element {
+	return ui.Box().Style(s.Width(1), s.Height(h), s.Background(s.Palette.Border))
 }
 
 // headerAction is a ghost button for the right end of a dialog's title row
@@ -102,48 +121,44 @@ func vline(c *ui.Context, h float32) ui.Element {
 // negative margins keep the row as high as the title alone (one more at the
 // bottom than the top puts its label on the title's baseline), and the one on
 // the right puts the label's end on the dialog's content edge, as the
-// ghost button's 8px padding would otherwise push it in.
-func headerAction(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c.Key("ha:"+label)).Label(label).Height(24).Padding(0, 6).Gap(6).Radius(RadiusControl).
-		AlignItems(ui.Center).AlignSelf(ui.Center).Margin(-1, -6, -3, 0).Shrink(0)
-	switch {
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
+// ghost button's padding would otherwise push it in.
+func headerAction(icon *ui.SVG, label string) ui.Element {
+	b := ui.ButtonBase().Key("ha:"+label).Label(label).Style(
+		s.Height(24), s.Padding(0, 6), s.Gap(6), s.Radius(RadiusControl),
+		s.Align(s.Center), s.AlignSelf(s.Center), s.Margin(-1, -6, -3, 0), s.NoShrink(true),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
 	return b.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(k.TextMuted)
-		ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine()
+		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
 }
 
 // ghostButton is the toolbar-style button: no fill, no border, 28px high,
-// a muted 14px icon and a 13px label. icon or label may be empty; a label
+// a muted 14px icon and a 13px label. icon or label may be empty; a label-
 // less button is square. Hover and pressed use the neutral surfaces.
-func ghostButton(c *ui.Context, icon *ui.SVG, label, tip string, disabled bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Radius(RadiusControl).Height(28).Gap(6).Center().Disabled(disabled)
+func ghostButton(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+	sizeAttr := s.Padding(0, 8)
 	if label == "" {
-		b.Width(28)
-	} else {
-		b.Padding(0, 8)
+		sizeAttr = s.Width(controlH)
 	}
-	switch {
-	case disabled:
-		b.Opacity(0.4)
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
+	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
+		s.Radius(RadiusControl), s.Height(controlH), s.Gap(6),
+		s.Align(s.Center), s.Justify(s.Center), sizeAttr,
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
+	)
+	if disabled {
+		b.Disabled(true)
 	}
 	return b.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).FontSize(14).TextColor(k.TextMuted)
+			ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 		}
 		if label != "" {
-			ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).SingleLine()
+			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		}
 	})
 }
@@ -153,198 +168,165 @@ func ghostButton(c *ui.Context, icon *ui.SVG, label, tip string, disabled bool) 
 // its box centres on the text's line box (a 2px top margin moves it 1px),
 // and the line box's descender room puts the glyphs' middle a pixel lower.
 // quiet draws a secondary link: 12px muted text and a 12px icon.
-func linkButton(c *ui.Context, icon *ui.SVG, label, tip string, quiet bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Radius(RadiusControl).Height(28).Padding(0, 8).Gap(6).Center()
-	switch {
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
+func linkButton(icon *ui.SVG, label, tip string, quiet bool) ui.Element {
+	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
+		s.Radius(RadiusControl), s.Height(controlH), s.Padding(0, 8), s.Gap(6),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+	)
 	return b.Children(func() {
-		iconSize, textSize, col := float32(14), float32(sizeBody), k.Text
+		iconSize, textSize, col := float32(14), float32(sizeBody), s.Palette.Text
 		if quiet {
-			iconSize, textSize, col = 12, sizeSecondary, k.TextMuted
+			iconSize, textSize, col = 12, sizeSecondary, s.Palette.TextMuted
 		}
-		ui.Icon(c, icon).FontSize(iconSize).TextColor(k.TextMuted).Shrink(0).Margin(2, 0, 0, 0)
-		ui.Text(c, label).FontSize(textSize).TextColor(col).SingleLine()
+		ui.Icon(icon).Style(s.FontSize(iconSize), s.TextColor(s.Palette.TextMuted), s.NoShrink(true), s.Margin(2, 0, 0, 0))
+		ui.Text(label).Style(s.FontSize(textSize), s.TextColor(col), s.SingleLine(true))
 	})
 }
 
-// toggleIconButton is an icon-only panel toggle: ActiveFill and a Text icon
-// while on, a muted icon otherwise.
-func toggleIconButton(c *ui.Context, icon *ui.SVG, label, tip string, on bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c).Label(label).Tooltip(tip).Size(28, 28).Radius(RadiusControl).Center()
-	switch {
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case on:
-		b.Background(k.ActiveFill)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	if on {
-		b.Border(1, k.BorderStrong) // the second cue: a fill alone is about 1.2:1
-	}
+// toggleIconButton is an icon-only panel toggle: ActiveFill, 1px BorderStrong
+// outline (second cue), and a Text icon while on; a muted icon otherwise.
+func toggleIconButton[B s.BoolValue](icon *ui.SVG, label, tip string, on B) ui.Element {
+	b := ui.ButtonBase().Label(label).Tooltip(tip).Checked(on).Style(
+		s.Width(controlH), s.Height(controlH), s.Radius(RadiusControl),
+		s.Align(s.Center), s.Justify(s.Center),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Checked(s.Background(ldActiveFill), s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong)),
+	)
 	return b.Children(func() {
-		col := k.TextMuted
-		if on {
-			col = k.Text
-		}
-		ui.Icon(c, icon).FontSize(14).TextColor(col)
+		ui.Icon(icon).Style(
+			s.FontSize(14), s.TextColor(s.Palette.TextMuted),
+			s.When(on, s.TextColor(s.Palette.Text)),
+		)
 	})
 }
 
 // buttonShell is the shared 28px, radius 6 frame of the outlined and solid
 // buttons.
-func buttonShell(c *ui.Context, label string, disabled bool) ui.Element {
-	b := ui.ButtonBase(c).Label(label).Height(28).Padding(0, 12).Radius(RadiusControl).Center().Disabled(disabled)
+func buttonShell(label string, disabled bool) ui.Element {
+	b := ui.ButtonBase().Label(label).Style(
+		s.Height(controlH), s.Padding(0, 12), s.Radius(RadiusControl),
+		s.Align(s.Center), s.Justify(s.Center),
+	)
 	if disabled {
-		b.Opacity(0.4)
+		b.Disabled(true)
 	}
 	return b
 }
 
-func buttonLabel(c *ui.Context, label string, col ui.Color) {
-	ui.Text(c, label).FontSize(sizeBody).FontWeight(500).TextColor(col).SingleLine()
+func buttonLabel(label string, col s.Color) {
+	ui.Text(label).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(col), s.SingleLine(true))
 }
 
 // secondaryButton is the outlined button: Surface fill, BorderStrong outline.
-func secondaryButton(c *ui.Context, label string, disabled bool) ui.Element {
-	k := tk(c)
-	b := buttonShell(c, label, disabled).Border(1, k.BorderStrong)
-	switch {
-	case !disabled && b.Pressed():
-		b.Background(k.SurfacePressed)
-	case !disabled && b.Hovered():
-		b.Background(k.SurfaceHover)
-	default:
-		b.Background(k.Surface)
-	}
-	return b.Children(func() { buttonLabel(c, label, k.Text) })
+func secondaryButton(label string, disabled bool) ui.Element {
+	return buttonShell(label, disabled).Style(
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Palette.Surface)),
+	).Children(func() { buttonLabel(label, s.Palette.Text) })
 }
 
 // primaryButton is the solid Accent button.
-func primaryButton(c *ui.Context, label string, disabled bool) ui.Element {
-	k := tk(c)
-	b := buttonShell(c, label, disabled)
-	switch {
-	case !disabled && b.Pressed():
-		b.Background(k.AccentPressed)
-	case !disabled && b.Hovered():
-		b.Background(k.AccentHover)
-	default:
-		b.Background(k.Accent)
-	}
-	return b.Children(func() { buttonLabel(c, label, k.AccentText) })
+func primaryButton(label string, disabled bool) ui.Element {
+	return buttonShell(label, disabled).Style(
+		s.Background(s.Palette.Accent),
+		s.Hover(s.Background(s.Palette.AccentHover)),
+		s.Pressed(s.Background(s.Palette.AccentPressed)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Palette.Accent)),
+	).Children(func() { buttonLabel(label, s.Palette.AccentText) })
 }
 
 // dangerButton is the solid Danger button for destructive confirmations.
-func dangerButton(c *ui.Context, label string, disabled bool) ui.Element {
-	k := tk(c)
-	b := buttonShell(c, label, disabled)
-	switch {
-	case !disabled && b.Pressed():
-		b.Background(k.Danger.Alpha(0.8))
-	case !disabled && b.Hovered():
-		b.Background(k.Danger.Alpha(0.9))
-	default:
-		b.Background(k.Danger)
-	}
-	return b.Children(func() { buttonLabel(c, label, k.DangerText) })
+func dangerButton(label string, disabled bool) ui.Element {
+	return buttonShell(label, disabled).Style(
+		s.Background(s.Palette.Danger),
+		s.Hover(s.Background(s.Palette.Danger.Alpha(0.9))),
+		s.Pressed(s.Background(s.Palette.Danger.Alpha(0.8))),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Palette.Danger)),
+	).Children(func() { buttonLabel(label, ldDangerText) })
 }
 
 // dangerOutlineButton is the outlined button of a destructive action that
 // opens a confirmation: Danger text and outline on Surface. It is not a solid
 // button, so it can sit beside the page's one solid button.
-func dangerOutlineButton(c *ui.Context, label string, disabled bool) ui.Element {
-	k := tk(c)
-	b := buttonShell(c, label, disabled).Border(1, k.Danger)
-	switch {
-	case !disabled && b.Pressed():
-		b.Background(k.SurfacePressed)
-	case !disabled && b.Hovered():
-		b.Background(k.SurfaceHover)
-	default:
-		b.Background(k.Surface)
-	}
-	return b.Children(func() { buttonLabel(c, label, k.Danger) })
+func dangerOutlineButton(label string, disabled bool) ui.Element {
+	return buttonShell(label, disabled).Style(
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Danger),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Palette.Surface)),
+	).Children(func() { buttonLabel(label, s.Palette.Danger) })
 }
 
-// tabIndicator is the 2px Accent underline pinned to the bottom of tab, the
-// current one of its strip, inside which it is built. It comes from the tab
-// that was current before (arrive); g is the strip's mark and id tells its
-// tabs apart.
-func tabIndicator(c *ui.Context, g *markState, id any, tab ui.Element) {
-	arrive(c, g, id, tab, func(m ui.Element) {
-		m.Children(func() { ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(2).Background(tk(c).Accent) })
-	})
-}
-
-// currentFill is the fill of the current row of a list (the sidebar, a list of
-// sections), built inside row as its first child: ActiveFill, which comes from
-// the row that was current before (arrive). The row goes under its neighbours
-// and the fill under the row's own content, so that it passes under every
-// label on its way.
-func currentFill(c *ui.Context, g *markState, id any, row ui.Element) {
-	row.ZIndex(-1)
-	arrive(c, g, id, row, func(m ui.Element) { m.ZIndex(-1).Radius(RadiusControl).Background(tk(c).Selection) })
+// currentFill is an alias for rowMark: the Selection fill behind the active
+// row of a list (sidebar, section rail).
+func currentFill(g *markGroup, id any, active func() bool, row ui.Element) {
+	rowMark(g, id, active, row)
 }
 
 // well styles el as a block of read-only content set into a surface (a list
 // of keys, a URL): the surface's own fill and a 1px Border outline
 // at RadiusControl. It never takes the Sidebar fill: a second neutral inside a
 // card splits it into two tones.
-func well(c *ui.Context, el ui.Element) ui.Element {
-	return el.Radius(RadiusControl).Border(1, tk(c).Border)
+func well(el ui.Element) ui.Element {
+	return el.Style(s.Radius(RadiusControl), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
 }
 
 // searchBox is a 28px text field: Surface fill, BorderStrong outline (Focus
 // when the text has the keyboard), a leading icon and an inline clear
-// button. It returns the input element for Changed / Submitted.
-func searchBox(c *ui.Context, value *string, h *ui.Handle, label, placeholder string, width float32, icon *ui.SVG, clearIcon *ui.SVG) ui.Element {
-	return searchBoxFit(c, value, h, label, placeholder, width, false, icon, clearIcon)
+// button. If ref is non-nil it captures the input element.
+func searchBox(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+	return searchBoxFit(value, ref, label, placeholder, width, false, icon, clearIcon)
 }
 
 // searchBoxFit is searchBox that can keep its width: with fixed, the box does
 // not give way to its neighbours (the filter someone just asked for).
-func searchBoxFit(c *ui.Context, value *string, h *ui.Handle, label, placeholder string, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) ui.Element {
-	k := tk(c)
-	row := ui.Row(c).Height(controlH).Padding(0, 4, 0, 8).Gap(6).Radius(RadiusControl).AlignItems(ui.Center).Background(k.Surface)
+func searchBoxFit(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+	row := ui.Row().Style(
+		s.Height(controlH), s.Padding(0, 4, 0, 8), s.Gap(6), s.Radius(RadiusControl), s.Align(s.Center),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+	)
 	switch {
 	case width > 0 && fixed:
-		row.Width(width).Shrink(0)
+		row.Style(s.Width(width), s.NoShrink(true))
 	case width > 0:
 		// A preferred width that gives way in a narrow window.
-		row.Basis(width).Shrink(1).MinWidth(min(width, 120))
+		row.Style(s.Basis(width), s.Shrink(1), s.MinWidth(min(width, 120)))
 	}
-	if row.FocusWithin() {
-		row.Border(1, k.Focus)
-	} else {
-		row.Border(1, k.BorderStrong)
-	}
-	var in ui.Element
+	var in *ui.TextInputElement
 	row.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(k.TextMuted)
-		in = ui.TextInputBase(c, value).Bind(h).Label(label).Placeholder(placeholder).FontSize(sizeBody).Grow(1).MinWidth(0)
-		if *value != "" {
-			if iconButton(c, clearIcon, locales.ThemeClear()).Size(20, 20).Clicked() {
-				*value = ""
-				in.SetChanged()
-			}
+		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		in = ui.TextInputBase(value).Placeholder(placeholder)
+		if ref != nil {
+			in.Ref(ref)
 		}
+		in.Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
+		ui.Show(func() bool { return value.Get() != "" }, func() {
+			iconButton(clearIcon, locales.ThemeClear()).Style(s.Width(20), s.Height(20)).OnClick(func() {
+				value.Set("")
+				in.SetChanged()
+			})
+		})
 	})
 	return in
 }
 
-// tipIfCut gives el the tooltip s, its whole text, only when the previous
-// frame cut el's text (or text inside it) with an ellipsis (mygo Truncated):
+// tipIfCut gives el the tooltip tip only while el.Truncated() reports true:
 // a name that fits needs no tip repeating it.
-func tipIfCut(el ui.Element, s string) ui.Element {
-	if el.Truncated() {
-		el.Tooltip(s)
-	}
-	return el
+func tipIfCut[V ui.StringValue](el ui.Element, tip V) ui.Element {
+	cut := el.Truncated()
+	return el.Tooltip(func() string {
+		if !cut.Get() {
+			return ""
+		}
+		return readStringValue(tip)
+	})
 }

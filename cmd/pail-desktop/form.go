@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -12,79 +13,96 @@ import (
 // Danger outline when invalid.
 
 // fieldLabel is the 12px subtle caption above a control.
-func fieldLabel(c *ui.Context, s string) ui.Element {
+func fieldLabel[V ui.StringValue](v V) ui.Element {
 	// Labels are essential text: TextMuted (5.6:1), weight 500, so a field's
 	// label never reads like its placeholder.
 	// The tooltip shows the whole caption when a narrow column cuts it.
-	return tipIfCut(ui.Text(c, s).FontSize(sizeSecondary).FontWeight(500).TextColor(tk(c).TextMuted).SingleLine(), s)
+	return tipIfCut(ui.Text(v).Style(s.FontSize(sizeSecondary), s.FontWeight(500), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)), v)
 }
 
-// inputOpts tune inputBox.
+// inputOpts tune inputBox and textAreaBox.
 type inputOpts struct {
-	password bool
-	mono     bool
-	invalid  bool
-	focus    bool // take the keyboard when it appears
-	width    float32
-	disabled bool
-	suffix   string // a unit after the text, inside the box ("MiB")
+	password   bool
+	mono       bool
+	invalid    bool
+	invalidFn  func() bool // optional reactive invalid state
+	focus      bool        // take the keyboard when it appears
+	width      float32
+	disabled   bool
+	disabledFn func() bool // optional reactive disabled state
+	suffix     string      // a unit after the text, inside the box ("MiB")
 }
 
-// inputBox is a 28px single-line text field. It returns the input element for
-// Changed / Submitted.
-func inputBox(c *ui.Context, value *string, label, placeholder string, o inputOpts) ui.Element {
-	k := tk(c)
-	row := ui.Row(c.Key("box:"+label)).Height(28).Padding(0, 8).Radius(RadiusControl).AlignItems(ui.Center).Background(k.Surface)
+// inputBox is a 28px single-line text field. It returns the *ui.TextInputElement
+// so callers can attach .OnChange, .OnSubmit, .OnShortcut, etc.
+func inputBox(value *ui.Signal[string], label, placeholder string, o inputOpts) *ui.TextInputElement {
+	row := ui.Row().Key("box:"+label).Style(
+		s.Height(controlH), s.Padding(0, 8), s.Radius(RadiusControl), s.Align(s.Center),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+		s.Invalid(s.BorderColor(s.Palette.Danger)),
+		s.Disabled(s.Opacity(0.5)),
+	)
 	if o.width > 0 {
-		row.Width(o.width).Shrink(0)
+		row.Style(s.Width(o.width), s.NoShrink(true))
 	}
-	switch {
-	case o.invalid:
-		row.Border(1, k.Danger)
-	case row.FocusWithin():
-		row.Border(1, k.Focus)
-	default:
-		row.Border(1, k.BorderStrong)
+	if o.invalidFn != nil {
+		row.Invalid(o.invalidFn)
+	} else if o.invalid {
+		row.Invalid(true)
 	}
-	if o.disabled {
-		row.Opacity(0.5)
+	if o.disabledFn != nil {
+		row.Disabled(o.disabledFn)
+	} else if o.disabled {
+		row.Disabled(true)
 	}
-	var in ui.Element
+	var in *ui.TextInputElement
 	row.Children(func() {
-		in = ui.TextInputBase(c.Key("in:"+label), value).Placeholder(placeholder).Label(label).FontSize(sizeBody).Grow(1).MinWidth(0)
+		in = ui.TextInputBase(value).Placeholder(placeholder)
 		if o.password {
-			in.Password()
-		}
-		if o.mono {
-			mono(in)
+			in.Password(true)
 		}
 		if o.focus {
 			in.AutoFocus()
 		}
-		if o.disabled {
-			in.Disabled(true)
+		if o.disabledFn != nil {
+			in.Disabled(o.disabledFn).DimDisabled(false)
+		} else if o.disabled {
+			in.Disabled(true).DimDisabled(false)
+		}
+		in.Key("in:"+label).Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
+		if o.mono {
+			mono(in.Element)
 		}
 		if o.suffix != "" {
-			ui.Text(c, o.suffix).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine().Shrink(0).MarginStart(6)
+			ui.Text(o.suffix).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true), s.NoShrink(true), s.MarginStart(6))
 		}
 	})
 	return in
 }
 
 // formField is a labeled control with an optional error line under it.
-func formField(c *ui.Context, label, err string, control func()) {
-	ui.Column(c.Key("field:" + label)).Gap(4).Children(func() {
-		fieldLabel(c, label)
+func formField[E ui.StringValue](label string, err E, control func()) {
+	ui.Column().Key("field:" + label).Style(s.Gap(4)).Children(func() {
+		fieldLabel(label)
 		control()
-		if err != "" {
-			ui.Text(c, err).FontSize(sizeSecondary).TextColor(tk(c).Danger)
+		if str, ok := any(err).(string); ok {
+			if str != "" {
+				ui.Text(str).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			}
+		} else {
+			ui.Show(func() bool { return readStringValue(err) != "" }, func() {
+				ui.Text(err).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			})
 		}
 	})
 }
 
-// segmented is a two-to-four way choice. It returns true on a new choice.
-func segmented(c *ui.Context, sel *int, label string, labels ...string) bool {
-	return segmentedOff(c, sel, label, nil, labels...)
+// segmented is a two-to-four way choice. Returns the segmented group element
+// so callers can attach .OnChange(...) or watch sel.
+func segmented(sel *ui.Signal[int], label string, labels ...string) ui.Element {
+	return segmentedOff(sel, label, nil, labels...)
 }
 
 // The segmented track is as high as the inputs and selects beside it
@@ -104,27 +122,33 @@ const (
 // The track is a recessed Track well, its border in its own colour so that the
 // control has one outline, not two; the current segment is lifted out of it
 // and looks like the outlined button it is: Raised fill, BorderStrong outline,
-// Text at weight 600. Fill alone would differ by about 1.2:1, so the outline
-// and the weight carry the state.
-func segmentedOff(c *ui.Context, sel *int, label string, off []bool, labels ...string) bool {
-	k := tk(c)
-	seg := ui.SegmentedBase(c.Key("seg:"+label), sel, len(labels))
-	seg.Track.Height(controlH).Padding(segPad).Gap(segPad).Radius(RadiusControl).Background(k.Track).Border(segBorder, k.Track).Label(label).Shrink(0)
-	thumb := markOf(seg.Track)
-	seg.Track.Children(func() {
+// Text at weight 500. Fill alone would differ by about 1.2:1, so the outline
+// and the contrast carry the state.
+func segmentedOff(sel *ui.Signal[int], label string, off []bool, labels ...string) ui.Element {
+	seg := ui.SegmentedBase(sel)
+	seg.Group.Key("seg:"+label).Label(label).Style(
+		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
+		bgTok(func(k tokens) s.Color { return k.Track }),
+		borderTok(segBorder, func(k tokens) s.Color { return k.Track }),
+		s.NoShrink(true),
+	)
+	thumb := newMarkGroup()
+	seg.Group.Children(func() {
 		for i, l := range labels {
-			disabled := i < len(off) && off[i]
-			segmentFace(c, thumb, seg.Segment(i), l, i == *sel, disabled)
+			idx := i
+			disabled := idx < len(off) && off[idx]
+			active := func() bool { return !disabled && sel.Get() == idx }
+			segmentFace(thumb, seg.Segment(), l, active, disabled)
 		}
 	})
-	return seg.Track.Changed()
+	return seg.Group
 }
 
 // labelWidth estimates the width of a 13px label at weight 600: Latin letters
 // about 8.2px, wide (CJK, kana, full-width) characters about 14px.
-func labelWidth(s string) float32 {
+func labelWidth(text string) float32 {
 	var w float32
-	for _, r := range s {
+	for _, r := range text {
 		if r >= 0x2E80 {
 			w += 14
 		} else {
@@ -137,59 +161,66 @@ func labelWidth(s string) float32 {
 // segmentFace styles one segment: see segmentedOff for the look. The raised
 // thumb of the chosen one is its first child, and comes from the segment that
 // was chosen before (arrive); g is the control's mark.
-func segmentFace(c *ui.Context, g *markState, s ui.Element, label string, on, disabled bool) {
-	k := tk(c)
-	s.Grow(1).Shrink(0).Height(segmentH).Padding(0, 14).Radius(segmentRadii).Center().Label(label).Disabled(disabled).
-		MinWidth(labelWidth(label) + 34) // never ellipsize a short label
-	w, col := 500, k.TextMuted
-	switch {
-	case disabled:
-		s.Opacity(0.4)
-		on = false
-	case on:
-		w, col = 500, k.Text
-	case s.Hovered():
-		s.Background(k.SurfaceHover)
-		col = k.Text
+func segmentFace(g *markGroup, item ui.Element, label string, active func() bool, disabled bool) {
+	item.Label(label).Group().Style(
+		s.Grow(1), s.NoShrink(true), s.Height(segmentH), s.Padding(0, 14),
+		s.Radius(segmentRadii), s.Align(s.Center), s.Justify(s.Center),
+		s.MinWidth(labelWidth(label)+34), // never ellipsize a short label
+		s.When(active, s.ZIndex(-1)),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Transparent)),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
+	)
+	if disabled {
+		item.Disabled(true)
 	}
-	s.Children(func() {
-		if on {
-			// The segment goes under its neighbours and the thumb under the
-			// segment's label: it passes under every label it crosses.
-			s.ZIndex(-1)
-			arrive(c, g, label, s, func(thumb ui.Element) {
-				thumb.ZIndex(-1).Radius(segmentRadii).Background(k.Raised).Border(1, k.BorderStrong)
-			})
-		}
-		ui.Text(c, label).FontSize(sizeBody).FontWeight(w).TextColor(col).SingleLine()
+	item.Children(func() {
+		arrive(g, label, active, item, func(thumb ui.Element) {
+			thumb.Style(
+				s.ZIndex(-1), s.Radius(segmentRadii),
+				bgTok(func(k tokens) s.Color { return k.Raised }),
+				s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			)
+		})
+		ui.Text(label).Style(
+			s.FontSize(sizeBody), s.FontWeight(500), s.SingleLine(true),
+			s.TextColor(s.Palette.TextMuted),
+			s.GroupHover(s.TextColor(s.Palette.Text)),
+			s.When(active, s.TextColor(s.Palette.Text)),
+		)
 	})
 }
 
 // segmentedAction is the look of segmented for a choice that starts something
-// (a dialog, a move) instead of recording a value. cur is the segment that is
-// really in effect; it is shown every frame and never changed here. It returns
-// the segment the user activated, if it is not cur.
+// (a dialog, a move) instead of recording a value. cur returns the segment
+// currently in effect; activating another segment invokes onPick with its index.
 //
 // It is built from plain buttons, not from a radio group, on purpose: a radio
-// group "selects" every segment the focus moves to, so an arrow key (or a
-// stale Changed report from the throwaway local that such a control edits)
-// would start the action without anyone having asked for it. Here only a
-// click, Enter or Space on a segment does.
-func segmentedAction(c *ui.Context, cur int, label string, labels ...string) (int, bool) {
-	k := tk(c)
-	chosen := -1
-	track := ui.Row(c.Key("segact:"+label)).Height(controlH).Padding(segPad).Gap(segPad).Radius(RadiusControl).Background(k.Track).Border(segBorder, k.Track).Label(label).Shrink(0)
-	thumb := markOf(track)
+// group "selects" every segment the focus moves to, so an arrow key would start
+// the action without anyone having asked for it. Here only a click, Enter or
+// Space on a segment does.
+func segmentedAction(cur func() int, label string, onPick func(int), labels ...string) ui.Element {
+	track := ui.Row().Key("segact:"+label).Label(label).Style(
+		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
+		bgTok(func(k tokens) s.Color { return k.Track }),
+		borderTok(segBorder, func(k tokens) s.Color { return k.Track }),
+		s.NoShrink(true),
+	)
+	thumb := newMarkGroup()
 	track.Children(func() {
 		for i, l := range labels {
-			s := ui.ButtonBase(c.Key("segact:" + label + ":" + l))
-			segmentFace(c, thumb, s, l, i == cur, false)
-			if s.Clicked() && i != cur {
-				chosen = i
-			}
+			idx := i
+			active := func() bool { return cur() == idx }
+			btn := ui.ButtonBase().Key("segact:" + label + ":" + l).Checked(active)
+			segmentFace(thumb, btn, l, active, false)
+			btn.OnClick(func() {
+				if ui.Untrack(cur) != idx && onPick != nil {
+					onPick(idx)
+				}
+			})
 		}
 	})
-	return chosen, chosen >= 0
+	return track
 }
 
 // choice is one option of selectBox.
@@ -212,91 +243,111 @@ func plainChoices(names []string, keep string) []choice {
 	return opts
 }
 
-// selectBox is a drop-down styled like an input. It returns true on a new
-// choice.
-func selectBox(c *ui.Context, label string, value *string, opts []choice, width float32) bool {
+// selectBox is a drop-down styled like an input. Returns the trigger element
+// so callers can attach .OnChange(...) or watch value.
+func selectBox(label string, value *ui.Signal[string], opts []choice, width float32) ui.Element {
 	detailed := make([]choiceDetail, len(opts))
 	for i, o := range opts {
 		detailed[i] = choiceDetail{Value: o.Value, Label: o.Label}
 	}
-	return selectBoxDetail(c, label, value, detailed, "", width)
+	return selectBoxDetail(label, value, detailed, "", width)
 }
 
 // selectBoxDetail is selectBox with per-option secondary text and an optional
-// placeholder when *value is empty and matches no option.
-func selectBoxDetail(c *ui.Context, label string, value *string, opts []choiceDetail, placeholder string, width float32) bool {
-	k := tk(c)
-	sel := ui.SelectBase(c.Key("sel:"+label), value)
-	shown, matched := *value, false
-	for _, o := range opts {
-		if o.Value == *value {
-			shown, matched = o.Label, true
-			break
-		}
-	}
-	ink := k.Text
-	if !matched && shown == "" && placeholder != "" {
-		shown, ink = placeholder, k.TextSubtle
-	}
-	sel.Trigger.Height(28).Padding(0, 8).Gap(6).Radius(RadiusControl).AlignItems(ui.Center).Background(k.Surface).Label(label)
-	if width > 0 {
-		sel.Trigger.Width(width).Shrink(0)
-	}
-	if sel.Trigger.Hovered() {
-		sel.Trigger.Background(k.SurfaceHover)
-	}
-	if sel.Trigger.FocusWithin() {
-		sel.Trigger.Border(1, k.Focus)
-	} else {
-		sel.Trigger.Border(1, k.BorderStrong)
-	}
-	sel.Trigger.Children(func() {
-		ui.Text(c, shown).FontSize(sizeBody).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
-		ui.Icon(c, icons.Get("chevron-down")).FontSize(14).TextColor(k.TextMuted)
-	})
-	sel.Popup(func(panel ui.Element) {
-		panel.Margin(4, 0, 0, 0).Padding(popoverPad)
-		overlayPanel(c, panel, overlayPopover)
-		fadeIn(c, panel)
-		for _, o := range opts {
-			// The row under the pointer or the arrows is highlighted (ActiveFill);
-			// the current option is a different cue: an Accent check.
-			item := sel.Item(o.Value)
-			listRow(c, item, rowSpec{Label: o.Label, Secondary: o.Secondary, Checked: o.Value == *value, Highlighted: item.Highlighted()})
-		}
-	})
-	return sel.Trigger.Changed()
+// placeholder when value is empty and matches no option.
+func selectBoxDetail(label string, value *ui.Signal[string], opts []choiceDetail, placeholder string, width float32) ui.Element {
+	return selectBoxDetailFn(label, value, func() []choiceDetail { return opts }, placeholder, width)
 }
 
-// switchRow is a label with a switch at the right.
-func switchRow(c *ui.Context, label string, on *bool) bool {
-	k := tk(c)
-	var changed bool
-	ui.Row(c.Key("switch:" + label)).Height(28).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text).Grow(1).SingleLine()
-		changed = switchControl(c, on, label).Changed()
+// selectBoxDetailFn is selectBoxDetail whose option list is supplied by a
+// reactive function.
+func selectBoxDetailFn(label string, value *ui.Signal[string], opts func() []choiceDetail, placeholder string, width float32) ui.Element {
+	sel := ui.SelectBase(value)
+	sel.Trigger.Key("sel:"+label).Label(label).Style(
+		s.Height(controlH), s.Padding(0, 8), s.Gap(6), s.Radius(RadiusControl),
+		s.Align(s.Center), s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Focused(s.BorderColor(s.Palette.Focus)),
+		s.FocusWithin(s.BorderColor(s.Palette.Focus)),
+	)
+	if width > 0 {
+		sel.Trigger.Style(s.Width(width), s.NoShrink(true))
+	}
+	shown := func() (string, bool) {
+		cur := value.Get()
+		for _, o := range opts() {
+			if o.Value == cur {
+				return o.Label, false
+			}
+		}
+		if cur == "" && placeholder != "" {
+			return placeholder, true
+		}
+		return cur, false
+	}
+	readTok := tokensReader()
+	sel.Trigger.Children(func() {
+		ui.Text(func() string {
+			txt, _ := shown()
+			return txt
+		}).Style(
+			s.FontSize(sizeBody), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+			s.TextColor(func() s.Color {
+				if _, isPh := shown(); isPh {
+					return readTok().TextSubtle
+				}
+				return readTok().Text
+			}),
+		)
+		ui.Icon(icons.Get("chevron-down")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 	})
-	return changed
+	sel.Popup(func(panel ui.Element) {
+		panel.Style(s.Padding(popoverPad))
+		overlayPanel(panel, overlayPopover)
+		fadeIn(panel)
+		cur := value.Peek()
+		for _, o := range ui.Untrack(opts) {
+			item := sel.Item(o.Value)
+			listRow(item, rowSpec{
+				Label:          o.Label,
+				Secondary:      o.Secondary,
+				Checked:        o.Value == cur,
+				FocusHighlight: true,
+			})
+		}
+	}, ui.Placement{Side: ui.SideBottom, Offset: 4, MatchWidth: true})
+	return sel.Trigger
+}
+
+// switchRow is a label with a switch at the right. Returns the switch element
+// so callers can attach .OnChange(...).
+func switchRow(label string, on *ui.Signal[bool]) ui.Element {
+	var sw ui.Element
+	ui.Row().Key("switch:"+label).Style(s.Height(controlH), s.Align(s.Center), s.Gap(12)).Children(func() {
+		ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.Grow(1), s.SingleLine(true))
+		sw = switchControl(on, label)
+	})
+	return sw
 }
 
 // emptyBlock is a centered empty state: 32px icon, 13px title, 12px subtitle.
-func emptyBlock(c *ui.Context, icon, title, sub string, height float32) {
-	col := ui.Column(c).Center().Gap(4)
+func emptyBlock(icon, title, sub string, height float32) {
+	sizeAttr := s.Grow(1)
 	if height > 0 {
-		col.Height(height)
-	} else {
-		col.Grow(1)
+		sizeAttr = s.Height(height)
 	}
-	col.Children(func() { emptyLines(c, icon, title, sub) })
+	ui.Column().Style(s.Align(s.Center), s.Justify(s.Center), s.Gap(4), sizeAttr).Children(func() {
+		emptyLines(icon, title, sub)
+	})
 }
 
 // emptyLines is the content of an empty state: icon, title, subtitle.
-func emptyLines(c *ui.Context, icon, title, sub string) {
-	k := tk(c)
-	ui.Icon(c, icons.Get(icon)).FontSize(32).TextColor(k.TextSubtle).MarginY(4)
-	ui.Text(c, title).FontSize(sizeBody).FontWeight(500).TextColor(k.Text)
+func emptyLines(icon, title, sub string) {
+	ui.Icon(icons.Get(icon)).Style(s.FontSize(32), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.Margin(4, 0, 4, 0))
+	ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 	if sub != "" {
-		ui.Text(c, sub).FontSize(sizeSecondary).TextColor(k.TextMuted).TextAlign(ui.Center)
+		ui.Text(sub).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
 	}
 }
 
@@ -306,11 +357,9 @@ func emptyLines(c *ui.Context, icon, title, sub string) {
 // one thing to do there. A tool shows
 // it instead of the split, so there is no list header and no second empty
 // state beside it.
-func emptyAction(c *ui.Context, icon, title, sub, action string, create func()) {
-	ui.Column(c.Key("empty-action")).Grow(1).MinHeight(0).Center().Gap(4).Children(func() {
-		emptyLines(c, icon, title, sub)
-		if primaryButton(c, action, false).Margin(12, 0, 0, 0).Clicked() {
-			create()
-		}
+func emptyAction(icon, title, sub, action string, create func()) {
+	ui.Column().Key("empty-action").Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
+		emptyLines(icon, title, sub)
+		primaryButton(action, false).Style(s.Margin(12, 0, 0, 0)).OnClick(create)
 	})
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -16,7 +17,7 @@ import (
 //     a list of sections or in the sidebar, the underline of a tab, the ring
 //     of a picture in Settings; a switch's knob slides (slideTo);
 //   - colours cross-fade: the whole window as the theme or its palette changes
-//     (easeTokens), a switch's track as it turns on (fadeTo);
+//     (themeProgress), a switch's track as it turns on (fadeTo);
 //   - an overlay coming in (dialog and its scrim, command palette, select
 //     popup, menu, submenu, popover, toast) fades in where it rests (fadeIn);
 //     nothing scales or slides, and it goes at once when it closes;
@@ -30,13 +31,11 @@ import (
 // and counts show at once: they answer the pointer, and an answer that eases
 // reads as lag.
 //
-// Marks and fades are poses, which mygo plays in frames that only paint: the
-// view is not built again while they run, so they stay smooth over a large
-// table. With the system's "reduce motion" preference nothing travels: marks
-// and knobs are at their place at once, the page is at its section at once,
-// and only the fades of colour and opacity remain. The glide of a mouse
-// wheel's notches is mygo's own (as browsers scroll), not an animation of the
-// app. TestOnlyTheTokenMoves keeps every other view from animating.
+// Marks and fades run at paint time via LivePose and LiveOpacity so they stay
+// smooth over a large table with zero view rebuilds. With the system's "reduce
+// motion" preference nothing travels: marks and knobs are at their place at
+// once, the page is at its section at once, and only the fades of colour and
+// opacity remain. TestOnlyTheTokenMoves keeps every other file from animating.
 
 // The three tokens. baseAnim brings an overlay in and carries the page;
 // moveAnim carries a mark, and starts faster because it answers
@@ -56,195 +55,318 @@ var (
 
 var (
 	baseAnim = ui.Animation{Duration: durBase, Ease: easeOut}
+	fadeAnim = ui.Animation{Duration: durBase, Ease: easeOut, NonMotion: true}
 	moveAnim = ui.Animation{Duration: durMove, Ease: easeMove}
 	// Oklab keeps two colours of unlike lightness from meeting in a muddy
 	// middle, which is what a light theme turning dark would pass through.
-	tintAnim = ui.Animation{Duration: durTint, Ease: easeOut, Oklab: true}
+	tintAnim = ui.Animation{Duration: durTint, Ease: easeOut, Oklab: true, NonMotion: true}
 )
+
+// isStill reports whether animations are disabled for the current window
+// (either for this frame via Context.DisableAnimations or permanently via
+// themedRoot's still flag).
+func isStill() bool {
+	return ui.Current().Instant() || themeStill()
+}
+
+// themeProgress drives the 0..1 Oklab cross-fade progress between lightTokens
+// and darkTokens over tintAnim (180ms, NonMotion). When still is true it jumps
+// immediately with zero frames requested.
+func themeProgress(targetDark *ui.Memo[bool], still bool) *ui.Animated {
+	val := func() float32 {
+		if targetDark.Get() {
+			return 1
+		}
+		return 0
+	}
+	if still {
+		a := ui.NewAnimated(ui.Untrack(val), tintAnim)
+		ui.Watch(val, func(v, _ float32) { a.Jump(v) })
+		return a
+	}
+	return ui.AnimateTo(val, tintAnim)
+}
 
 // countText is a count in the secondary size and colour col, with digits of
 // equal width so that a changing number does not move what stands next to it.
-func countText(c *ui.Context, key, s string, col ui.Color) ui.Element {
-	return ui.Text(c.Key(key), s).FontSize(sizeSecondary).TextColor(col).SingleLine().FontFeatures("tnum")
+func countText[V ui.StringValue](key string, v V, col s.Color) ui.Element {
+	el := ui.Text(v).Style(
+		s.FontSize(sizeSecondary), s.TextColor(col),
+		s.SingleLine(true), s.FontFeatures("tnum"),
+	)
+	if key != "" {
+		el.Key(key)
+	}
+	return el
 }
 
-// mounted reports whether el was laid out in an earlier frame: false in the
-// frame that builds it first.
-func mounted(el ui.Element) bool {
-	b := el.Bounds()
-	return b.W > 0 || b.H > 0
+// playAnim returns an Animated value that plays once from from to to along a
+// and holds to at rest, without writing a signal in a view's body.
+func playAnim(from, to float32, a ui.Animation) *ui.Animated {
+	return ui.Keyframes(
+		[]ui.Keyframe{
+			{At: 0, Value: from},
+			{At: a.Duration, Value: to, Ease: a.Ease},
+		},
+		ui.KeyframeOptions{NonMotion: a.NonMotion},
+	)
 }
 
-// fadeIn fades el, an overlay, in over baseAnim in the frame it first shows
-// and holds it at rest after. It is a pose, which mygo applies when it paints:
-// mygo lays the layer of overlays out again after transitions, and a
-// transition's Enter plays only for an element whose parent was there in the
-// frame before, so a transition could not bring an overlay in.
-func fadeIn(c *ui.Context, el ui.Element) {
-	if !mounted(el) {
-		el.AnimatePose(ui.Pose{Fade: 1}, baseAnim)
-		c.AnimationFrame() // the next frame heads for rest
+// fadeIn fades el, an overlay, in from opacity 0 to 1 over fadeAnim (250ms,
+// NonMotion) at paint time using LiveOpacity, leaving layout untouched and
+// removing immediately with no exit delay when unmounted.
+func fadeIn(el ui.Element) ui.Element {
+	if isStill() {
+		return el
+	}
+	op := playAnim(0, 1, fadeAnim)
+	return el.Style(ui.LiveOpacity(op))
+}
+
+// glideTo scrolls the container st tracks until y is at its top, over baseAnim:
+// the answer to choosing a section from a list of sections. st.Scrolling() says
+// that it is on its way; the user scrolling stops it, and with reduced motion
+// or still mode it is there at once.
+func glideTo(st *ui.ScrollState, y float32) {
+	if isStill() {
+		st.ScrollTo(st.X(), y)
 		return
 	}
-	el.AnimatePose(ui.Pose{}, baseAnim)
+	st.ScrollTo(st.X(), y, baseAnim)
 }
 
-// glideTo scrolls the container s tracks until y is at its top, over baseAnim:
-// the answer to choosing a section from a list of sections. s.Scrolling says
-// that it is on its way; the user scrolling stops it, and with reduced motion
-// it is there at once.
-func glideTo(s *ui.ScrollState, y float32) { s.ScrollTo(s.X, y, baseAnim) }
-
-// modalLayer shows a dialog as ui.DialogBase does (the backdrop takes the
-// presses outside the card and Escape, the focus goes into it and back) with
-// the scrim and the card fading in over baseAnim. A dialog that closes is gone
-// in that frame, so it never holds the keyboard or the pointer. key tells the
-// dialogs apart; fn styles the backdrop (it only lays the card out: its colour
-// is the scrim) and the card and builds the card's content.
-func modalLayer(c *ui.Context, key string, open *bool, scrim ui.Color, fn func(backdrop, panel ui.Element)) ui.Element {
-	if *open {
-		ui.Overlay(c, func() {
-			s := ui.Box(c.Key("scrim:" + key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(scrim)
-			fadeIn(c, s)
-		})
-	}
-	return ui.DialogBase(c.Key("modal:"+key), open, func(backdrop, panel ui.Element) {
-		fadeIn(c, panel)
+// modalLayer shows a modal dialog built on ui.DialogBase (backdrop takes
+// outside presses and Escape, traps keyboard focus and restores it on close).
+// The scrim and panel fade in together over fadeAnim via LiveOpacity and close
+// immediately in the frame open becomes false.
+func modalLayer(key string, open *ui.Signal[bool], scrim s.Color, fn func(backdrop, panel ui.Element)) {
+	ui.DialogBase(open, func(backdrop, panel ui.Element) {
+		backdrop.Key("scrim:" + key)
+		if scrim.IsSet() {
+			backdrop.Style(s.Background(scrim))
+		}
+		fadeIn(backdrop)
+		panel.Key("modal:" + key)
 		fn(backdrop, panel)
 	})
-}
-
-// tokenKey tells the colours of the window apart for easeTokens.
-type tokenKey int
-
-// easeTokens returns the colours the window shows in this frame on its way to
-// those of to: to itself, unless the theme or its palette changed a moment
-// ago, when every colour is between the old one and the new over tintAnim. The
-// window starts in the colours it is first given.
-func easeTokens(c *ui.Context, to tokens) tokens {
-	root := c.Root()
-	to.each(func(i int, col *ui.Color) { *col = root.AnimateColor(tokenKey(i), *col, tintAnim) })
-	return to
-}
-
-// markState is what arrive keeps of the mark of one group of items (the
-// segments of a control, the rows of a list of sections, the tabs of a strip):
-// which item holds it, and the way it is on.
-type markState struct {
-	id    any
-	at    ui.Rect   // the box of that item, as last laid out
-	d     ui.Rect   // where the mark last set off, less at: its left, top, width and height
-	since time.Time // when it set off; zero if it did not travel
-	pose  bool      // it travels as a pose: its size does not change on the way
-	held  bool      // no frame has shown the pose where it sets off yet
-	seen  uint64    // the build that drew it last
-}
-
-// ahead is how much of d the mark still has before it: 1 as it sets off, 0 at
-// rest.
-func (g *markState) ahead(now time.Time) float32 {
-	if g.since.IsZero() {
-		return 0
-	}
-	t := float32(now.Sub(g.since)) / float32(durMove)
-	if t < 0 || t >= 1 {
-		return 0
-	}
-	return 1 - easeMove(t)
-}
-
-type markKey struct{}
-
-// markOf returns the markState that el, the element holding a group of items,
-// keeps for it.
-func markOf(el ui.Element) *markState {
-	return ui.Local(el, markKey{}, func() markState { return markState{} })
 }
 
 // markReach is how far a mark travels. To an item farther off than this it
 // does not cross the window: it is there at once.
 const markReach = 320
 
-// arrive is called in every frame inside item, the current one of its group,
-// and builds the sign that it is: a box that fills item, which style gives its
-// look (a fill behind the label, and inside it a line under the item or a ring
-// around it). When another item of the group held the mark in the frame
-// before, the mark sets off from that item's box and travels to its own over
-// moveAnim; an item chosen while the mark is still on its way takes it over
-// from where it is. The mark is a child of its item, so it rests exactly where
-// the layout puts it, in every frame and at any window size.
-//
-// Between items of one size the way is a pose, which mygo plays without
-// building the view. Between items of unlike sizes (the segments of a control
-// with labels of unlike lengths) the mark also changes its size on the way, so
-// its box is laid out in each of those frames.
-//
-// A caller whose mark is a fill gives item and the mark ZIndex(-1), so that
-// the mark passes under the labels of the items it crosses.
-func arrive(c *ui.Context, g *markState, id any, item ui.Element, style func(mark ui.Element)) {
-	n, now := frameOf(c).n, c.Now()
-	to := item.LayoutBounds()
-	if g.id != id {
-		// Where the mark is now: at its last item, or short of it by what is
-		// left of the way it was on.
-		a := g.ahead(now)
-		d := ui.Rect{
-			X: g.at.X + g.d.X*a - to.X, Y: g.at.Y + g.d.Y*a - to.Y,
-			W: g.at.W + g.d.W*a - to.W, H: g.at.H + g.d.H*a - to.H,
-		}
-		dx, dy := d.X+d.W/2, d.Y+d.H/2 // from centre to centre
-		// The mark was drawn in the build before, or earlier in this one: a
-		// control that takes a click while it is built has both items current
-		// for a build.
-		drawn := g.seen == n || g.seen+1 == n
-		g.d, g.since, g.pose, g.held = ui.Rect{}, time.Time{}, false, false
-		if drawn && g.at.W > 0 && to.W > 0 && !c.Instant() && !c.Preferences().ReduceMotion &&
-			max(dx, -dx) <= markReach && max(dy, -dy) <= markReach {
-			g.d, g.since = d, now
-			g.pose = max(d.W, -d.W) < 0.5 && max(d.H, -d.H) < 0.5
-			g.held = g.pose
-		}
-	}
-	g.id, g.seen = id, n
-	if to.W > 0 {
-		g.at = to
-	}
-	a := float32(0)
-	if !g.pose {
-		if a = g.ahead(now); a > 0 {
-			c.AnimationFrame()
-		}
-	}
-	// Its own key: without one mygo takes it for the child that stood first in
-	// item the frame before, and it would not be new when it is.
-	mark := ui.Box(c.Key(markKey{})).Absolute().Left(g.d.X * a).Top(g.d.Y * a).Right(-(g.d.X + g.d.W) * a).Bottom(-(g.d.Y + g.d.H) * a)
-	// A pose starts where a frame first shows it, so the mark is posed at the
-	// place it sets off from until a frame has drawn it there (mygo builds a
-	// frame again when a control changed its value in it, and shows only the
-	// last build), and at rest from the next one on.
-	p := ui.Pose{}
-	if g.held {
-		if mounted(mark) {
-			g.held = false
-		} else {
-			p = ui.Pose{X: g.d.X, Y: g.d.Y}
-			c.AnimationFrame()
-		}
-	}
-	mark.AnimatePose(p, moveAnim)
-	style(mark)
+type markKey struct{}
+
+// markGroup holds the shared travel state for one group of items (the segments
+// of a control, the rows of a list of sections or the sidebar, the tabs of a
+// strip, the theme picture cards in Settings). Zero value is ready to use.
+type markGroup struct {
+	activeID   any
+	activeItem ui.Element
+	activeMark *activeMarkState
+	hasPrev    bool
+	prevRect   ui.Rect
+	leftAt     time.Time
 }
 
-// slideTo shows el, a switch's knob, x to the right of where the layout puts
-// it, travelling there over moveAnim when x changes.
-func slideTo(el ui.Element, x float32) { el.AnimatePose(ui.Pose{X: x}, moveAnim) }
+// newMarkGroup returns a fresh markGroup for a group of items.
+func newMarkGroup() *markGroup { return &markGroup{} }
 
-// fadeTo shows or hides el, a fill laid over another colour, by fading it
-// over tintAnim: the one colour turns into the other.
-func fadeTo(el ui.Element, shown bool) {
-	p := ui.Pose{}
-	if !shown {
-		p.Fade = 1
+type activeMarkState struct {
+	base   ui.Rect // LayoutBounds of activeItem when animation started
+	d      ui.Rect // initial delta (from - to)
+	ax, ay *ui.Animated
+	prog   *ui.Animated
+}
+
+func (m *activeMarkState) visualRect(fallback ui.Rect) ui.Rect {
+	base := m.base
+	if base.W == 0 {
+		base = fallback
 	}
-	el.AnimatePose(p, tintAnim)
+	if m.prog != nil {
+		a := m.prog.Peek()
+		return ui.Rect{
+			X: base.X + m.d.X*a,
+			Y: base.Y + m.d.Y*a,
+			W: base.W + m.d.W*a,
+			H: base.H + m.d.H*a,
+		}
+	}
+	var ox, oy float32
+	if m.ax != nil {
+		ox = m.ax.Peek()
+	}
+	if m.ay != nil {
+		oy = m.ay.Peek()
+	}
+	return ui.Rect{X: base.X + ox, Y: base.Y + oy, W: base.W, H: base.H}
+}
+
+func abs32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+// arrive mounts the active indicator inside item while active() is true and
+// animates it from the previously active item in g over moveAnim.
+//
+// Between items of equal size, travel runs purely at paint time via LivePose
+// (zero layout, zero restyle, zero frames at rest). Between items of unlike
+// sizes (such as segmented control options of different widths), the box eases
+// both position and size smoothly over moveAnim. Jumps exceeding markReach,
+// transitions from an empty group, ReduceMotion, and still mode snap at once.
+func arrive(g *markGroup, id any, active func() bool, item ui.Element, styleFn func(mark ui.Element)) {
+	c := ui.Current()
+	still := themeStill()
+	ui.Show(active, func() {
+		now := c.Now()
+		to := item.LayoutBounds()
+		var from ui.Rect
+		hasFrom := false
+		switch {
+		case g.activeMark != nil && g.activeID != id:
+			cur := g.activeItem.LayoutBounds()
+			if cur.W > 0 {
+				g.activeMark.base = cur
+			}
+			from = g.activeMark.visualRect(cur)
+			hasFrom = from.W > 0
+		case g.hasPrev && g.leftAt == now:
+			from = g.prevRect
+			hasFrom = from.W > 0
+		}
+
+		st := &activeMarkState{base: to}
+		reduce := ui.Untrack(func() bool { return c.Preferences().ReduceMotion })
+		var markAttrs []s.Attr
+		if hasFrom && to.W > 0 && !still && !c.Instant() && !reduce {
+			d := ui.Rect{
+				X: from.X - to.X, Y: from.Y - to.Y,
+				W: from.W - to.W, H: from.H - to.H,
+			}
+			cx, cy := d.X+d.W/2, d.Y+d.H/2
+			if abs32(cx) <= markReach && abs32(cy) <= markReach &&
+				(abs32(d.X) >= 0.5 || abs32(d.Y) >= 0.5 || abs32(d.W) >= 0.5 || abs32(d.H) >= 0.5) {
+				st.d = d
+				if abs32(d.W) < 0.5 && abs32(d.H) < 0.5 {
+					var pose ui.AnimatedPose
+					if abs32(d.X) >= 0.5 {
+						st.ax = playAnim(d.X, 0, moveAnim)
+						pose.X = st.ax
+					}
+					if abs32(d.Y) >= 0.5 {
+						st.ay = playAnim(d.Y, 0, moveAnim)
+						pose.Y = st.ay
+					}
+					markAttrs = append(markAttrs, s.Left(0), s.Top(0), s.Right(0), s.Bottom(0), ui.LivePose(pose))
+				} else {
+					st.prog = playAnim(1, 0, moveAnim)
+					p := st.prog
+					markAttrs = append(markAttrs,
+						s.Left(func() float32 { return d.X * p.Get() }),
+						s.Top(func() float32 { return d.Y * p.Get() }),
+						s.Right(func() float32 { return -(d.X + d.W) * p.Get() }),
+						s.Bottom(func() float32 { return -(d.Y + d.H) * p.Get() }),
+					)
+				}
+			}
+		}
+		if len(markAttrs) == 0 {
+			markAttrs = []s.Attr{s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)}
+		}
+
+		g.activeID = id
+		g.activeItem = item
+		g.activeMark = st
+		g.hasPrev = false
+
+		ui.OnCleanup(func() {
+			if g.activeMark == st {
+				cur := item.LayoutBounds()
+				if cur.W > 0 {
+					st.base = cur
+				}
+				vr := st.visualRect(cur)
+				if vr.W > 0 {
+					g.prevRect = vr
+					g.hasPrev = true
+					g.leftAt = c.Now()
+				}
+				g.activeID = nil
+				g.activeItem = ui.Element{}
+				g.activeMark = nil
+			}
+		})
+
+		mark := ui.Box().Key(markKey{}).Style(s.Position(s.Absolute)).Style(markAttrs...).PassThrough(true)
+		styleFn(mark)
+	})
+}
+
+// tabIndicator is the 2px Accent underline pinned to the bottom of tab while
+// active() is true, travelling from the previously active tab in g.
+func tabIndicator(g *markGroup, id any, active func() bool, tab ui.Element) {
+	arrive(g, id, active, tab, func(m ui.Element) {
+		m.Children(func() {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0),
+				s.Height(2), s.Background(s.Palette.Accent),
+			).PassThrough(true)
+		})
+	})
+}
+
+// rowMark is the Selection fill behind the active row of a list (the sidebar,
+// a list of sections), built inside row as its first child. The active row goes
+// under its neighbours (ZIndex -1) and the fill under the row's own content, so
+// it passes under every label on its way.
+func rowMark(g *markGroup, id any, active func() bool, row ui.Element) {
+	row.Style(s.When(active, s.ZIndex(-1)))
+	arrive(g, id, active, row, func(m ui.Element) {
+		m.Style(s.ZIndex(-1), s.Radius(RadiusControl), s.Background(s.Palette.Selection))
+	})
+}
+
+// ringMark is the 2px Accent outline around the active picture card in
+// Settings, drawn 1px outside the card's 1px border so it covers it cleanly.
+func ringMark(g *markGroup, id any, active func() bool, item ui.Element) {
+	item.Style(s.When(active, s.ZIndex(1)))
+	arrive(g, id, active, item, func(m ui.Element) {
+		m.Children(func() {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(-1), s.Top(-1), s.Right(-1), s.Bottom(-1),
+				s.Radius(RadiusControl), s.BorderWidth(2), s.BorderColor(s.Palette.Accent),
+			).PassThrough(true)
+		})
+	})
+}
+
+// slideTo moves el horizontally to x() over moveAnim at paint time via
+// LivePose. Under ReduceMotion or still mode it snaps immediately.
+func slideTo(el ui.Element, x func() float32) ui.Element {
+	if isStill() {
+		return el.Style(ui.LivePose(func() s.Transform { return s.Transform{X: x()} }))
+	}
+	ax := ui.AnimateTo(x, moveAnim)
+	return el.Style(ui.LivePose(ui.AnimatedPose{X: ax}))
+}
+
+// fadeTo shows or hides el (a fill laid over another colour) by fading its
+// opacity over tintAnim at paint time via LiveOpacity. Under ReduceMotion the
+// fade remains (NonMotion); under still mode it snaps immediately.
+func fadeTo(el ui.Element, shown func() bool) ui.Element {
+	target := func() float32 {
+		if shown() {
+			return 1
+		}
+		return 0
+	}
+	if isStill() {
+		return el.Style(ui.LiveOpacity(target))
+	}
+	op := ui.AnimateTo(target, tintAnim)
+	return el.Style(ui.LiveOpacity(op))
 }
