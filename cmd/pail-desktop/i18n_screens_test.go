@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -902,33 +903,24 @@ func TestI18NTools(t *testing.T) {
 		h.mustBeTranslated("rules, empty")
 
 		h.a.rulesAdd()
-		rs.form.name, rs.form.bucket, rs.form.key = "Images", "acme-*", "*.png"
-		rs.form.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
-		rs.form.meta = []ruleKV{{"owner", "web"}}
-		rs.form.class = "STANDARD_IA"
-		rs.form.enc, rs.form.comp, rs.form.level = "aws:kms", "zipaes", "-2"
-		rs.syncFormSigs()
-		bumpRev(rs.headersGen)
-		bumpRev(rs.metaGen)
-		rs.bump()
-		h.tt.Frame()
-		rs.testBucket, rs.testKey = "acme-assets", "hero.png"
-		setSig(&rs.testBucketSig, rs.testBucket)
-		setSig(&rs.testKeySig, rs.testKey)
-		rs.bump()
+		h.settle()
+		h.editRule(func(f *ruleForm) {
+			f.name, f.bucket, f.key = "Images", "acme-*", "*.png"
+			f.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
+			f.meta = []ruleKV{{"owner", "web"}}
+			f.class = "STANDARD_IA"
+			f.enc, f.comp, f.level = "aws:kms", "zipaes", "-2"
+		})
+		rs.testBucket.Set("acme-assets")
+		rs.testKey.Set("hero.png")
 		h.tt.Frame()
 		h.mustBeTranslated("rules, KMS and AES-256 ZIP")
-		rs.form.enc = "SSE-C"
-		rs.syncFormSigs()
-		rs.bump()
-		h.tt.Frame()
+		h.editRule(func(f *ruleForm) { f.enc = "SSE-C" })
 		h.mustBeTranslated("rules, SSE-C")
-		rs.form.enc = ""
-		rs.form.headers = []ruleKV{{"Expires", "tomorrow"}} // the problem line
-		rs.syncFormSigs()
-		bumpRev(rs.headersGen)
-		rs.bump()
-		h.tt.Frame()
+		h.editRule(func(f *ruleForm) {
+			f.enc = ""
+			f.headers = []ruleKV{{"Expires", "tomorrow"}} // the problem line
+		})
 		h.mustBeTranslated("rules, a problem")
 
 		h.setLocale("zh-Hans")
@@ -947,17 +939,16 @@ func TestI18NTools(t *testing.T) {
 		}
 		h.openToolView("mime")
 		m := &h.a.tl.mime
-		m.addExt, m.addType = "abc", "bad"
-		m.testName = "a.xyz"
-		setSig(&m.addExtSig, m.addExt)
-		setSig(&m.addTypeSig, m.addType)
-		setSig(&m.testNameSig, m.testName)
-		m.bump()
+		m.addExt.Set("abc")
+		m.addType.Set("bad")
+		m.testName.Set("a.xyz")
 		h.tt.Frame()
 		h.mustBeTranslated("mime, add error", h.a.mimeAdd)
-		m.rows = append(m.rows, mimeRow{".xyz", "x/y"}) // a duplicate
-		m.rebuildEntries(true)
-		m.bump()
+		m.st.Update(func(t *mimeTool) { // a duplicate
+			t.nextID++
+			t.rows = append(slices.Clone(t.rows), mimeRow{t.nextID, ".xyz", "x/y"})
+		})
+		h.settle()
 		h.mustBeTranslated("mime, duplicate", h.a.mimeSave)
 
 		h.setLocale("zh-Hans")
@@ -975,9 +966,9 @@ func TestI18NTools(t *testing.T) {
 		startMultipart(t, h, "big/one.bin")
 		startMultipart(t, h, "big/two.bin")
 		h.a.mpLoad()
-		h.waitFor("uploads listed", func() bool { return len(m.items) == 2 })
+		h.waitFor("uploads listed", func() bool { return len(m.st.Peek().items) == 2 })
 		h.settle()
-		for _, u := range m.items {
+		for _, u := range m.st.Peek().items {
 			m.sel.Add(u.UploadID)
 		}
 		h.tt.Frame()
@@ -1010,7 +1001,7 @@ func TestI18NTools(t *testing.T) {
 		h.mustBeTranslated("cloudfront")
 
 		h.a.cfOpenDialog("/a.txt\n/dir/*")
-		h.waitFor("whole-bucket helper", func() bool { return cf.dlg.forBucket["E1ABC"] })
+		h.waitFor("whole-bucket helper", func() bool { return cf.st.Peek().dlg.forBucket["E1ABC"] })
 		h.settle()
 		h.mustBeTranslated("invalidation dialog")
 		h.setLocale("zh-Hans")
@@ -1019,11 +1010,11 @@ func TestI18NTools(t *testing.T) {
 		h.hoverHelp(locales.CloudfrontPathsHelp())
 
 		h.a.cfSubmit()
-		h.waitFor("result", func() bool { return cf.dlg.result != nil })
+		h.waitFor("result", func() bool { return cf.st.Peek().dlg.result != nil })
 		h.settle()
 		h.setLocale("zh-Hans")
 		h.mustHave("失效 INEW1 · InProgress", "关闭")
-		h.closeDlgFlag(&cf.dlg.open, cf.dlgOpenSig)
+		cf.open.Set(false)
 		h.settle()
 		h.mustHave("域名", "别名", "状态", "已启用", "已禁用", "刷新", "新建失效…")
 		h.setLocale("en")
@@ -1060,10 +1051,10 @@ func TestI18NTools(t *testing.T) {
 		h.mustBeTranslated("sync, editor")
 
 		h.a.syncPreview()
-		h.waitFor("preview", func() bool { return s.pv != nil })
+		h.waitFor("preview", func() bool { return s.pv.Peek() != nil })
 		h.settle()
-		if s.pv.Uploads != 1 || s.pv.Deletes != 1 || s.pv.Skips == 0 {
-			t.Fatalf("preview = %+v", s.pv)
+		if pv := s.pv.Peek(); pv.Uploads != 1 || pv.Deletes != 1 || pv.Skips == 0 {
+			t.Fatalf("preview = %+v", pv)
 		}
 		h.mustBeTranslated("sync, preview")
 		h.mustBeTranslated("sync, run dialog", h.a.syncAskRun)
@@ -1087,16 +1078,14 @@ func TestI18NTools(t *testing.T) {
 		h.settle()
 
 		// The discard dialog.
-		s.f.name = "Site 2"
-		s.syncSigs()
-		s.bump()
+		s.f.name.Set("Site 2")
+		h.a.syncOnFormEdit()
 		h.tt.Frame()
 		h.a.syncGuard(h.a.syncNew)
 		h.settle()
 		h.mustHave("放弃对 Site 2 的更改？", "放弃", "取消", "保存")
 		h.mustBeTranslated("sync, discard dialog")
-		s.dsc.open = false
-		h.a.notifyDlg()
+		h.a.syncDiscOpenSig.Set(false)
 		h.settle()
 
 		h.hoverHelp(locales.SyncExcludesHelp())

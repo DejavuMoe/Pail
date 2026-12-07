@@ -380,7 +380,7 @@ func toolCases() []auditCase {
 				}
 			}
 			h.openToolView("sync")
-			h.a.syncSelect(0)
+			h.a.syncSelect(h.a.svc.SyncJobs()[0].ID)
 			h.settle()
 		}},
 		{name: "tool-sync-new", setup: func(h *harness) { h.openToolView("sync"); h.mustClick("New job") }},
@@ -389,11 +389,10 @@ func toolCases() []auditCase {
 				h.t.Fatal(err)
 			}
 			h.openToolView("sync")
-			h.a.syncSelect(0)
+			h.a.syncSelect(h.a.svc.SyncJobs()[0].ID)
 			h.settle()
-			h.a.tl.sync.f.name = "Docs v2"
-			h.a.tl.sync.syncSigs()
-			h.a.tl.sync.bump()
+			h.a.tl.sync.f.name.Set("Docs v2")
+			h.a.syncOnFormEdit()
 			h.tt.Frame()
 			h.mustClick("New")
 		}},
@@ -402,7 +401,7 @@ func toolCases() []auditCase {
 				h.t.Fatal(err)
 			}
 			h.openToolView("sync")
-			h.a.syncSelect(0)
+			h.a.syncSelect(h.a.svc.SyncJobs()[0].ID)
 			h.settle()
 			h.a.syncAskDelete()
 			h.settle()
@@ -413,7 +412,7 @@ func toolCases() []auditCase {
 		{name: "cloudfront-invalidate", footer: []string{"Cancel", "Invalidate"}, setup: func(h *harness) {
 			h.openCloudFront()
 			h.mustClick("New invalidation…")
-			h.waitFor("dialog", func() bool { return h.a.tl.cf.dlg.open && h.a.tl.cf.dlg.forBucket != nil })
+			h.waitFor("dialog", func() bool { return h.a.tl.cf.open.Peek() && h.a.tl.cf.st.Peek().dlg.forBucket != nil })
 			h.settle()
 		}},
 		{name: "tool-rules", setup: func(h *harness) { h.openToolView("rules"); h.mustClick("Add rule"); h.settle() }},
