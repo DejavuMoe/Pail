@@ -36,10 +36,9 @@ func appIconBitmap() *ui.Bitmap {
 // there the repository), then the author and license links.
 func (a *app) aboutDialog() {
 	dialog(a.aboutOpenSig, func() string {
-		a.langRev.Get()
 		return locales.AboutTitle()
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(uint64) {
+		inLanguage(func() {
 			ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
 				if b := appIconBitmap(); b != nil {
 					ui.Image(b).Style(s.Width(56), s.Height(56), s.Radius(RadiusAbout), s.NoShrink(true))
@@ -82,7 +81,7 @@ func (a *app) aboutDialog() {
 			})
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(uint64) {
+		inLanguage(func() {
 			buttonRow(func() {
 				secondaryButton(locales.CommonClose(), false).OnClick(func() {
 					a.setAboutOpen(false)
@@ -169,10 +168,9 @@ func (a *app) aboutSection() {
 // keysDialog lists the shortcuts of the command table by heading.
 func (a *app) keysDialog() {
 	dialogW(a.keysOpenSig, func() string {
-		a.langRev.Get()
 		return locales.KeysTitle()
 	}, 480, func() {
-		ui.DynamicOn(a.langRev.Get, func(uint64) {
+		inLanguage(func() {
 			for _, g := range paletteGroups {
 				var rows []*command
 				for i := range a.commands {
@@ -200,7 +198,7 @@ func (a *app) keysDialog() {
 			}
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(uint64) {
+		inLanguage(func() {
 			buttonRow(func() {
 				secondaryButton(locales.CommonClose(), false).OnClick(func() {
 					a.setKeysOpen(false)

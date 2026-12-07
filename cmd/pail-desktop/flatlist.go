@@ -6,6 +6,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -47,14 +48,14 @@ func (a *app) toggleFlat() {
 func (a *app) flatToggle() {
 	type key struct {
 		on, del, compact bool
-		lang             uint64
+		lang             string
 	}
 	ui.DynamicOn(func() key {
 		return key{
 			on:      a.flatSig.Get(),
 			del:     a.deletedModeSig.Get(),
 			compact: a.layout().compact,
-			lang:    a.langRev.Get(),
+			lang:    i18n.Locale(),
 		}
 	}, func(k key) {
 		tip := locales.FlatListTip()

@@ -170,16 +170,6 @@ func (a *app) view() {
 	ui.Watch(a.popupOpenSig.Get, func(on, _ bool) { a.popup.open = on })
 	ui.Watch(a.syncDiscOpenSig.Get, func(on, _ bool) { a.tl.sync.dsc.open = on })
 
-	// Follow locale changes driven by the platform or tester.
-	localeInit := false
-	ui.Watch(c.Locale, func(_, _ string) {
-		if !localeInit {
-			localeInit = true
-			return
-		}
-		a.notifyLang()
-	})
-
 	// Register global in-window keyboard shortcuts once for the window's life.
 	a.bindShortcuts()
 
@@ -238,7 +228,6 @@ func (a *app) view() {
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 					ui.Dynamic(func() {
-						a.langRev.Get()
 						a.topBarRow(locales.ShellWindow(), nil, func() { a.moreMenu() })
 					})
 					a.welcome()
@@ -273,7 +262,6 @@ func (a *app) transfersExtentReactive() float32 {
 func (a *app) welcome() {
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
 		ui.Dynamic(func() {
-			a.langRev.Get()
 			emptyLines("database", locales.ShellWelcomeTitle(), locales.ShellWelcomeSub())
 			ui.Row().Style(s.Gap(8), s.Margin(12, 0, 0, 0)).Children(func() {
 				primaryButton(locales.ShellAddAccount(), false).OnClick(func() { a.openAccountForm(false) })

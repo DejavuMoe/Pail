@@ -5,6 +5,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -19,7 +20,6 @@ func (a *app) pathBar() {
 		s.Height(pathBarH), s.Padding(0, 12), s.Gap(12), s.Align(s.Center),
 		s.BorderColor(s.Palette.Border), s.BorderWidth(0, 0, 1, 0),
 	).Label(func() string {
-		a.langRev.Get()
 		return locales.PathbarPath()
 	}).Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(2), s.Align(s.Center)).Children(func() {
@@ -27,7 +27,6 @@ func (a *app) pathBar() {
 			ui.Dynamic(func() {
 				sc := a.scopeSig.Get()
 				a.navRev.Get()
-				a.langRev.Get()
 				parts := splitPrefix(sc.Prefix)
 				// The first crumb is the bucket, or the folder the account names for it:
 				// the key may not see what is above, so that is not offered.
@@ -147,7 +146,7 @@ func (a *app) folderFilter() {
 	type filterKey struct {
 		compact bool
 		shown   bool
-		lang    uint64
+		lang    string
 	}
 	ui.DynamicOn(func() filterKey {
 		compact := a.layout().compact
@@ -157,7 +156,7 @@ func (a *app) folderFilter() {
 		return filterKey{
 			compact: compact,
 			shown:   shown,
-			lang:    a.langRev.Get(),
+			lang:    i18n.Locale(),
 		}
 	}, func(fk filterKey) {
 		if !fk.shown {
@@ -208,7 +207,7 @@ func (a *app) deletedToggle() {
 		known     bool
 		versioned bool
 		compact   bool
-		lang      uint64
+		lang      string
 	}
 	ui.DynamicOn(func() delKey {
 		a.navRev.Get()
@@ -224,7 +223,7 @@ func (a *app) deletedToggle() {
 			known:     known,
 			versioned: versioned,
 			compact:   a.layout().compact,
-			lang:      a.langRev.Get(),
+			lang:      i18n.Locale(),
 		}
 	}, func(dk delKey) {
 		tip := locales.PathbarShowDeletedTip()

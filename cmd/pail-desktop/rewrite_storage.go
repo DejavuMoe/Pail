@@ -238,7 +238,6 @@ func (a *app) rewriteDialog() {
 	})
 	dialogW(openSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if f.enc {
 			return locales.RewriteEncTitle()
 		}
@@ -258,7 +257,6 @@ func (a *app) rewriteDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(style.Gap(8)).Children(func() {
 				fieldRow(locales.CommonAccount(), a.account().Name, false)
 				fieldRow(locales.CommonBucket(), f.scope.loc.Bucket, false)
@@ -278,7 +276,6 @@ func (a *app) rewriteDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(style.Gap(2)).Children(func() {
 				countRow(&f.est)
 				if f.est.state == delFailed {
@@ -290,7 +287,6 @@ func (a *app) rewriteDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				errorLine(f.err)
 			}
@@ -303,7 +299,6 @@ func (a *app) classControls(classSig, customSig *ui.Signal[string]) {
 	f := &a.objOps.rw
 	classErr := func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		return f.classError()
 	}
 	formFieldHelp(locales.RewriteClassLabel(), locales.RewriteClassHelp(), classErr, func() {

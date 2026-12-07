@@ -177,7 +177,6 @@ func (a *app) permissionsTab() {
 	f := &a.mg.acl
 	ui.Dynamic(func() {
 		a.headRev.Get()
-		a.langRev.Get()
 		switch f.state {
 		case loadNone, loadBusy:
 			loadingLine(locales.EditAclLoading())

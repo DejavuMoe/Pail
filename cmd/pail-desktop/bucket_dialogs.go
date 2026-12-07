@@ -149,7 +149,6 @@ func (a *app) newBucketDialog() {
 	openSig := dlgOpenSig(f.open, &f.openSig)
 	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.BucketDialogsNewTitle()
 	}, 480, func() {
 		nameSig := ui.NewSignal(f.name)
@@ -161,7 +160,6 @@ func (a *app) newBucketDialog() {
 			lockSig.Set(f.lock)
 		})
 		nameErr := func() string {
-			a.langRev.Get()
 			if n := strings.TrimSpace(nameSig.Get()); n != "" {
 				return bucketNameError(n)
 			}
@@ -184,7 +182,6 @@ func (a *app) newBucketDialog() {
 			ui.Show(func() bool { return nameErr() == "" }, func() {
 				// A name rule line, not a "?": a focusable icon before this auto-focused input would take the focus back.
 				mutedText(func() string {
-					a.langRev.Get()
 					return locales.BucketDialogsNameHint()
 				})
 			})
@@ -219,13 +216,12 @@ func (a *app) newBucketDialog() {
 			}, func() {
 				ui.Dynamic(func() {
 					a.dlgRev.Get()
-					a.langRev.Get()
 					if f.err != "" {
 						errorLine(f.err)
 					}
 				})
 			})
-			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			inLanguage(func() {
 				confirmButtons(primaryButton, locales.CommonCreate(), func() bool {
 					a.dlgRev.Get()
 					return bucketNameError(strings.TrimSpace(f.name)) != "" || f.busy
@@ -308,7 +304,6 @@ func (a *app) deleteBucketDialog() {
 	openSig := dlgOpenSig(f.open, &f.openSig)
 	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.BucketDialogsDeleteTitle()
 	}, 440, func() {
 		typedSig := ui.NewSignal(f.typed)
@@ -316,7 +311,6 @@ func (a *app) deleteBucketDialog() {
 			typedSig.Set(f.typed)
 		})
 		ui.Dynamic(func() {
-			a.langRev.Get()
 			a.remoteNotice(locales.BucketDialogsDeleteWarning(f.bucket), f.bucket)
 			fieldRow(locales.CommonBucket(), f.bucket, true)
 		})
@@ -333,7 +327,6 @@ func (a *app) deleteBucketDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				ui.Column().Style(s.Gap(4)).Children(func() {
 					errorLine(f.err)
@@ -350,7 +343,7 @@ func (a *app) deleteBucketDialog() {
 		})
 	}, func() {
 		ui.Column().KeepFocus().Children(func() {
-			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			inLanguage(func() {
 				confirmButtons(dangerButton, locales.BucketDialogsDeleteButton(), func() bool {
 					a.dlgRev.Get()
 					return f.typed != f.bucket || f.busy
@@ -492,7 +485,6 @@ func (a *app) emptyBucketDialog() {
 		}
 	})
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.BucketDialogsEmptyTitle()
 	}, 440, func() {
 		allSig := ui.NewSignal(f.all)
@@ -501,7 +493,6 @@ func (a *app) emptyBucketDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			a.remoteNotice(locales.BucketDialogsEmptyWarning(f.bucket), f.bucket)
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				fieldRow(locales.CommonBucket(), f.bucket, true)
@@ -521,7 +512,6 @@ func (a *app) emptyBucketDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				errorLine(f.err)
 			}

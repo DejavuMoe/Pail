@@ -62,6 +62,11 @@ func attachMotion(t *testing.T, env *demoEnv, theme string, still bool) *harness
 	}
 	a.localAWS = nil
 	h = &harness{t: t, a: a, env: env, tt: ui.NewTester(a.view, testW, testH)}
+	// MyGo tells the graph of a language change only when the language
+	// differs from the one it last told of, which is the process's: a test
+	// before this one may have left it at another. Each harness starts by
+	// telling it English, so its own switches are heard.
+	h.tt.SetLocale(testLocale.Load().(string))
 	t.Cleanup(func() {
 		if !t.Failed() {
 			h.checkReactivity()

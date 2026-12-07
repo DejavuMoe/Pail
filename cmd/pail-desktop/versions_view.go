@@ -152,7 +152,6 @@ func (a *app) versionsTab() {
 
 	ui.Dynamic(func() {
 		a.headRev.Get()
-		a.langRev.Get()
 		f := &a.mg.vers
 		switch f.state {
 		case loadNone, loadBusy:

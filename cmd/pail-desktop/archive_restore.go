@@ -114,7 +114,6 @@ func (a *app) archiveDialog() {
 		}
 	})
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.ArchiveTitle()
 	}, 460, func() {
 		daysSig := ui.NewSignal(f.days)
@@ -125,7 +124,6 @@ func (a *app) archiveDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				fieldRow(locales.CommonAccount(), a.account().Name, false)
 				fieldRow(locales.CommonBucket(), f.scope.loc.Bucket, false)
@@ -136,7 +134,6 @@ func (a *app) archiveDialog() {
 			}
 		})
 		daysErr := func() string {
-			a.langRev.Get()
 			txt := strings.TrimSpace(daysSig.Get())
 			if txt == "" {
 				return ""
@@ -171,7 +168,6 @@ func (a *app) archiveDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(s.Gap(2)).Children(func() {
 				countRow(&f.est)
 				if f.est.state == delFailed {
@@ -183,7 +179,6 @@ func (a *app) archiveDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				errorLine(f.err)
 			}

@@ -106,3 +106,22 @@ func TestHelpIconsShowTheirTipOnHoverAndOnKeyboardFocus(t *testing.T) {
 		})
 	}
 }
+
+// A language change says the texts again where they show: MyGo reruns the
+// bindings, memos and effects that said a message, and the bodies keyed on
+// the language (inLanguage) are made anew; the window's view is not. The
+// budget is the nodes those make on the main view (547 when the app counted
+// its own language revision); it guards against a change that makes the
+// whole view anew.
+func TestLanguageSwitchRebuildsOnlyWhatSaysTheLanguage(t *testing.T) {
+	h := newHarness(t, "light")
+	h.tt.Frame()
+	before := h.tt.Stats()
+	h.a.setLanguage("zh-Hans")
+	h.settle()
+	after := h.tt.Stats()
+	if made := after.Made - before.Made; made > 560 {
+		t.Fatalf("switching the language made %d nodes, want <= 560", made)
+	}
+	h.mustHave("上传")
+}

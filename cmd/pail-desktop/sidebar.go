@@ -53,7 +53,6 @@ func (a *app) accountButton() {
 		return a.account()
 	}, nil)
 	nameSub := ui.NewMemo(func() [2]string {
-		a.langRev.Get()
 		ac := acctMemo.Get()
 		name, sub := ac.Name, ac.Region
 		if sub == "" && ac.Profile != "" {
@@ -68,8 +67,8 @@ func (a *app) accountButton() {
 		return [2]string{name, sub}
 	})
 	btn := ui.ButtonBase().Key("account").
-		Label(func() string { a.langRev.Get(); return locales.CommonAccount() }).
-		Tooltip(func() string { a.langRev.Get(); return locales.SidebarSwitchAccount() }).
+		Label(func() string { return locales.CommonAccount() }).
+		Tooltip(func() string { return locales.SidebarSwitchAccount() }).
 		Style(
 			s.Height(topBarH), s.Grow(1), s.MinWidth(0), s.Padding(0, 16), s.Gap(8), s.Align(s.Center),
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
@@ -130,7 +129,6 @@ func (a *app) secretBadge() {
 	).Children(func() {
 		ui.Icon(icons.Get("triangle-alert")).Style(s.FontSize(10), s.TextColor(s.Palette.Warning))
 		ui.Text(func() string {
-			a.langRev.Get()
 			return locales.SidebarSecretMissing()
 		}).Style(s.FontSize(sizeSecondary), s.FontWeight(500), s.TextColor(s.Palette.Text), s.SingleLine(true))
 	})
@@ -242,7 +240,6 @@ func (a *app) bucketList() {
 
 	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 		sidebarLabel(func() string {
-			a.langRev.Get()
 			return locales.SidebarBuckets()
 		}, func() int {
 			return len(a.bucketsSig.Get())
@@ -251,7 +248,7 @@ func (a *app) bucketList() {
 				ui.Spinner().Style(s.Width(12), s.Height(12))
 			})
 			ui.Show(hasAccount, func() {
-				ui.DynamicOn(a.langRev.Get, func(uint64) {
+				inLanguage(func() {
 					iconButton(icons.Get("plus"), locales.SidebarNewBucket()).OnClick(func() {
 						a.openNewBucket()
 					})
@@ -260,7 +257,7 @@ func (a *app) bucketList() {
 		})
 		// Its edge on the rows' fills (8), its icon on their icons (16).
 		ui.Box().Style(s.Margin(0, 8, 8, 8)).Children(func() {
-			ui.DynamicOn(a.langRev.Get, func(uint64) {
+			inLanguage(func() {
 				searchBox(a.bucketFilterSig, &a.filterEl, locales.SidebarFilterBuckets(), locales.SidebarFilterBuckets(), 0, icons.Get("search"), icons.Get("x"))
 			})
 		})
@@ -268,7 +265,6 @@ func (a *app) bucketList() {
 			ui.Dynamic(func() {
 				a.bucketsErrSig.Get()
 				a.navRev.Get()
-				a.langRev.Get()
 				ui.Column().Style(
 					s.Margin(0, 8, 8, 8), s.Padding(8), s.Gap(6), s.Radius(RadiusControl),
 					s.Background(s.Palette.Danger.Alpha(0.10)),
@@ -326,7 +322,6 @@ func (a *app) bucketList() {
 					}
 					tipFn := func() string {
 						a.navRev.Get()
-						a.langRev.Get()
 						tip := a.bucketTip(name)
 						if bRegion != "" {
 							tip += " · " + bRegion
@@ -366,7 +361,6 @@ func (a *app) bucketList() {
 				})
 				ui.Show(func() bool { return len(filteredBuckets.Get()) == 0 && len(a.bucketsSig.Get()) > 0 }, func() {
 					ui.Text(func() string {
-						a.langRev.Get()
 						return locales.SidebarNoMatching()
 					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
 				})
@@ -374,7 +368,6 @@ func (a *app) bucketList() {
 					return len(a.bucketsSig.Get()) == 0 && !a.bucketsLoadSig.Get() && a.bucketsErrSig.Get() == "" && hasAccount.Get()
 				}, func() {
 					ui.Text(func() string {
-						a.langRev.Get()
 						return locales.SidebarNoBuckets()
 					}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.Padding(8, 16))
 				})
@@ -408,7 +401,6 @@ func (a *app) toolList() {
 			return !a.enabled(cmd)
 		}
 		a.sidebarItem("t:"+id, icons.Get(cmd.Icon), func() string {
-			a.langRev.Get()
 			return cmd.text()
 		}, nil, disabledFn)
 	}
@@ -432,9 +424,8 @@ func (a *app) toolList() {
 // like the list rows (8 and 8), so the label stays level with their icons.
 func (a *app) toolsHeader() {
 	b := ui.ButtonBase().Key("tools-header").
-		Label(func() string { a.langRev.Get(); return locales.SidebarTools() }).
+		Label(func() string { return locales.SidebarTools() }).
 		Tooltip(func() string {
-			a.langRev.Get()
 			if a.collapseToolsSig.Get() {
 				return locales.SidebarToolsExpand()
 			}
@@ -447,7 +438,7 @@ func (a *app) toolsHeader() {
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 		)
 	b.Children(func() {
-		sectionLabel(func() string { a.langRev.Get(); return locales.SidebarTools() })
+		sectionLabel(func() string { return locales.SidebarTools() })
 		ui.Show(a.collapseToolsSig, func() {
 			ui.Icon(icons.Get("chevron-right")).Style(s.FontSize(12), s.TextColor(ldTextSubtle))
 		}, func() {

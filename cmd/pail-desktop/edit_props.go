@@ -14,6 +14,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -498,7 +499,6 @@ func (a *app) multiHeaders() {
 	ui.Dynamic(func() {
 		a.selSet.Len()
 		a.listingRev.Get()
-		a.langRev.Get()
 		_, _, bytes := a.selectedInfo()
 		a.header("layers", locales.CommonItems(a.selectedCount())+" · "+humanBytes(bytes), locales.InspectorMultiple())
 	})
@@ -517,7 +517,6 @@ func (a *app) propsBody() {
 			ui.Column().Style(style.Gap(8)).Children(func() {
 				ui.Dynamic(func() {
 					a.headRev.Get()
-					a.langRev.Get()
 					help := locales.EditPropsHeadersHelp()
 					if p.multi || p.count > 1 {
 						help = locales.EditPropsHeadersMultiHelp()
@@ -528,25 +527,23 @@ func (a *app) propsBody() {
 					idx := i
 					ui.Dynamic(func() {
 						a.headRev.Get()
-						a.langRev.Get()
 						a.headerRow(idx, p.readOnly == "")
 					})
 				}
 			})
 			ui.Column().Style(style.Gap(8)).Children(func() {
 				ui.Dynamic(func() {
-					a.langRev.Get()
 					labelHelp(locales.EditPropsMetadataHelp(), func() ui.Element {
 						return sectionTitle(locales.EditPropsMetadata()).Style(style.FontSize(sizeBody))
 					})
 				})
 				type kvKey struct {
 					editable bool
-					langRev  uint64
+					lang     string
 				}
 				ui.DynamicOn(func() kvKey {
 					a.headRev.Get()
-					return kvKey{editable: p.readOnly == "", langRev: a.langRev.Get()}
+					return kvKey{editable: p.readOnly == "", lang: i18n.Locale()}
 				}, func(k kvKey) {
 					kvList(&p.edit, &p.meta, kvOpts{
 						prefix:   "m",
@@ -565,7 +562,6 @@ func (a *app) propsBody() {
 				ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
 					mutedText(func() string {
 						a.headRev.Get()
-						a.langRev.Get()
 						return locales.EditPropsReadOnly(p.readOnly)
 					}).Style(style.Grow(1), style.MinWidth(0))
 				})
@@ -573,7 +569,6 @@ func (a *app) propsBody() {
 		})
 	}, func() {
 		loadingLine(func() string {
-			a.langRev.Get()
 			return locales.EditPropsLoading()
 		})
 	})
@@ -810,7 +805,6 @@ func (a *app) inspectorFooter() {
 	ui.Dynamic(func() {
 		tab := a.inspTabSig.Get()
 		a.headRev.Get()
-		a.langRev.Get()
 		var dirty bool
 		var saving bool
 		var errText string

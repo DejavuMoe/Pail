@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -126,8 +127,8 @@ func (a *app) tagsTab() {
 	})
 	t := &a.mg.tags
 	type tagsMode struct {
-		state   int // 0 not ready, 1 err, 2 ready
-		langRev uint64
+		state int // 0 not ready, 1 err, 2 ready
+		lang  string
 	}
 	ui.DynamicOn(func() tagsMode {
 		a.headRev.Get()
@@ -137,13 +138,12 @@ func (a *app) tagsTab() {
 		} else if t.ready {
 			st = 2
 		}
-		return tagsMode{state: st, langRev: a.langRev.Get()}
+		return tagsMode{state: st, lang: i18n.Locale()}
 	}, func(m tagsMode) {
 		switch m.state {
 		case 1:
 			mutedText(func() string {
 				a.headRev.Get()
-				a.langRev.Get()
 				if a.head.TagsErr == nil {
 					return ""
 				}

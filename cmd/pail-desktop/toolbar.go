@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -14,12 +15,10 @@ import (
 func (a *app) topBar() {
 	ui.Show(func() bool { return a.toolSig.Get() != "" }, func() {
 		a.topBarRow(func() string {
-			a.langRev.Get()
 			return locales.ToolbarTool()
 		}, func() { a.toolHeader() }, func() { a.barRight() })
 	}, func() {
 		a.topBarRow(func() string {
-			a.langRev.Get()
 			return locales.ToolbarCommands()
 		}, func() { a.toolbarCommands() }, func() { a.barRight() })
 	})
@@ -93,10 +92,10 @@ func toolbarGap() { vline(16).Style(s.Margin(0, 6)) }
 func (a *app) uploadMenu() {
 	type key struct {
 		compact bool
-		lang    uint64
+		lang    string
 	}
 	ui.DynamicOn(func() key {
-		return key{compact: a.layout().tbCompact, lang: a.langRev.Get()}
+		return key{compact: a.layout().tbCompact, lang: i18n.Locale()}
 	}, func(k key) {
 		files, folder := a.cmd("upload.files"), a.cmd("upload.folder")
 		text := locales.ToolbarUpload()
@@ -126,7 +125,7 @@ func (a *app) cmdButton(id string, label bool) {
 	type key struct {
 		visible bool
 		named   bool
-		lang    uint64
+		lang    string
 	}
 	ui.DynamicOn(func() key {
 		vis := true
@@ -141,7 +140,7 @@ func (a *app) cmdButton(id string, label bool) {
 		return key{
 			visible: vis,
 			named:   label && !a.layout().tbCompact,
-			lang:    a.langRev.Get(),
+			lang:    i18n.Locale(),
 		}
 	}, func(k key) {
 		if !k.visible {

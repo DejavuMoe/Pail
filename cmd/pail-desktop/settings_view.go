@@ -608,11 +608,6 @@ func (a *app) settingsView() {
 			a.sf.themeIdxSig.Set(max(0, slices.Index(themeModes, mode)))
 		}
 	})
-	ui.Watch(a.langRev.Get, func(_, _ uint64) {
-		if a.sf.langSig != nil {
-			a.sf.langSig.Set(a.lang)
-		}
-	})
 
 	railMemo := ui.NewMemo(func() bool {
 		return !n.bp.update(a.layout().barW)

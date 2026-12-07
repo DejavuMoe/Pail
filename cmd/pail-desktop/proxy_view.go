@@ -175,7 +175,6 @@ func (a *app) proxyRows() {
 		return a.sf.proxy.differs(a.svc.Settings().Proxy)
 	})
 	addrErrFn := func() string {
-		a.langRev.Get()
 		pr := problemMemo.Get()
 		switch pr {
 		case core.ProxyHostMissing, core.ProxyHostInvalid, core.ProxyPortInvalid:
@@ -184,7 +183,6 @@ func (a *app) proxyRows() {
 		return ""
 	}
 	userErrFn := func() string {
-		a.langRev.Get()
 		pr := problemMemo.Get()
 		switch pr {
 		case core.ProxyUserMissing, core.ProxyUserInvalid:
@@ -254,7 +252,6 @@ func (a *app) proxyRows() {
 			})
 			in.Placeholder(func() string {
 				a.toolRev.Get()
-				a.langRev.Get()
 				saved := a.svc.Settings().Proxy
 				if saved.HasPassword && passSig.Get() == "" && strings.TrimSpace(userSig.Get()) == saved.Username {
 					return locales.SettingsProxyPasswordSaved()

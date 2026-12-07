@@ -96,7 +96,6 @@ func (a *app) secretsDialog() {
 	openSig := dlgOpenSig(s.open, &s.openSig)
 	ui.Watch(openSig.Get, func(on, _ bool) { s.open = on })
 	dialog(openSig, func() string {
-		a.langRev.Get()
 		return locales.SecretsTitle()
 	}, func() {
 		nameSig := ui.NewSignal(s.name)
@@ -108,7 +107,6 @@ func (a *app) secretsDialog() {
 		well(ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.MaxHeight(168))).Children(func() {
 			ui.Dynamic(func() {
 				a.dlgRev.Get()
-				a.langRev.Get()
 				refs := a.svc.SecretRefs()
 				if len(refs) == 0 {
 					ui.Text(locales.SecretsNone()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
@@ -175,7 +173,7 @@ func (a *app) secretsDialog() {
 			})
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			buttonRow(func() {
 				primaryButton(locales.CommonDone(), false).OnClick(func() {
 					s.open = false

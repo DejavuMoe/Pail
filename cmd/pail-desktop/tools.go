@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -75,7 +76,6 @@ func (a *app) toolHeader() {
 	ui.Dynamic(func() {
 		tool := a.toolSig.Get()
 		scope := a.scopeSig.Get()
-		a.langRev.Get()
 		title, _ := toolText(tool)
 		cmd := a.cmd("tool." + tool)
 		back := locales.ToolsBackToBrowser()
@@ -106,7 +106,7 @@ func (a *app) toolHeader() {
 func (a *app) toolView() {
 	type toolKey struct {
 		tool string
-		lang uint64
+		lang string
 		sync uint64
 	}
 	ui.DynamicOn(func() toolKey {
@@ -114,7 +114,7 @@ func (a *app) toolView() {
 		if a.tl.syncSig != nil {
 			sync = a.tl.syncSig.Get()
 		}
-		return toolKey{tool: a.toolSig.Get(), lang: a.langRev.Get(), sync: sync}
+		return toolKey{tool: a.toolSig.Get(), lang: i18n.Locale(), sync: sync}
 	}, func(key toolKey) {
 		switch key.tool {
 		case "settings":

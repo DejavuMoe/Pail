@@ -176,7 +176,6 @@ func (a *app) bucketCopyDialog() {
 	})
 	dialogW(openSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if f.confirming {
 			return locales.BucketCopyMoveConfirmTitle(f.src.Bucket)
 		}
@@ -195,7 +194,6 @@ func (a *app) bucketCopyDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			dest := f.destScope(a.accountID)
 			where := dest.Bucket + "/" + dest.Prefix
 			ui.Column().Style(style.Gap(8)).Children(func() {
@@ -212,7 +210,6 @@ func (a *app) bucketCopyDialog() {
 		}, func() {
 			ui.Dynamic(func() {
 				a.dlgRev.Get()
-				a.langRev.Get()
 				ui.Column().Style(style.Gap(2)).Children(func() {
 					countRow(&f.est)
 					mutedText(locales.BucketCopyMoveWarning(f.src.Bucket))
@@ -233,7 +230,6 @@ func (a *app) bucketCopyDialog() {
 			})
 			prefixErr := func() string {
 				a.dlgRev.Get()
-				a.langRev.Get()
 				return f.prefixError()
 			}
 			formFieldHelp(locales.BucketCopyTargetPrefix(), locales.BucketCopyTargetPrefixHelp(), prefixErr, func() {
@@ -258,14 +254,12 @@ func (a *app) bucketCopyDialog() {
 			})
 			ui.Dynamic(func() {
 				a.dlgRev.Get()
-				a.langRev.Get()
 				countRow(&f.est)
 			})
 		})
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				errorLine(f.err)
 			}

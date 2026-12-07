@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -520,7 +521,6 @@ func (a *app) bucketSettingsDialog() {
 			style.MaxHeight(func() float32 { return max(240, size.Get().Height-dialogMargin) }),
 		)
 		dialogHeader(func() string {
-			a.langRev.Get()
 			return locales.BucketSettingsTitle()
 		}, func() {
 			ui.Text(func() string {
@@ -536,7 +536,6 @@ func (a *app) bucketSettingsDialog() {
 				ui.Text(func() string {
 					a.dlgRev.Get()
 					a.navRev.Get()
-					a.langRev.Get()
 					return a.account().Name + " · " + serviceLabel(a.account(), a.bucketRegion(bs.bucket))
 				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0), style.AlignSelf(style.Baseline))
 			})
@@ -552,7 +551,7 @@ func (a *app) bucketSettingsDialog() {
 		})
 		divider(true)
 		dialogFooter(func() {
-			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			inLanguage(func() {
 				buttonRow(func() {
 					secondaryButton(locales.CommonClose(), false).OnClick(func() {
 						bs.open = false
@@ -584,7 +583,7 @@ func (a *app) settingsNav(secSig *ui.Signal[int]) {
 	)
 	fill := newMarkGroup()
 	nav.Children(func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).ScrollbarInsets(style.Pad(0, scrollBarInset, 0, 0)).Children(func() {
 				ui.Column().Style(style.Padding(8, scrollGutter, 8, dialogPad-8), style.Gap(2)).Children(func() {
 					for i, sec := range bsSections {
@@ -618,7 +617,7 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 		loadState   loadPhase
 		configuring bool
 		hasServer   bool
-		langRev     uint64
+		lang        string
 		gen         int
 	}
 	ui.DynamicOn(func() paneKey {
@@ -626,7 +625,7 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 		secIdx := secSig.Get()
 		k := paneKey{
 			section: secIdx,
-			langRev: a.langRev.Get(),
+			lang:    i18n.Locale(),
 			gen:     bs.gen,
 		}
 		if secIdx != secDangerIndex() && secIdx >= 0 && secIdx < len(bsSections) {
@@ -987,10 +986,10 @@ func (a *app) codeEditor(sec bsSection, st *cfgState) {
 		tok   tokens
 		theme *ui.Theme
 		label string
-		lang  uint64
+		lang  string
 	}
 	ui.WatchFunc(func() editorChrome {
-		lang := a.langRev.Get()
+		lang := i18n.Locale()
 		return editorChrome{
 			tok:   readTok(),
 			theme: readTheme(),

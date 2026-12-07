@@ -167,7 +167,6 @@ func (a *app) shareLinkDialog() {
 		}
 	})
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.LinkShareTitle()
 	}, 480, func() {
 		nameSig := ui.NewSignal(f.name)
@@ -179,7 +178,6 @@ func (a *app) shareLinkDialog() {
 			secretSig.Set(f.secret)
 		})
 		mutedText(func() string {
-			a.langRev.Get()
 			return locales.LinkShareIntro()
 		})
 		// The fields keep the account form's rhythm: 12 between fields, 4
@@ -193,7 +191,6 @@ func (a *app) shareLinkDialog() {
 			})
 			ui.Dynamic(func() {
 				a.dlgRev.Get()
-				a.langRev.Get()
 				l := a.shareLink()
 				ui.Column().Style(s.Gap(8)).Children(func() {
 					fieldRow(locales.RemoteService(), serviceLabel(core.Account{Provider: l.Provider, Endpoint: l.Endpoint}, l.Region), false)
@@ -254,7 +251,7 @@ func (a *app) shareLinkDialog() {
 			})
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			buttonRow(func() {
 				secondaryButton(locales.CommonClose(), false).OnClick(func() {
 					f.open = false
@@ -304,7 +301,6 @@ func (a *app) pasteLinkDialog() {
 		}
 	})
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.LinkPasteTitle()
 	}, 480, func() {
 		textSig := ui.NewSignal(f.text)
@@ -312,7 +308,6 @@ func (a *app) pasteLinkDialog() {
 			textSig.Set(f.text)
 		})
 		mutedText(func() string {
-			a.langRev.Get()
 			return locales.LinkPasteIntro()
 		})
 		errText := func() string {
@@ -335,7 +330,7 @@ func (a *app) pasteLinkDialog() {
 			})
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			confirmButtons(primaryButton, locales.LinkPasteContinue(), func() bool {
 				a.dlgRev.Get()
 				return strings.TrimSpace(f.text) == ""

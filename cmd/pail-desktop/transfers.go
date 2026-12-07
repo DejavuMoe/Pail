@@ -8,6 +8,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -123,14 +124,12 @@ func (a *app) transfersBar() {
 	bar.Children(func() {
 		ui.Icon(icons.Get("chevron-up")).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
 		ui.Text(func() string {
-			a.langRev.Get()
 			return locales.TransfersTitle()
 		}).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
 		// Three counts, each its own text.
 		summaryText := func(i int) func() string {
 			return func() string {
 				a.tasksRev.Get()
-				a.langRev.Get()
 				n := a.tv.n
 				switch i {
 				case 0:
@@ -171,7 +170,7 @@ const (
 
 type trListItem struct {
 	row  trRow
-	lang uint64
+	lang string
 }
 
 // transfersPanel is the collapsible bottom panel: a 32px header with text
@@ -179,7 +178,7 @@ type trListItem struct {
 func (a *app) transfersPanel() {
 	rowsMemo := ui.NewMemoFunc(func() []trListItem {
 		a.tasksRev.Get()
-		lang := a.langRev.Get()
+		lang := i18n.Locale()
 		tab := a.transTabSig.Get()
 		var rows []trRow
 		var more int
@@ -215,7 +214,6 @@ func (a *app) transfersPanel() {
 	).Children(func() {
 		ui.Row().Style(style.Height(32), style.Padding(0, 8, 0, 16), style.Gap(16), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			ui.Text(func() string {
-				a.langRev.Get()
 				return locales.TransfersTitle()
 			}).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
 			tabs := ui.TabsBase(a.transTabSig)
@@ -225,7 +223,6 @@ func (a *app) transfersPanel() {
 					idx := i
 					labelFn := func() string {
 						a.tasksRev.Get()
-						a.langRev.Get()
 						n := a.tv.n
 						switch idx {
 						case 0:
@@ -257,7 +254,7 @@ func (a *app) transfersPanel() {
 				a.tasksRev.Get()
 				return a.transTabSig.Get() == 0 && a.tv.pausable
 			}, func() {
-				ui.DynamicOn(a.langRev.Get, func(uint64) {
+				inLanguage(func() {
 					ghostButton(icons.Get("pause"), locales.TransfersPauseAll(), locales.TransfersPauseAll(), false).Style(style.Height(24)).OnClick(a.svc.PauseAll)
 				})
 			})
@@ -265,11 +262,11 @@ func (a *app) transfersPanel() {
 				a.tasksRev.Get()
 				return a.transTabSig.Get() == 0 && a.tv.paused
 			}, func() {
-				ui.DynamicOn(a.langRev.Get, func(uint64) {
+				inLanguage(func() {
 					ghostButton(icons.Get("play"), locales.TransfersResumeAll(), locales.TransfersResumeAll(), false).Style(style.Height(24)).OnClick(a.svc.ResumeAll)
 				})
 			})
-			ui.DynamicOn(a.langRev.Get, func(uint64) {
+			inLanguage(func() {
 				ghostButton(nil, locales.TransfersClearFinished(), locales.TransfersClearFinished(), false).
 					Disabled(func() bool {
 						a.tasksRev.Get()
@@ -309,7 +306,6 @@ func (a *app) transfersPanel() {
 		}, func() {
 			ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 				mutedText(func() string {
-					a.langRev.Get()
 					return []string{locales.TransfersEmptyActive(), locales.TransfersEmptyCompleted(), locales.TransfersEmptyFailed()}[a.transTabSig.Get()]
 				})
 			})

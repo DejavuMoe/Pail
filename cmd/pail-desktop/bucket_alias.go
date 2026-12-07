@@ -102,7 +102,6 @@ func (a *app) saveAlias() {
 func (a *app) aliasDialog() {
 	d := &a.alias
 	dialog(a.aliasOpenSig, func() string {
-		a.langRev.Get()
 		return locales.BucketAliasTitle()
 	}, func() {
 		textSig := ui.NewSignal(d.text)
@@ -118,7 +117,6 @@ func (a *app) aliasDialog() {
 		})
 		errText := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if e := a.aliasError(textSig.Get()); e != "" {
 				return e
 			}
@@ -139,11 +137,10 @@ func (a *app) aliasDialog() {
 			})
 		})
 		mutedText(func() string {
-			a.langRev.Get()
 			return locales.BucketAliasHelp()
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			confirmButtons(primaryButton, locales.CommonSave(), func() bool {
 				a.dlgRev.Get()
 				return a.aliasError(d.text) != "" || d.busy
