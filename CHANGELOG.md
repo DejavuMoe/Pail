@@ -13,10 +13,19 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - The desktop interface uses a rebuilt rendering engine that is faster and uses less memory. On Linux, Pail now uses GTK 4.14 or later and Vulkan, with built-in system tray support over D-Bus StatusNotifierItem (no `libayatana-appindicator3` package needed; requires Ubuntu 24.04+, Debian 13+, Fedora 40+, Arch Linux, or equivalent).
+- The sidebar draws only the buckets in view, so an account with thousands of buckets opens and scrolls as quickly as one with a few.
+- Changing the language in **Settings** takes effect in place: open dialogs, text being typed, the selection and the scroll position stay as they were.
+- Selecting rows, transfer progress and editing a header or tag update only what changed. A header or tag being edited keeps its text and cursor when the object's details are read again.
+- Closing the inspector or a tool, choosing another object, or switching accounts stops the reads they started, instead of letting them finish in the background.
+- With the window closed to the tray, transfers, the steps that follow them and settings changes keep running, and the window shows their results when you open it again.
 
 ### Removed
 
 - Removed the built-in file preview tab for S3 objects from the inspector.
+
+### Fixed
+
+- The messages about a version list that is too long or that the storage service keeps repeating were always in English. They now follow the app's language.
 
 ## [0.8.1] - 2026-12-05
 
