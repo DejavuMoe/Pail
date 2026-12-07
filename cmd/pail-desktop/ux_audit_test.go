@@ -81,10 +81,7 @@ func bucketSettingsCase(section string) auditCase {
 			h.settle()
 			for i, s := range bsSections {
 				if s.label() == section {
-					h.a.mg.bs.section = i
-					if h.a.mg.bs.sectionSig != nil {
-						h.a.mg.bs.sectionSig.Set(i)
-					}
+					h.a.mg.bs.pick(i)
 				}
 			}
 			h.a.notifyDlg()
@@ -100,7 +97,7 @@ func dialogCases() []auditCase {
 	cs := []auditCase{
 		{name: "account-add-aws", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.a.openAccountForm(false)
-			h.a.af.provider = 0
+			h.a.af.update(func(f *acctState) { f.provider = 0 })
 			h.a.notifyDlg()
 			h.settle()
 		}},
@@ -120,24 +117,26 @@ func dialogCases() []auditCase {
 		{name: "bucket-empty-versioned", footer: []string{"Cancel", "Empty bucket"}, setup: func(h *harness) {
 			h.a.openEmptyBucket("acme-versioned")
 			h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, "acme-versioned") })
-			h.a.mg.eb.all = true
+			h.a.mg.eb.st().Update(func(f *emptyBucketState) { f.all = true })
 			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "account-edit-cdn-errors", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.a.openAccountForm(true)
 			h.settle()
-			h.a.af.advanced = true
-			h.a.af.cdnURL, h.a.af.cdnBuckets = "ftp://cdn.example.com", "Not_A_Bucket"
+			h.a.af.update(func(f *acctState) { f.advanced = true })
+			h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "ftp://cdn.example.com", "Not_A_Bucket" })
 			h.a.notifyDlg()
 			h.settle()
 			h.mustClick("Save")
 		}},
 		{name: "account-test-failed", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.a.openAccountForm(false)
-			h.a.af.provider = 1
-			h.a.af.advanced = true
-			h.a.af.test, h.a.af.testMsg = testFailed, "Can't reach the server. Check the connection and the endpoint"
+			h.a.af.update(func(f *acctState) { f.provider = 1 })
+			h.a.af.update(func(f *acctState) { f.advanced = true })
+			h.a.af.update(func(f *acctState) {
+				f.test, f.testMsg = testFailed, "Can't reach the server. Check the connection and the endpoint"
+			})
 			h.a.notifyDlg()
 			h.settle()
 		}},
@@ -146,14 +145,14 @@ func dialogCases() []auditCase {
 		{name: "bucket-create", footer: []string{"Cancel", "Create"}, setup: func(h *harness) { h.a.openNewBucket(); h.settle() }},
 		{name: "bucket-create-error", footer: []string{"Cancel", "Create"}, setup: func(h *harness) {
 			h.a.openNewBucket()
-			h.a.mg.nb.name = "Bad_Name"
-			h.a.mg.nb.err = "BucketAlreadyOwnedByYou: you already own this bucket"
+			h.a.mg.nb.st().Update(func(f *newBucketState) { f.name = "Bad_Name" })
+			h.a.mg.nb.st().Update(func(f *newBucketState) { f.err = "BucketAlreadyOwnedByYou: you already own this bucket" })
 			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "bucket-delete", footer: []string{"Cancel", "Delete bucket"}, setup: func(h *harness) {
 			h.a.openDeleteBucket("acme-backups")
-			h.a.mg.db.err, h.a.mg.db.notEmpty = "The bucket you tried to delete is not empty", true
+			h.a.mg.db.st().Update(func(f *deleteBucketState) { f.err, f.notEmpty = "The bucket you tried to delete is not empty", true })
 			h.a.notifyDlg()
 			h.settle()
 		}},

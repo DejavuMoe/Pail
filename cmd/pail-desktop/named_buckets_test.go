@@ -36,21 +36,21 @@ func TestNamedBucketsConnectAndOpenTheirFolder(t *testing.T) {
 	h.restrictKey()
 	h.a.openAccountForm(false)
 	h.fillAccount("Restricted", h.env.Srv.URL, "restricted", "restricted-secret")
-	h.a.af.path = true
+	h.a.af.update(func(f *acctState) { f.path = true })
 	h.mustHave("Buckets")
 
 	// Without named buckets the test is refused, and the dialog says what to do.
 	h.mustClick("Test connection")
-	h.waitFor("denied test", func() bool { return h.a.af.test == testFailed })
+	h.waitFor("denied test", func() bool { return h.a.af.now().test == testFailed })
 	h.mustHave("(AccessDenied)", "name them under Buckets")
 
 	// Named with its folder, the test lists that folder and passes.
-	h.a.af.buckets = "data/dir/"
+	h.a.af.update(func(f *acctState) { f.buckets = "data/dir/" })
 	h.settle()
 	h.mustClick("Test connection")
-	h.waitFor("test result", func() bool { return h.a.af.test == testOK || h.a.af.test == testFailed })
-	if h.a.af.test != testOK {
-		t.Fatalf("test with a named bucket failed: %s", h.a.af.testMsg)
+	h.waitFor("test result", func() bool { return h.a.af.now().test == testOK || h.a.af.now().test == testFailed })
+	if h.a.af.now().test != testOK {
+		t.Fatalf("test with a named bucket failed: %s", h.a.af.now().testMsg)
 	}
 	h.snap("account-named-buckets-light")
 
@@ -101,11 +101,11 @@ func TestNamedBucketsConnectAndOpenTheirFolder(t *testing.T) {
 	// Editing shows the named buckets in their text form.
 	h.a.openAccountForm(true)
 	h.settle()
-	if h.a.af.buckets != "data/dir/" {
-		t.Fatalf("form buckets = %q", h.a.af.buckets)
+	if h.a.af.now().buckets != "data/dir/" {
+		t.Fatalf("form buckets = %q", h.a.af.now().buckets)
 	}
 	// A bucket named twice is refused before saving.
-	h.a.af.buckets = "data/a/, data/b/"
+	h.a.af.update(func(f *acctState) { f.buckets = "data/a/, data/b/" })
 	h.mustClick("Save")
 	h.mustHave("named twice")
 	if h.env.Svc.Accounts()[1].Buckets[0].Prefix != "dir/" {
@@ -131,7 +131,7 @@ func TestDeniedBucketListOffersNamingBuckets(t *testing.T) {
 	h.mustHave("(AccessDenied)", "Retry", "Name buckets…")
 	h.snap("buckets-denied-light")
 	h.mustClick("Name buckets…")
-	if !h.a.af.open || h.a.af.editing != second.ID {
+	if !h.a.af.open || h.a.af.now().editing != second.ID {
 		t.Fatalf("the offer did not open the account for editing: %+v", h.a.af)
 	}
 	h.mustHave("Edit account", "Buckets")
