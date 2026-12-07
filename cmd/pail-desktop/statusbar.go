@@ -133,17 +133,17 @@ func (a *app) tookIndicator() {
 
 func (a *app) statusBrowse(dot func()) {
 	hasBucket := ui.NewMemo(func() bool {
-		a.navRev.Get()
+		a.bucketsSig.Get()
 		a.scopeSig.Get()
 		_, ok := a.bucket()
 		return ok
 	})
 	ui.Show(hasBucket, func() {
 		itemsMemo := ui.NewMemo(func() string {
-			a.listingRev.Get()
-			items := locales.CommonItems(len(a.rows))
+			n := len(a.rowsSig.Get())
+			items := locales.CommonItems(n)
 			if a.searchSig.Get() != "" {
-				items = locales.StatusbarItemsOf(len(a.rows), groupInt(len(a.raw)))
+				items = locales.StatusbarItemsOf(n, groupInt(a.rawNSig.Get()))
 			}
 			if a.loadingSig.Get() {
 				items = locales.StatusbarLoading(items)

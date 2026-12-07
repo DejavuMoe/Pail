@@ -38,9 +38,7 @@ func (a *app) toggleFlat() {
 	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
-	if a.flatSig != nil {
-		a.flatSig.Set(a.objOps.flat)
-	}
+	put(a.flatSig, a.objOps.flat)
 	a.reload()
 }
 

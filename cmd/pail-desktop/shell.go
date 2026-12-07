@@ -29,6 +29,9 @@ func (a *app) view() {
 		a.layMemo = nil
 		a.bodyHMemo = nil
 	})
+	// The view's selectors go with it: a window brought back makes new ones.
+	a.navIs = ui.NewSelector[string](a.navSelSig)
+	ui.OnCleanup(func() { a.navIs = nil })
 	if a.opts.still {
 		c.DisableAnimations()
 	}
@@ -62,7 +65,6 @@ func (a *app) view() {
 			return
 		}
 		a.rebuildRows()
-		a.notifyListing()
 	}, slices.Equal)
 
 	// Persist object table column order and widths when the user changes them.
@@ -92,28 +94,21 @@ func (a *app) view() {
 		})
 	}, ui.TableLayout.Equal)
 
-	// Load object details whenever the scope, single selection, inspector
-	// visibility/tab, or listing changes.
+	// Load object details whenever the scope, the one listed row chosen, or the
+	// inspector's visibility or tab changes.
 	type headKey struct {
 		scope   Scope
 		sole    string
 		inspOn  bool
 		inspTab int
-		listRev uint64
 	}
 	ui.Watch(func() headKey {
-		sole := ""
-		if a.selSet.Len() == 1 {
-			if ks := a.selSet.Keys(); len(ks) == 1 {
-				sole = ks[0]
-			}
-		}
+		sole, _ := a.soleSelected() // follows the choice and the rows
 		return headKey{
 			scope:   a.scopeSig.Get(),
 			sole:    sole,
 			inspOn:  a.inspectorOpenSig.Get(),
 			inspTab: a.inspTabSig.Get(),
-			listRev: a.listingRev.Get(),
 		}
 	}, func(_, _ headKey) {
 		a.ensureHead()

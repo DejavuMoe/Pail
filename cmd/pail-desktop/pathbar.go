@@ -26,7 +26,7 @@ func (a *app) pathBar() {
 			ui.Icon(icons.Get("database")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted), s.Margin(0, 4, 0, 4))
 			ui.Dynamic(func() {
 				sc := a.scopeSig.Get()
-				a.navRev.Get()
+				a.accountsSig.Get() // the aliases and the named folders (homeFolder)
 				parts := splitPrefix(sc.Prefix)
 				// The first crumb is the bucket, or the folder the account names for it:
 				// the key may not see what is above, so that is not offered.
@@ -101,12 +101,7 @@ func (a *app) pathBar() {
 					})
 				}
 			})
-			ui.Show(func() bool {
-				a.listingRev.Get()
-				return a.loadingSig.Get() && len(a.raw) > 0
-			}, func() {
-				ui.Spinner().Style(s.Width(14), s.Height(14), s.Margin(0, 6, 0, 6))
-			})
+			busySpinner(func() bool { return a.loadingSig.Get() && a.rawNSig.Get() > 0 }, 14, 6)
 		})
 		a.folderFilter()
 		a.flatToggle()
@@ -126,8 +121,7 @@ type pathFilter struct {
 // openFilter is the filter command: it shows the filter box, also when the
 // compact path bar had folded it into an icon, and gives it the keyboard.
 func (a *app) openFilter() {
-	a.filter = pathFilter{open: true}
-	bumpRev(a.listingRev)
+	a.setFilter(pathFilter{open: true})
 	ui.Flush()
 	a.searchEl.Focus()
 }
@@ -139,8 +133,7 @@ func (a *app) folderFilter() {
 	// transient compact-bar state.
 	ui.Watch(func() bool { return a.layout().compact }, func(compact, _ bool) {
 		if !compact && a.filter != (pathFilter{}) {
-			a.filter = pathFilter{}
-			bumpRev(a.listingRev)
+			a.setFilter(pathFilter{})
 		}
 	})
 	type filterKey struct {
@@ -150,9 +143,8 @@ func (a *app) folderFilter() {
 	}
 	ui.DynamicOn(func() filterKey {
 		compact := a.layout().compact
-		a.listingRev.Get()
 		search := a.searchSig.Get()
-		shown := !compact || a.filter.open || search != ""
+		shown := !compact || a.filterSig.Get().open || search != ""
 		return filterKey{
 			compact: compact,
 			shown:   shown,
@@ -173,7 +165,7 @@ func (a *app) folderFilter() {
 			in.AutoFocus()
 		}
 		in.OnChange(func() {
-			a.search = a.searchSig.Peek()
+			a.setSearch(a.searchSig.Peek())
 			a.rebuildRows()
 		})
 		in.OnFocus(func(focused bool) {
@@ -181,20 +173,18 @@ func (a *app) folderFilter() {
 				return
 			}
 			if focused {
-				a.filter.open, a.filter.seen, a.filter.closing = true, true, false
+				a.setFilter(pathFilter{open: true, seen: true, want: a.filter.want})
 				return
 			}
 			if a.filter.closing || a.searchSig.Peek() == "" {
-				a.filter = pathFilter{}
-				bumpRev(a.listingRev)
+				a.setFilter(pathFilter{})
 			}
 		})
 		// Esc in an empty box gives it up; while the bar is wide the box stays.
 		in.OnShortcut(0, ui.KeyEscape, func() {
 			if a.lay.compact && a.searchSig.Peek() == "" {
-				a.filter = pathFilter{}
+				a.setFilter(pathFilter{})
 				a.crumbEl.Focus()
-				bumpRev(a.listingRev)
 			}
 		})
 	})
@@ -210,8 +200,7 @@ func (a *app) deletedToggle() {
 		lang      string
 	}
 	ui.DynamicOn(func() delKey {
-		a.navRev.Get()
-		a.headRev.Get()
+		a.headRev.Get() // the versioning known (versioningOf)
 		sc := a.scopeSig.Get()
 		acct := a.accountIDSig.Get()
 		known, versioned := false, true

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -579,8 +580,11 @@ func TestRowTextsSyncsWithoutEffectFlush(t *testing.T) {
 	}
 
 	// Update raw and rebuildRows without running any frame flush; rowTexts must
-	// immediately invalidate the stale entry.
-	a.raw[idx].Size = newSize
+	// immediately invalidate the stale entry. The listing is a snapshot,
+	// replaced rather than edited (setRows): the new one is a copy.
+	raw := slices.Clone(a.raw)
+	raw[idx].Size = newSize
+	a.setRaw(raw, nil, true)
 	a.rawGen++
 	a.rebuildRows()
 	rowIdx := a.byKey[key]

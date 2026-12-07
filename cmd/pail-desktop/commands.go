@@ -536,24 +536,22 @@ func (a *app) clearSelection() {
 
 func (a *app) openTool(id string) {
 	prev := a.tool
-	a.tool = id
-	a.navSel = "t:" + id
 	if id == "settings" && prev != "settings" {
 		a.sf = settingsForm{}
 		a.vu.lastReset = nil
 		a.refreshVault(nil)
 	}
-	a.toolSync()
-	a.notifyTool()
+	a.setNavSel("t:" + id)
+	a.setTool(id)
+	bumpRev(a.toolRev)
 }
 
 func (a *app) closeTool() {
-	a.tool = ""
+	sel := ""
 	if a.scope.Bucket != "" {
-		a.navSel = "b:" + a.scope.Bucket
-	} else {
-		a.navSel = ""
+		sel = "b:" + a.scope.Bucket
 	}
-	a.toolSync()
-	a.notifyTool()
+	a.setNavSel(sel)
+	a.setTool("")
+	bumpRev(a.toolRev)
 }

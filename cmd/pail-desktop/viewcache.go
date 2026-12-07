@@ -50,9 +50,6 @@ type viewCache struct {
 	idleScope Scope
 	idleOK    bool
 
-	srt        sortedCache    // rebuildRows
-	sortBySeen []ui.SortOrder // last multi-column sort rebuilt
-
 	// the clipboard's keys as a set (isCutRow), for the slice it was made from
 	clipFor []string
 	clipSet map[string]struct{}
