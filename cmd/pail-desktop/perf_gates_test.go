@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/DejavuMoe/Pail/internal/s3test"
 	"github.com/egoist/mygo/ui"
 )
@@ -232,4 +233,192 @@ func TestPerfIdleFrame(t *testing.T) {
 	idle("two rows chosen")
 	a.setTransfersOpen(true)
 	idle("the Transfers panel open")
+}
+
+// TestSelectionOwnerDisposesAcrossRemount: the readers of the choice belong to
+// the view that made them. With the view taken down, a change of the choice
+// runs none of them; mounted again, exactly the new view's reader runs, and
+// selGen and the chosen keys stay right throughout.
+func TestSelectionOwnerDisposesAcrossRemount(t *testing.T) {
+	t.Parallel()
+	env, err := newDemoEnv(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	var runs, live int
+	h := attachWith(t, env, "light", true, func(a *app) {
+		live++
+		ui.OnCleanup(func() { live-- })
+		ui.Effect(func() {
+			a.selectedCount()
+			runs++
+		})
+	})
+	a := h.a
+	a.openBucket("acme-assets")
+	h.settle()
+	choose := func(keys ...string) {
+		t.Helper()
+		gen := a.selGen()
+		a.selSet.Replace(keys...)
+		h.settle()
+		if a.selGen() == gen {
+			t.Fatalf("selGen did not move for %v", keys)
+		}
+		if got := a.selectedKeys(); len(got) != len(keys) {
+			t.Fatalf("chose %v, the chosen keys are %v", keys, got)
+		}
+	}
+	for round := range 2 {
+		h.unmount()
+		if live != 0 {
+			t.Fatalf("round %d: %d readers live with the view down", round, live)
+		}
+		runs = 0
+		choose("README.txt")
+		if runs != 0 {
+			t.Fatalf("round %d: a change of the choice ran %d readers of a view taken down", round, runs)
+		}
+		h.remount()
+		h.settle()
+		if live != 1 {
+			t.Fatalf("round %d: %d readers live after the view came back, want 1", round, live)
+		}
+		runs = 0
+		choose("README.txt", "manifest.json")
+		if runs != 1 {
+			t.Fatalf("round %d: a change of the choice ran the reader %d times, want once", round, runs)
+		}
+	}
+}
+
+// TestPerfSelectionRetainsTableAndChrome: with two files chosen and the
+// selection bar showing, a real click on a third file's check box and a
+// second click to take it back make no node, keep the table, and show the
+// count and the bytes moving 2 -> 3 -> 2.
+func TestPerfSelectionRetainsTableAndChrome(t *testing.T) {
+	t.Parallel()
+	env, err := newDemoEnv(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	env.Srv.PutObject("acme-assets", "notes.txt", []byte("seven b"), "text/plain", nil)
+	h := attach(t, env, "light")
+	a := h.a
+	a.openBucket("acme-assets")
+	h.settle()
+	var files []Entry
+	for _, e := range a.rows {
+		if !e.Folder {
+			files = append(files, e)
+		}
+	}
+	if len(files) < 3 {
+		t.Fatalf("the demo folder lists %d files, want 3", len(files))
+	}
+	// The inspector is not part of this gate: its summary of several rows
+	// (inspector.go, Track B) is made again on each change of the choice, 18
+	// nodes here. The table, the bars and the sidebar are.
+	a.setInspectorOpen(false)
+	a.selSet.Replace(files[0].Key, files[1].Key)
+	h.settle()
+	tb := a.rowsTable
+	want := func(chosen ...Entry) {
+		t.Helper()
+		var keys []string
+		var bytes int64
+		for _, e := range chosen {
+			keys = append(keys, e.Key)
+			bytes += e.Size
+		}
+		slices.SortFunc(keys, func(x, y string) int { return a.byKey[x] - a.byKey[y] })
+		if got := a.selectedKeys(); !slices.Equal(got, keys) {
+			t.Fatalf("chosen %v, want %v", got, keys)
+		}
+		for _, e := range files[:3] {
+			if on, in := h.tt.Checked("Select "+e.Name), slices.Contains(keys, e.Key); on != in {
+				t.Errorf("the box of %s is checked %v, want %v", e.Name, on, in)
+			}
+		}
+		h.mustHave(fmt.Sprintf("%d items selected", len(chosen)), humanBytes(bytes))
+	}
+	want(files[0], files[1])
+	toggle := func(chosen ...Entry) {
+		t.Helper()
+		before := h.tt.Stats()
+		if err := h.tt.Click("Select " + files[2].Name); err != nil {
+			t.Fatal(err)
+		}
+		h.tt.Frame()
+		if made := h.tt.Stats().Made - before.Made; made != 0 {
+			t.Errorf("a click on a check box made %d nodes, want 0", made)
+		}
+		if a.rowsTable != tb {
+			t.Error("the click made the table again")
+		}
+		want(chosen...)
+	}
+	toggle(files[0], files[1], files[2])
+	toggle(files[0], files[1])
+}
+
+// TestPerfTransferProgressRetainsTree: progress of a running transfer (the
+// same task, the same status, more bytes at another speed) makes no node in
+// the open Transfers panel nor, with the panel closed, in the strip, through
+// the drain and the frames after it, formats no object row, and shows the
+// new numbers.
+func TestPerfTransferProgressRetainsTree(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	a := h.a
+	task := Task{
+		ID: "stream-1", Kind: core.KindUpload, Title: "Upload archive.tar.gz",
+		Status: core.StatusRunning, BytesTotal: 100 << 20, BytesDone: 10 << 20, Speed: 20 << 20,
+	}
+	a.onEvent(core.Event{Task: task})
+	h.settle()
+	// Progress waits for its slot in the inbox (a timer); the frames until it
+	// comes are part of what is measured.
+	arrived := func(want Task) {
+		t.Helper()
+		h.waitFor("the progress", func() bool {
+			ts := a.taskList.Peek()
+			return len(ts) == 1 && ts[0].BytesDone == want.BytesDone
+		})
+	}
+	step := func(what string, done int64) {
+		t.Helper()
+		// Warm: the first progress shows what a later one only changes.
+		task.BytesDone, task.Speed = done, task.Speed+1<<20
+		a.onEvent(core.Event{Task: task})
+		arrived(task)
+		h.settle()
+		texts := a.vc.builds.rowText
+		before := h.tt.Stats()
+		task.BytesDone, task.Speed = done+5<<20, task.Speed+1<<20
+		a.onEvent(core.Event{Task: task})
+		arrived(task) // the drain, once the progress had its slot
+		h.tt.Frame()
+		h.settle()
+		if made := h.tt.Stats().Made - before.Made; made != 0 {
+			t.Errorf("%s: progress made %d nodes, want 0", what, made)
+		}
+		if got := a.vc.builds.rowText; got != texts {
+			t.Errorf("%s: progress formatted %d object rows, want 0", what, got-texts)
+		}
+		if got := a.taskList.Peek(); len(got) != 1 || got[0].BytesDone != task.BytesDone || got[0].Speed != task.Speed {
+			t.Errorf("%s: the task list holds %+v, want %d bytes at %v", what, got, task.BytesDone, task.Speed)
+		}
+	}
+	a.setTransfersOpen(true)
+	a.setTransTab(0)
+	step("the open panel", 30<<20)
+	h.mustHave(humanBytes(35 << 20))
+	a.setTransfersOpen(false)
+	step("the strip", 60<<20)
+	if a.trShown.Peek().up != 1 {
+		t.Errorf("the strip counts %d uploads, want 1", a.trShown.Peek().up)
+	}
 }

@@ -126,23 +126,6 @@ func (a *app) selectedFolders() []string {
 	return out
 }
 
-// shownFolders are the folder keys of the rows shown, in table order. The
-// slice is shared until the rows change: read it, do not change it.
-func (a *app) shownFolders() []string {
-	if c := &a.vc; c.shownOK && c.shownRows == a.rowsGen && c.shownN == len(a.rows) {
-		return c.shown
-	}
-	a.vc.builds.shown++
-	var out []string
-	for _, e := range a.rows {
-		if e.Folder {
-			out = append(out, e.Key)
-		}
-	}
-	a.vc.shown, a.vc.shownRows, a.vc.shownN, a.vc.shownOK = out, a.rowsGen, len(a.rows), true
-	return out
-}
-
 // anyIdle reports whether one of keys is not being sized.
 func (a *app) anyIdle(keys []string) bool {
 	for _, k := range keys {

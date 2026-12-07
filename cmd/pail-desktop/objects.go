@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -233,7 +234,7 @@ func (a *app) objects() {
 		switch {
 		case err != "" && len(rows) == 0:
 			return objectsModeError
-		case loading && a.rawNSig.Get() == 0:
+		case loading && a.rawSig.Get().n == 0:
 			return objectsModeLoading
 		case len(rows) == 0:
 			return objectsModeEmpty
@@ -892,4 +893,91 @@ func (a *app) markRows(cut, deleted *ui.Set[string]) {
 		}
 	}
 	deleted.Replace(keys...)
+}
+
+// clipIndex is the clipboard's keys as a set (inClip), for the slice it was
+// made from: the clipboard is written by clipboard.go, so the set is made
+// again when the slice is another.
+type clipIndex struct {
+	keys []string
+	set  map[string]struct{}
+}
+
+// inClip reports whether key is on the in-app clipboard. The set is made once
+// per clipboard so cut-row checks stay O(1).
+func (a *app) inClip(key string) bool {
+	keys := a.mg.clip.keys
+	c := &a.clipIdx
+	if len(keys) == 0 {
+		return false
+	}
+	if !sameSlice(keys, c.keys) {
+		a.vc.builds.clip++
+		set := make(map[string]struct{}, len(keys))
+		for _, k := range keys {
+			set[k] = struct{}{}
+		}
+		c.keys, c.set = keys, set
+	}
+	_, ok := c.set[key]
+	return ok
+}
+
+// rowText is what the cells of a row of the object table say.
+type rowText struct {
+	label string // the check box's, for assistive technology
+	size  string // "" for a folder, whose Size cell is its own (folderSizeCell)
+	typ   string
+	mod   string
+	class string
+}
+
+// rowTexts keeps the texts of the rows made: scrolling back to a row, or the
+// table making it again after a tier change, formats nothing. It is kept
+// for the rows (rowsGen) and the language it was made for, and bounded.
+type rowTexts struct {
+	by   map[string]rowText
+	rows uint64
+	lang string
+}
+
+// rowTextMax bounds the rows whose texts are kept: scrolling a long listing
+// formats each row as it comes into view, and the set starts over past this.
+const rowTextMax = 2048
+
+// syncRowTexts drops the texts kept when the rows or the language changed.
+func (a *app) syncRowTexts() {
+	c := &a.texts
+	lang := i18n.Locale()
+	if c.by != nil && c.rows == a.rowsGen && c.lang == lang && len(c.by) < rowTextMax {
+		return
+	}
+	if c.by == nil {
+		c.by = make(map[string]rowText, 64)
+	} else {
+		clear(c.by)
+	}
+	c.rows, c.lang = a.rowsGen, lang
+}
+
+// rowTexts returns the formatted cell texts for e, caching per row key until
+// the rows or language change.
+func (a *app) rowTexts(e *Entry) rowText {
+	a.syncRowTexts()
+	c := &a.texts
+	if t, ok := c.by[e.Key]; ok {
+		return t
+	}
+	a.vc.builds.rowText++
+	t := rowText{
+		label: locales.ObjectsSelectRow(e.Name),
+		typ:   typeLabel(*e),
+		mod:   folderDash(e, formatTime(e.Modified)),
+		class: folderDash(e, storageLabel(e.StorageClass)),
+	}
+	if !e.Folder {
+		t.size = humanBytes(e.Size)
+	}
+	c.by[e.Key] = t
+	return t
 }

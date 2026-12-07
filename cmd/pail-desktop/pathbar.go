@@ -101,7 +101,7 @@ func (a *app) pathBar() {
 					})
 				}
 			})
-			busySpinner(func() bool { return a.loadingSig.Get() && a.rawNSig.Get() > 0 }, 14, 6)
+			busySpinner(func() bool { return a.loadingSig.Get() && a.rawSig.Get().n > 0 }, 14, 6)
 		})
 		a.folderFilter()
 		a.flatToggle()
