@@ -216,7 +216,7 @@ func TestVersionCapErrorsNameTheirLimit(t *testing.T) {
 	endless := func(km, vm string) (core.VersionPage, error) {
 		return core.VersionPage{NextKeyMarker: km + "k", NextVersionMarker: vm + "v"}, nil
 	}
-	for limit, want := range map[int]string{versionPageCap: "200", deletedPageCap: "1000"} {
+	for limit, want := range map[int]string{versionPageCap: "200", deletedPageCap: "1,000"} {
 		err := walkVersions(endless, "", "", limit, func(core.VersionPage) bool { return false })
 		if !errors.Is(err, errVersionsCap) || !strings.Contains(err.Error(), want+" pages") {
 			t.Errorf("limit %d: err = %v, want the cap error naming %q pages", limit, err, want)
@@ -585,24 +585,28 @@ func TestSettingsReopenedDuringASaveShowsTheAcceptedValue(t *testing.T) {
 }
 
 func TestSettingsWriteErrorsAreRetainedForTheDrain(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it switches the language, which tests share (testLocale).
 	h := newHarness(t, "light")
-	if !h.a.drainSettings(time.Second) {
-		t.Fatal("an idle writer did not drain")
+	if err := h.a.flushWrites(time.Second); err != nil {
+		t.Fatalf("an idle writer did not drain: %v", err)
 	}
+	// A settings write and a language write fail: the drain reports both.
 	h.a.applySetting("conflict", func(st *core.Settings) { st.Conflict = "no-such-policy" }, nil)
-	if h.a.drainSettings(5 * time.Second) {
-		t.Fatal("a failed write was reported as drained")
-	}
-	if h.a.writer().failure() == nil {
-		t.Fatal("the failure was not retained")
+	h.a.langSave = func(string) error { return errors.New("disk full") }
+	h.a.setLanguage("zh-Hans")
+	err := h.a.flushWrites(5 * time.Second)
+	if err == nil || !strings.Contains(err.Error(), "saving conflict") || !strings.Contains(err.Error(), "disk full") {
+		t.Fatalf("the drain reported %v, want the settings and the language failures", err)
 	}
 	h.settle()
-	// A later save of the same setting that works clears it.
+	// Later writes that work make both good.
 	h.a.applySetting("conflict", func(st *core.Settings) { st.Conflict = core.ConflictSkip }, nil)
-	if !h.a.drainSettings(5 * time.Second) {
-		t.Fatalf("a good write after the failed one is still reported failed: %v", h.a.writer().failure())
+	h.a.langSave = func(string) error { return nil }
+	h.a.setLanguage("")
+	if err := h.a.flushWrites(5 * time.Second); err != nil {
+		t.Fatalf("good writes after the failed ones are still reported failed: %v", err)
 	}
+	h.settle()
 }
 
 // answerPick is pickRig.answer for a test that must know the answer itself was

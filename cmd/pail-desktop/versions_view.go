@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -24,10 +23,30 @@ const (
 )
 
 var (
-	errVersionsLoop = errors.New("the service repeated a page position of the versions list, so the list was stopped")
-	errVersionsCap  = errors.New("the versions list is too long to read")
+	errVersionsLoop = versionsErr{loop: true} // the service repeated a page position
+	errVersionsCap  = versionsErr{}           // the list was stopped at its cap, after any number of pages
 	errListingLoop  = errors.New("the service repeated a continuation token of the listing, so the listing was stopped")
 )
+
+// versionsErr is why a version list was stopped, said in the language the app
+// shows when it is told.
+type versionsErr struct {
+	loop  bool // the service repeated a page position
+	pages int  // otherwise: the list was stopped after this many pages
+}
+
+func (e versionsErr) Error() string {
+	if e.loop {
+		return locales.VersionsErrLoop()
+	}
+	return locales.VersionsErrCap(e.pages)
+}
+
+// Is matches the kind of stop: errVersionsCap is any list stopped at its cap.
+func (e versionsErr) Is(target error) bool {
+	t, ok := target.(versionsErr)
+	return ok && t.loop == e.loop
+}
 
 // versionsTarget is what the versions read asks: the one object that is chosen,
 // in the folder the table shows. The zero target (nothing chosen, several, a
@@ -177,7 +196,7 @@ func walkVersions(page func(km, vm string) (core.VersionPage, error), km, vm str
 		}
 		km, vm = next.key, next.version
 	}
-	return fmt.Errorf("%w: it was stopped after the first %d pages", errVersionsCap, limit)
+	return versionsErr{pages: limit}
 }
 
 // listKeyVersions pages through ListVersions for one key. The service lists a

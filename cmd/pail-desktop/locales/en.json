@@ -1297,6 +1297,8 @@
   "versionsDownloadChosen": "Download chosen versions",
   "versionsDownloadFailed": "Could not start the download: {error}",
   "versionsDownloadThis": "Download this version",
+  "versionsErrCap": "the versions list is too long to read: it was stopped after the first {n, plural, one {# page} other {# pages}}",
+  "versionsErrLoop": "the service repeated a page position of the versions list, so the list was stopped",
   "versionsLatest": "Latest",
   "versionsListDeletedWhat": "list the deleted items of this bucket",
   "versionsListWhat": "list the versions of this object",

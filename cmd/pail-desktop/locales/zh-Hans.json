@@ -1297,6 +1297,8 @@
   "versionsDownloadChosen": "下载所选版本",
   "versionsDownloadFailed": "无法开始下载：{error}",
   "versionsDownloadThis": "下载此版本",
+  "versionsErrCap": "版本列表太长，无法读取：读到前 {n, plural, other {# 页}}时已停止",
+  "versionsErrLoop": "服务重复返回了版本列表中的同一页位置，已停止列出",
   "versionsLatest": "最新",
   "versionsListDeletedWhat": "列出此存储桶中已删除的项",
   "versionsListWhat": "列出此对象的版本",

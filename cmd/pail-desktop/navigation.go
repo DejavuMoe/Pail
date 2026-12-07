@@ -47,7 +47,7 @@ func (a *app) openAccount(id string) {
 	a.deletedModeSig.Set(false)
 	a.accountSwitched()
 	a.clearListing()
-	a.bucketsGen++
+	a.stopBuckets()
 	a.setBucketsLoad(false)
 	if id != "" {
 		a.loadBuckets(true)
@@ -61,7 +61,7 @@ func (a *app) loadBuckets(openFirst bool) {
 	if id == "" {
 		return
 	}
-	a.bucketsGen++
+	a.stopBuckets()
 	gen := a.bucketsGen
 	a.bucketsFix = fixRetry
 	if a.account().SecretMissing { // nothing to connect with until the secret is entered
@@ -75,7 +75,9 @@ func (a *app) loadBuckets(openFirst bool) {
 	// same ones changes nothing on screen but the busy mark.
 	a.setBucketsLoad(true)
 	a.setBucketsErr("")
+	// Of the app's context: closing the app ends it too.
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	a.cancelBuckets = cancel
 	began, acct := time.Now(), a.account()
 	a.bg(func() func() {
 		defer cancel()
@@ -85,6 +87,7 @@ func (a *app) loadBuckets(openFirst bool) {
 			if gen != a.bucketsGen {
 				return
 			}
+			a.cancelBuckets = nil
 			a.setBucketsLoad(false)
 			op := opEntry{what: tookBuckets, ran: true, d: took, account: id, accountName: acct.Name}
 			if err != nil {
@@ -113,6 +116,16 @@ func (a *app) loadBuckets(openFirst bool) {
 			}
 		}
 	})
+}
+
+// stopBuckets drops the bucket list request on its way, as the account is
+// left or opened anew: the request is canceled and its answer not taken.
+func (a *app) stopBuckets() {
+	a.bucketsGen++
+	if a.cancelBuckets != nil {
+		a.cancelBuckets()
+		a.cancelBuckets = nil
+	}
 }
 
 func (a *app) clearListing() {

@@ -260,6 +260,7 @@ type appNav struct {
 	bucketsErrSig   *ui.Signal[string]
 	bucketsFix      bucketsFix // what the bucket list error offers (sidebar.go)
 	bucketsGen      int
+	cancelBuckets   context.CancelFunc // ends the bucket list request on its way (stopBuckets)
 	bucketFilterSig *ui.Signal[string]
 	filterEl        ui.Element             // sidebar bucket filter input
 	searchEl        ui.Element             // path bar search/filter input

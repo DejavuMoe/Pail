@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/DejavuMoe/Pail/internal/s3test"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -514,4 +517,44 @@ func TestAccountTestResultFollowsTheForm(t *testing.T) {
 	h.a.af.update(func(f *acctState) { f.endpoint = "http://elsewhere.invalid:9000" })
 	h.settle()
 	h.mustNotHave("Connected")
+}
+
+// The bucket list request on its way ends with what asked for it: the account
+// opened anew or left, and the app's context as the app closes. None of them
+// waits out the request's timeout.
+func TestBucketListRequestEndsWithItsAccount(t *testing.T) {
+	t.Parallel()
+	h := newRawHarness(t, "light", true)
+	h.settle()
+	started, ended := make(chan struct{}, 4), make(chan struct{}, 4)
+	h.env.Srv.Inject(func(r *http.Request) *s3test.Fault {
+		if !isListBuckets(r) {
+			return nil
+		}
+		started <- struct{}{}
+		<-r.Context().Done() // answers only once the app gives up on it
+		ended <- struct{}{}
+		return nil
+	})
+	wait := func(ch chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the bucket list request was not %s", what)
+		}
+	}
+	id := h.a.accountIDSig.Peek()
+	h.a.loadBuckets(false)
+	wait(started, "sent")
+	h.a.reloadAccount() // its settings changed: it is opened anew
+	wait(ended, "canceled as the account was opened anew")
+	wait(started, "sent again")
+	h.a.selectAccount("")
+	wait(ended, "canceled as the account was left")
+	h.a.selectAccount(id)
+	wait(started, "sent for the account chosen again")
+	h.a.stop() // what close does first
+	wait(ended, "canceled as the app closed")
+	h.env.Srv.Inject(nil)
 }
