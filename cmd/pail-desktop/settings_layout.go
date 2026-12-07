@@ -57,7 +57,8 @@ type settingsRail struct {
 	pinY   float32
 	pinSet bool
 	// want is a section to go to once the page is laid out (openUpdates).
-	want string
+	want    string
+	wantSig *ui.Signal[int]
 	// tops is where each section starts in the content, measured from the
 	// mounted section elements (els) relative to pageEl. It says where the page
 	// scrolls to and which row the rail marks; nothing is laid out from it.
@@ -76,7 +77,25 @@ func (n *settingsRail) scrollState() *ui.ScrollState {
 }
 
 func (n *settingsRail) pinSignal() *ui.Signal[string] {
-	return ensureSig(&n.pinSig, n.pin)
+	if n.pinSig == nil {
+		n.pinSig = ui.NewSignal(n.pin)
+	}
+	return n.pinSig
+}
+
+// wantSignal wakes the page when a section is asked for (ask).
+func (n *settingsRail) wantSignal() *ui.Signal[int] {
+	if n.wantSig == nil {
+		n.wantSig = ui.NewSignal(0)
+	}
+	return n.wantSig
+}
+
+// ask has the page go to section id once it is laid out; a page that is up
+// hears it at once, one made later finds want when it is built.
+func (n *settingsRail) ask(id string) {
+	n.want = id
+	n.wantSignal().Update(func(v int) int { return v + 1 })
 }
 
 // measure updates tops from the laid-out bounds of the mounted section columns.

@@ -1,23 +1,26 @@
 package main
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	core "github.com/DejavuMoe/Pail/internal/app"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) dialogs() {
+	act := a.watchActionDialogs()
 	a.mgFrame()
-	a.deleteDialog()
-	a.folderDialog()
+	a.deleteDialog(act.del)
+	a.folderDialog(act.folder)
 	a.accountDialog()
 	a.linkDialogs()   // over the account form, whose "Fill in from a setup link…" opens the paste dialog
 	a.bucketDialogs() // under the confirmation, which a bucket dialog can open
 	a.objOpsDialogs()
-	a.confirmDialog()
+	a.confirmDialog(act.confirm)
 	a.syncDiscardDialog()
 	a.vaultDialogs() // so the unlock dialog is above whatever asked for it
 	a.keysDialog()
@@ -137,72 +140,153 @@ func fieldRowC(label, value string, monospace, danger bool) {
 	})
 }
 
+// The delete, new folder and confirm dialogs show state that actions.go keeps
+// in plain fields (a.del, a.folderDlg, a.confirm) and refreshes through
+// notifyDlg. watchActionDialogs reads that state into stores of their own, in
+// one watch on the revision, and writes a store only when its snapshot
+// differs; the views read the stores. The watch is the one tracked read of
+// the revision left in this file: it goes when actions.go has stores.
+
+// delView is what the delete dialog shows of a.del.
+type delView struct {
+	keys  []string
+	loc   Scope
+	acct  string
+	state int
+	est   core.Estimate
+	err   string
+}
+
+// folderView is what the new folder dialog shows of a.folderDlg.
+type folderView struct {
+	name string
+	err  string
+	busy bool
+}
+
+// confirmView is what the confirm dialog shows of a.confirm.
+type confirmView struct {
+	title      string
+	rows       []KV
+	message    string
+	action     string
+	danger     bool
+	dangerRows []string
+}
+
+// actionDialogs are the stores of the three dialogs.
+type actionDialogs struct {
+	del     *ui.Store[delView]
+	folder  *ui.Store[folderView]
+	confirm *ui.Store[confirmView]
+}
+
+// snapshots reads the plain state.
+func (a *app) snapshotDelete() delView {
+	d := &a.del
+	return delView{keys: d.keys, loc: d.loc, acct: a.account().Name, state: d.state, est: d.est, err: d.err}
+}
+
+func (a *app) snapshotFolder() folderView {
+	return folderView{name: a.folderDlg.name, err: a.folderDlg.err, busy: a.folderDlg.busy}
+}
+
+func (a *app) snapshotConfirm() confirmView {
+	c := &a.confirm
+	return confirmView{title: c.title, rows: c.rows, message: c.message, action: c.action, danger: c.danger, dangerRows: c.dangerRows}
+}
+
+// setIfChanged writes v into st when it differs from what st holds.
+func setIfChanged[T any](st *ui.Store[T], v T) {
+	if !reflect.DeepEqual(st.Peek(), v) {
+		st.Set(v)
+	}
+}
+
+func (a *app) watchActionDialogs() actionDialogs {
+	m := actionDialogs{
+		del:     ui.NewStore(a.snapshotDelete()),
+		folder:  ui.NewStore(a.snapshotFolder()),
+		confirm: ui.NewStore(a.snapshotConfirm()),
+	}
+	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+		setIfChanged(m.del, a.snapshotDelete())
+		setIfChanged(m.folder, a.snapshotFolder())
+		setIfChanged(m.confirm, a.snapshotConfirm())
+	})
+	return m
+}
+
 // deleteDialog confirms deleting the selection: scope grid, key list,
 // summary line and a Danger button.
-func (a *app) deleteDialog() {
-	d := &a.del
+func (a *app) deleteDialog(st *ui.Store[delView]) {
+	count := st.Select(func(v *delView) int { return len(v.keys) })
+	counting := st.Select(func(v *delView) bool { return v.state == delCounting })
 	dialog(a.delOpenSig, func() string {
-		a.dlgRev.Get()
-		return locales.DialogsDeleteTitle(locales.CommonItems(len(d.keys)))
+		return locales.DialogsDeleteTitle(locales.CommonItems(count.Get()))
 	}, func() {
 		ui.Dynamic(func() {
-			a.dlgRev.Get()
+			v := st.Get()
 			ui.Column().Style(s.Gap(8)).Children(func() {
-				fieldRow(locales.CommonAccount(), a.account().Name, false)
-				fieldRow(locales.CommonBucket(), d.loc.Bucket, false)
-				prefix := d.loc.Prefix
+				fieldRow(locales.CommonAccount(), v.acct, false)
+				fieldRow(locales.CommonBucket(), v.loc.Bucket, false)
+				prefix := v.loc.Prefix
 				if prefix == "" {
 					prefix = locales.DialogsBucketRoot()
 				}
-				fieldRow(locales.CommonPrefix(), prefix, d.loc.Prefix != "")
+				fieldRow(locales.CommonPrefix(), prefix, v.loc.Prefix != "")
 			})
 			well(ui.Column().Style(s.Gap(2), s.Padding(8, 10))).Children(func() {
-				for i, key := range d.keys {
+				for i, key := range v.keys {
 					if i == 5 {
-						ui.Text(locales.DialogsMore(groupInt(len(d.keys) - 5))).Style(secondaryText)
+						ui.Text(locales.DialogsMore(groupInt(len(v.keys) - 5))).Style(secondaryText)
 						break
 					}
 					mono(tipIfCut(ui.Text(key).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true)).TruncateStart(), key))
 				}
 			})
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				countLine(d.state == delCounting, d.summary())
-				if d.state == delFailed {
-					mutedText(d.err)
+				countLine(v.state == delCounting, (&deleteState{state: v.state, est: v.est}).summary())
+				if v.state == delFailed {
+					mutedText(v.err)
 				}
 				mutedText(locales.CommonUndoneWarning())
 			})
 		})
 	}, func() {
 		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			confirmButtons(dangerButton, locales.DialogsDeleteButton(locales.CommonItems(len(d.keys))), d.state == delCounting, a.closeDelete, a.confirmDelete)
+			confirmButtons(dangerButton, locales.DialogsDeleteButton(locales.CommonItems(count.Get())), counting.Get, a.closeDelete, a.confirmDelete)
 		})
 	})
 }
 
 // folderDialog creates a folder with inline validation.
-func (a *app) folderDialog() {
+func (a *app) folderDialog(st *ui.Store[folderView]) {
+	invalid := st.Select(func(v *folderView) bool {
+		return strings.TrimSpace(v.name) == "" || a.folderError(strings.TrimSpace(v.name)) != "" || v.busy
+	})
 	dialog(a.newFolderSig, func() string {
 		return locales.DialogsNewFolder()
 	}, func() {
-		nameSig := ui.NewSignal(a.folderDlg.name)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			nameSig.Set(a.folderDlg.name)
+		nameSig := ui.NewSignal(st.Peek().name)
+		ui.Watch(func() string { return st.Get().name }, func(v, _ string) {
+			if nameSig.Peek() != v {
+				nameSig.Set(v)
+			}
 		})
 		ui.Dynamic(func() {
 			sc := a.scopeSig.Get()
 			fieldRow(locales.DialogsIn(), sc.Bucket+"/"+sc.Prefix, true)
 		})
 		errText := func() string {
-			a.dlgRev.Get()
+			v := st.Get()
 			name := strings.TrimSpace(nameSig.Get())
 			if name != "" {
 				if e := a.folderError(name); e != "" {
 					return e
 				}
 			}
-			return a.folderDlg.err
+			return v.err
 		}
 		ui.Column().Style(s.Gap(4)).Children(func() {
 			in := inputBox(nameSig, locales.DialogsFolderName(), locales.DialogsFolderName(), inputOpts{
@@ -212,7 +296,7 @@ func (a *app) folderDialog() {
 			in.OnChange(func() {
 				a.folderDlg.name = nameSig.Peek()
 				a.folderDlg.err = ""
-				a.notifyDlg()
+				st.Update(func(v *folderView) { v.name, v.err = a.folderDlg.name, "" })
 			})
 			in.OnSubmit(func() {
 				a.confirmNewFolder()
@@ -220,46 +304,37 @@ func (a *app) folderDialog() {
 			ui.Text(errText).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger), s.Height(16))
 		})
 	}, func() {
-		inLanguage(func() {
-			confirmButtons(primaryButton, locales.CommonCreate(), func() bool {
-				a.dlgRev.Get()
-				name := strings.TrimSpace(a.folderDlg.name)
-				return a.folderError(name) != "" || a.folderDlg.busy
-			}, a.closeNewFolder, a.confirmNewFolder)
-		})
+		confirmButtons(primaryButton, locales.CommonCreate(), invalid.Get, a.closeNewFolder, a.confirmNewFolder)
 	})
 }
 
 // confirmDialog is the generic confirmation: scope grid, a message and a
 // Danger (or primary) button.
-func (a *app) confirmDialog() {
-	cf := &a.confirm
-	dialog(a.confirmOpenSig, func() string {
-		a.dlgRev.Get()
-		return cf.title
-	}, func() {
+func (a *app) confirmDialog(st *ui.Store[confirmView]) {
+	title := st.Select(func(v *confirmView) string { return v.title })
+	dialog(a.confirmOpenSig, title.Get, func() {
 		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			if len(cf.rows) > 0 {
+			v := st.Get()
+			if len(v.rows) > 0 {
 				ui.Column().Style(s.Gap(8)).Children(func() {
-					for _, r := range cf.rows {
-						fieldRowC(r.Key, r.Value, false, slices.Contains(cf.dangerRows, r.Key))
+					for _, r := range v.rows {
+						fieldRowC(r.Key, r.Value, false, slices.Contains(v.dangerRows, r.Key))
 					}
 				})
 			}
-			if cf.message != "" {
-				ui.Text(cf.message).Style(secondaryText)
+			if v.message != "" {
+				ui.Text(v.message).Style(secondaryText)
 			}
 		})
 	}, func() {
 		ui.Dynamic(func() {
-			a.dlgRev.Get()
+			v := st.Get()
 			solid := primaryButton
-			if cf.danger {
+			if v.danger {
 				solid = dangerButton
 			}
-			confirmButtons(solid, cf.action, false, func() { a.setConfirmOpen(false) }, func() {
-				run := cf.run
+			confirmButtons(solid, v.action, false, func() { a.setConfirmOpen(false) }, func() {
+				run := a.confirm.run
 				a.setConfirmOpen(false)
 				if run != nil {
 					run()

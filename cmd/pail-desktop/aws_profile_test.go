@@ -21,16 +21,16 @@ func TestAccountDialogAWSProfilePickerAndRegion(t *testing.T) {
 	}
 	h.a.openAccountForm(false)
 	h.settle()
-	if h.a.af.region != "us-east-1" {
-		t.Fatalf("new static account region = %q, want us-east-1", h.a.af.region)
+	if h.a.af.now().region != "us-east-1" {
+		t.Fatalf("new static account region = %q, want us-east-1", h.a.af.now().region)
 	}
 
 	// Switching to AWS profile clears the untouched default region so the
 	// profile's own region takes effect.
 	h.mustClick("Access keys")
 	h.mustClick("AWS profile")
-	if h.a.af.region != "" {
-		t.Fatalf("switching to AWS profile kept default region %q", h.a.af.region)
+	if h.a.af.now().region != "" {
+		t.Fatalf("switching to AWS profile kept default region %q", h.a.af.now().region)
 	}
 	h.mustHave("Profile", "Choose…")
 
@@ -38,16 +38,16 @@ func TestAccountDialogAWSProfilePickerAndRegion(t *testing.T) {
 	h.mustClick("Choose…")
 	h.mustHave("work", "aws login · ap-northeast-1", "Other…")
 	h.mustClick("work")
-	if h.a.af.profile != "work" {
-		t.Fatalf("profile = %q, want work", h.a.af.profile)
+	if h.a.af.now().profile != "work" {
+		t.Fatalf("profile = %q, want work", h.a.af.now().profile)
 	}
-	if r := h.a.af.selectedProfileRegion(); r != "ap-northeast-1" {
+	if r := h.a.af.now().selectedProfileRegion(); r != "ap-northeast-1" {
 		t.Fatalf("selectedProfileRegion = %q, want ap-northeast-1", r)
 	}
 
 	// Save the AWS profile account and verify the sidebar shows the profile name
 	// when no explicit region was saved.
-	h.a.af.name = "Work AWS"
+	h.a.af.update(func(f *acctState) { f.name = "Work AWS" })
 	h.mustClick("Save")
 	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
 	got := h.env.Svc.Accounts()[1]
@@ -73,11 +73,11 @@ func TestAccountDialogAWSProfileCustomAndEdit(t *testing.T) {
 	h.mustClick("AWS profile")
 	h.mustClick("Choose…")
 	h.mustClick("Other…")
-	if h.a.af.profilePick != customProfile {
-		t.Fatalf("profilePick = %q, want %q", h.a.af.profilePick, customProfile)
+	if h.a.af.now().profilePick != customProfile {
+		t.Fatalf("profilePick = %q, want %q", h.a.af.now().profilePick, customProfile)
 	}
-	h.a.af.name = "Custom AWS"
-	h.a.af.profile = "custom-prof"
+	h.a.af.update(func(f *acctState) { f.name = "Custom AWS" })
+	h.a.af.update(func(f *acctState) { f.profile = "custom-prof" })
 	h.mustClick("Save")
 	h.waitFor("saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
 
@@ -85,8 +85,8 @@ func TestAccountDialogAWSProfileCustomAndEdit(t *testing.T) {
 	// Other… and keeps the saved profile name.
 	h.a.openAccountForm(true)
 	h.settle()
-	if h.a.af.profilePick != customProfile || h.a.af.profile != "custom-prof" {
-		t.Fatalf("edit custom profile: pick=%q profile=%q", h.a.af.profilePick, h.a.af.profile)
+	if h.a.af.now().profilePick != customProfile || h.a.af.now().profile != "custom-prof" {
+		t.Fatalf("edit custom profile: pick=%q profile=%q", h.a.af.now().profilePick, h.a.af.now().profile)
 	}
 }
 
@@ -104,10 +104,10 @@ func TestAccountDialogRegionPlaceholderFollowsEnvironment(t *testing.T) {
 	h.settle()
 	h.mustClick("Access keys")
 	h.mustClick("Default chain")
-	if h.a.af.region != "" {
-		t.Fatalf("switching to the default chain kept default region %q", h.a.af.region)
+	if h.a.af.now().region != "" {
+		t.Fatalf("switching to the default chain kept default region %q", h.a.af.now().region)
 	}
-	if r := h.a.af.selectedProfileRegion(); r != "ap-northeast-1" {
+	if r := h.a.af.now().selectedProfileRegion(); r != "ap-northeast-1" {
 		t.Fatalf("default chain with AWS_PROFILE=work: region = %q, want ap-northeast-1", r)
 	}
 
@@ -116,14 +116,14 @@ func TestAccountDialogRegionPlaceholderFollowsEnvironment(t *testing.T) {
 	h.settle()
 	h.mustClick("Access keys")
 	h.mustClick("Default chain")
-	if r := h.a.af.selectedProfileRegion(); r != "eu-central-1" {
+	if r := h.a.af.now().selectedProfileRegion(); r != "eu-central-1" {
 		t.Fatalf("default chain with AWS_REGION: region = %q, want eu-central-1", r)
 	}
 	h.mustClick("Default chain")
 	h.mustClick("AWS profile")
 	h.mustClick("Choose…")
 	h.mustClick("default")
-	if r := h.a.af.selectedProfileRegion(); r != "eu-central-1" {
+	if r := h.a.af.now().selectedProfileRegion(); r != "eu-central-1" {
 		t.Fatalf("profile with AWS_REGION: region = %q, want eu-central-1", r)
 	}
 }
