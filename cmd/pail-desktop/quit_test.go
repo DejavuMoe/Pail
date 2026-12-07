@@ -76,3 +76,72 @@ func TestDrainReportsATimeoutAndAnotherWritersFailure(t *testing.T) {
 	h.a.setLanguage("")
 	h.settle()
 }
+
+// Once a quit is accepted no update may begin to replace files, even while the
+// shutdown's writes are still being flushed.
+func TestQuitAcceptedRefusesAnUpdateWhileWritesFlush(t *testing.T) {
+	// Not parallel: it switches the language, which tests share (testLocale).
+	h := newHarness(t, "light")
+	hold := make(chan struct{})
+	h.a.langSave = func(string) error { <-hold; return nil }
+	h.a.setLanguage("zh-Hans")
+
+	flushed := make(chan error, 1)
+	h.a.quitAccepted()
+	go func() { flushed <- h.a.flushWrites(5 * time.Second) }()
+	select {
+	case <-flushed:
+		t.Fatal("flushWrites returned while the language write was held")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if leave, ok := h.a.upd.fence.Enter(); ok {
+		leave()
+		t.Error("an update began to replace files after the quit was accepted")
+	}
+	close(hold)
+	if err := <-flushed; err != nil {
+		t.Errorf("flushWrites: %v", err)
+	}
+	h.a.langSave = func(string) error { return nil }
+	h.a.setLanguage("")
+	h.settle()
+}
+
+// The last hook joins an update swap that had begun before returning, and may
+// be called again (main calls it too) without waiting a second time.
+func TestQuitEndedJoinsACommittedSwap(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	leave, ok := h.a.upd.fence.Enter()
+	if !ok {
+		t.Fatal("the fence refused a swap before any quit")
+	}
+	h.a.quitAccepted()
+
+	returned := make(chan struct{})
+	go func() {
+		h.a.quitEnded()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+		t.Fatal("quitEnded returned while a swap was still replacing files")
+	case <-time.After(50 * time.Millisecond):
+	}
+	leave()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("quitEnded did not return after the swap ended")
+	}
+	done := make(chan struct{})
+	go func() { h.a.quitEnded(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a second quitEnded blocked")
+	}
+	if _, ok := h.a.upd.fence.Enter(); ok {
+		t.Error("a swap began after the quit ended")
+	}
+}

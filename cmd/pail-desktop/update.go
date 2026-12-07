@@ -428,3 +428,15 @@ func (a *app) updateStatusRow(u updState, last time.Time) {
 
 // update edits where the update stands.
 func (u *updateUI) update(fn func(*updState)) { u.st().Update(fn) }
+
+// quitAccepted is the moment a quit can no longer be canceled (OnWillQuit):
+// no update begins to replace the files of the installation from here on, so
+// none starts while the settings are still being written.
+func (a *app) quitAccepted() { a.upd.fence.Refuse() }
+
+// quitEnded runs as the app stops (OnQuit, the last hook of every way out): an
+// update that has begun to replace the files places them or puts the old ones
+// back before the process may exit, past the quit's deadline if it must, since
+// an exit between two of its renames would leave an installation that cannot
+// start. It may be called again.
+func (a *app) quitEnded() { a.upd.fence.Close() }

@@ -240,6 +240,12 @@ func main() {
 		// app's Quit, ⌘Q, logging out) closes it for real (window.go).
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.quitting = true })
 		mygo.App.OnQuitCanceled(func() { w.quitting = false })
+		// Once the quit is accepted no update may begin to replace files, and
+		// the one that has finishes before the process can end: OnQuit is the
+		// last hook of every exit, a session ending and mygo's forced stop
+		// included, which never reach the code after Run.
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.quitAccepted() })
+		mygo.App.OnQuit(a.quitEnded)
 		mygo.App.OnWindowAllClosed(w.allClosed)
 		// The Dock icon (macOS) and a second launch bring the window back.
 		mygo.App.OnActivate(func(visible bool) {
@@ -270,11 +276,9 @@ func main() {
 		log.Printf("save settings: %v", err)
 	}
 	a.close() // cancels an update still downloading or unpacking
-	// An update that has begun to replace the files of the installation
-	// places them or puts the old ones back before the process exits, past
-	// the deadline if it must: an exit between two of its renames would leave
-	// an installation that cannot start. One that has not begun never will.
-	a.upd.fence.Close()
+	// OnQuit already joined an update swap; this covers a Run that returned
+	// without a quit (it failed to start). Closing again is harmless.
+	a.quitEnded()
 	if !finishWithin(time.Until(end), func() {
 		if stopDemo != nil {
 			stopDemo() // stops the service, the server and removes the temp dir
