@@ -202,10 +202,6 @@ func (a *app) mgFrame() {
 	})
 }
 
-func dlgOpenSig(open bool, sig **ui.Signal[bool]) *ui.Signal[bool] {
-	return ensureSig(sig, open)
-}
-
 func dlgIsOpen(open bool, sig *ui.Signal[bool]) bool {
 	return open || (sig != nil && sig.Peek())
 }
