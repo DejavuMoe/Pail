@@ -600,7 +600,7 @@ func TestSignedURLVersionIDIsPrefilledFromTheVersionsTab(t *testing.T) {
 	h.openVersioned()
 	h.mustClick("notes.txt")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
 	vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
 	if len(vs) != 3 {
 		t.Fatalf("seed has %d versions", len(vs))
@@ -922,8 +922,8 @@ func TestN1RenameKeepsOtherSelectionAndDraft(t *testing.T) {
 	if k, one := h.a.soleSelected(); !one || k != "README.txt" {
 		t.Errorf("selection moved to %q", k)
 	}
-	if h.a.headKey != "README.txt" || !p.hdrSet(hdrCacheControl) || !p.dirty() {
-		t.Fatalf("README.txt's draft lost: headKey=%q %+v", h.a.headKey, p.data().hdr)
+	if h.a.headNow().key != "README.txt" || !p.hdrSet(hdrCacheControl) || !p.dirty() {
+		t.Fatalf("README.txt's draft lost: headKey=%q %+v", h.a.headNow().key, p.data().hdr)
 	}
 }
 
@@ -938,5 +938,5 @@ func TestN1RenameSelectsTheNewName(t *testing.T) {
 	h.waitToast("Renamed to manifest-2.json")
 	h.waitFollows()
 	h.waitFor("new name chosen", func() bool { k, one := h.a.soleSelected(); return one && k == "manifest-2.json" })
-	h.waitFor("its details", func() bool { return h.a.headKey == "manifest-2.json" && h.a.headState == loadReady })
+	h.waitFor("its details", func() bool { return h.a.mg.head.s().Peek().of("manifest-2.json") })
 }

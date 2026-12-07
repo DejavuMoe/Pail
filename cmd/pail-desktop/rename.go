@@ -117,9 +117,6 @@ func (a *app) commitRename(fromEnter bool) {
 					}
 					a.selectAfter = sel
 				}
-				if a.headShows(loc, false, key) {
-					a.headKey = "" // the object has another name now
-				}
 				a.reloadSame(loc)
 				a.toast(locales.RenameDone(name))
 			})

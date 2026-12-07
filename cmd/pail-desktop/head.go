@@ -28,13 +28,17 @@ type headTarget struct {
 	key   string
 }
 
-// headView is what the inspector shows of the details read: how far it has got,
-// and the answer for the object it was asked for.
+// headView is what the inspector shows of the details read: the details that
+// landed, for the object they were asked for, or that the read failed with
+// none to keep (err). Until either, the details are on their way.
 type headView struct {
-	phase loadPhase
-	d     objDetails
-	err   string
+	d      objDetails
+	failed bool
+	err    string
 }
+
+// of reports whether v holds the details of key.
+func (v headView) of(key string) bool { return key != "" && v.d.key == key }
 
 // headState is the details read of the inspector that is mounted. The read,
 // like the inspector, goes when the pane is closed or a tool hides it, and
@@ -99,30 +103,12 @@ func (a *app) mountHead() {
 	// The forms are built for the object the moment it is chosen, and take its
 	// details as they land.
 	ui.Watch(a.headSource, func(t, _ headTarget) {
-		phase := loadNone
-		if t.key != "" {
-			phase = loadBusy
-		}
-		st.Update(func(v *headView) { *v = headView{phase: phase} })
-		a.headCompat(t, phase, objDetails{}, "")
+		st.Update(func(v *headView) { *v = headView{} })
 		a.headRetarget(t)
 	})
 	ui.WatchFunc(func() landed[objDetails] { return r.x.Get() }, func(l, _ landed[objDetails]) {
 		a.headLanded(l.val, l.err)
 	}, func(x, y landed[objDetails]) bool { return x.n == y.n })
-}
-
-// headCompat keeps the plain fields the view-less parts of the app read
-// (a.head, a.headKey, a.headState: the idle test, the pathbar) as the read
-// leaves them. Wave 3 deletes them.
-func (a *app) headCompat(t headTarget, phase loadPhase, d objDetails, err string) {
-	a.headKey, a.headState, a.headErr = t.key, phase, err
-	if phase == loadReady {
-		a.head = d.info
-		a.headGen++
-	} else if t.key == "" {
-		a.head = core.ObjectInfo{}
-	}
 }
 
 // headRetarget starts the forms over for the object now chosen, so that none
@@ -144,8 +130,7 @@ func (a *app) headLanded(d objDetails, err error) {
 		// (refreshHead), and tells of a failure only when there were none.
 		p := a.mg.head.last
 		if p == nil || p.scope != t.scope || p.key != t.key {
-			a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadFailed, err: humanError(err)} })
-			a.headCompat(t, loadFailed, objDetails{}, humanError(err))
+			a.mg.head.s().Update(func(v *headView) { *v = headView{failed: true, err: humanError(err)} })
 			return
 		}
 		d = *p
@@ -154,8 +139,7 @@ func (a *app) headLanded(d objDetails, err error) {
 		return
 	}
 	a.mg.head.last = &d
-	a.mg.head.s().Update(func(v *headView) { *v = headView{phase: loadReady, d: d} })
-	a.headCompat(t, loadReady, d, "")
+	a.mg.head.s().Update(func(v *headView) { *v = headView{d: d} })
 	a.mg.props.fromHead(a, d)
 	a.mg.tags.fromHead(d)
 }
@@ -166,7 +150,7 @@ func (a *app) headRetry() {
 	if !h.live || a.headNow().key == "" {
 		return
 	}
-	h.s().Update(func(v *headView) { *v = headView{phase: loadBusy} })
+	h.s().Update(func(v *headView) { *v = headView{} })
 	h.read.refresh()
 }
 
@@ -178,10 +162,6 @@ func (a *app) resetHead() {
 	a.mg.acl.reset()
 	a.mg.vers.reset()
 }
-
-// ensureHead is what the shell asks when the choice moves. The details are read
-// by the inspector's own read (mountHead), as its key changes.
-func (a *app) ensureHead() {}
 
 // headTouched is told that an operation in loc has ended which may have
 // changed keys (and what lies under the folder keys among them; all: the whole

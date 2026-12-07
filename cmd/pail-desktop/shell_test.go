@@ -204,7 +204,7 @@ func (h *harness) settle() {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	h.t.Fatalf("UI never settled; loading=%v bucketsLoad=%v head=%d busyOps=%d", h.a.loadingSig.Peek(), h.a.bucketsLoadSig.Peek(), h.a.headState, h.a.busyOps.Load())
+	h.t.Fatalf("UI never settled; loading=%v bucketsLoad=%v busyOps=%d", h.a.loadingSig.Peek(), h.a.bucketsLoadSig.Peek(), h.a.busyOps.Load())
 }
 
 // playOut lets the animations in flight come to rest: the tester's clock stands
@@ -618,7 +618,7 @@ func TestListErrorShowsRetry(t *testing.T) {
 
 // idle reports whether no background request is in flight.
 func (a *app) idle() bool {
-	return !a.bucketsLoadSig.Peek() && !a.loadingSig.Peek() && a.headState != loadBusy &&
+	return !a.bucketsLoadSig.Peek() && !a.loadingSig.Peek() &&
 		(!a.delOpenSig.Peek() || a.del.st.Peek().state != delCounting) && !a.af.busy() && !a.folderDlg.st.Peek().busy && a.busyOps.Load() == 0 && !a.vu.busyNow()
 }
 

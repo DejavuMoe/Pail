@@ -317,9 +317,9 @@ func (a *app) objectTabs(key string, inspTab int) {
 	}
 	kind := view.Select(func(v *headView) headTabKind {
 		switch {
-		case v.phase == loadFailed:
+		case v.failed:
 			return headTabFailed
-		case v.phase == loadReady && v.d.key == key:
+		case v.of(key):
 			return headTabReady
 		}
 		return headTabLoading
@@ -364,7 +364,7 @@ func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
 	view := a.mg.head.s()
 	pick := func(fn func(i *core.ObjectInfo) string) *ui.Memo[string] {
 		return view.Select(func(v *headView) string {
-			if v.phase != loadReady || v.d.key != key {
+			if !v.of(key) {
 				return ""
 			}
 			return fn(&v.d.info)
@@ -411,7 +411,7 @@ func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
 		}
 		return i.LockMode + "\x00" + formatTime(i.RetainUntil)
 	})
-	hold := view.Select(func(v *headView) bool { return v.phase == loadReady && v.d.key == key && v.d.info.LegalHold })
+	hold := view.Select(func(v *headView) bool { return v.of(key) && v.d.info.LegalHold })
 	readOnly := pick(func(i *core.ObjectInfo) string { return i.ReadOnlyReason })
 	versionID := pick(func(i *core.ObjectInfo) string {
 		if i.VersionID == "null" {
@@ -461,7 +461,7 @@ func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
 
 // headReadyIn reports, tracked, whether the details of key are in view.
 func (a *app) headReadyIn(view *ui.Store[headView], key string) bool {
-	return view.Select(func(v *headView) bool { return v.phase == loadReady && v.d.key == key }).Get()
+	return view.Select(func(v *headView) bool { return v.of(key) }).Get()
 }
 
 // inspectorLabel is a property label: 12px, weight 500, TextMuted (not

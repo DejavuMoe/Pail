@@ -221,8 +221,8 @@ func TestVersioningCacheRejectsStaleRead(t *testing.T) {
 	if st, ok := h.a.versioningOf(acct, demoVersioned); !ok || st != "Enabled" {
 		t.Fatalf("a read dropped before it ended changed the cache: %q known=%v", st, ok)
 	}
-	if got := h.a.mg.verSig().Peek().m[verKey(acct, demoVersioned)].state; got != loadReady {
-		t.Fatalf("state %v after the stale read, want ready", got)
+	if got := h.a.mg.verSig().Peek().m[verKey(acct, demoVersioned)]; !got.ready {
+		t.Fatalf("%+v after the stale read, want ready", got)
 	}
 }
 
@@ -244,8 +244,8 @@ func TestVersioningCacheRetriesAfterTransientFailure(t *testing.T) {
 	if _, ok := h.a.versioningOf(acct, demoVersioned); ok {
 		t.Fatal("a failed read is known")
 	}
-	if got := h.a.mg.verSig().Peek().m[verKey(acct, demoVersioned)].state; got != loadFailed {
-		t.Fatalf("state %v after the failure, want failed", got)
+	if got := h.a.mg.verSig().Peek().m[verKey(acct, demoVersioned)]; !got.failed {
+		t.Fatalf("%+v after the failure, want failed", got)
 	}
 	h.a.ensureVersioning(acct, demoVersioned)
 	h.settle()

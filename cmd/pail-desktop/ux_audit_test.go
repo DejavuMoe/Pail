@@ -85,7 +85,7 @@ func bucketSettingsCase(section string) auditCase {
 				}
 			}
 			h.settle()
-			h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady || s.state == loadFailed })
+			h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.ready || s.failed })
 			h.settle()
 		},
 		footer: []string{"Close"},

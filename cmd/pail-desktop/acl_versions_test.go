@@ -51,7 +51,7 @@ func TestCannedACLPublicNeedsConfirmation(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("manifest.json")
 	h.mustClick("Permissions")
-	h.waitFor("acl loaded", func() bool { return h.a.mg.acl.state == loadReady })
+	h.waitFor("acl loaded", func() bool { return h.a.mg.acl.data().ready })
 	h.mustHave("Owner", "Full control", "Private", "Canned ACL")
 	h.snap("permissions-light")
 
@@ -63,8 +63,8 @@ func TestCannedACLPublicNeedsConfirmation(t *testing.T) {
 	if hasGroupGrant(h.aclOf(bkt, "manifest.json"), groupAllUsers, "READ") {
 		t.Fatal("made public without confirming")
 	}
-	if h.a.mg.acl.canned != "private" {
-		t.Errorf("the select shows %q while waiting for the answer", h.a.mg.acl.canned)
+	if h.a.mg.acl.data().canned != "private" {
+		t.Errorf("the select shows %q while waiting for the answer", h.a.mg.acl.data().canned)
 	}
 	h.mustClick("Cancel")
 	if hasGroupGrant(h.aclOf(bkt, "manifest.json"), groupAllUsers, "READ") {
@@ -92,7 +92,7 @@ func TestACLUnsupportedShowsEmptyState(t *testing.T) {
 	h.env.Srv.SetUnsupported("acl")
 	h.mustClick("manifest.json")
 	h.mustClick("Permissions")
-	h.waitFor("acl answered", func() bool { return h.a.mg.acl.state == loadFailed })
+	h.waitFor("acl answered", func() bool { return h.a.mg.acl.data().failed })
 	h.mustHave("ACLs are disabled for this bucket")
 	h.mustNotHave("Canned ACL")
 	h.snap("permissions-disabled-light")
@@ -106,13 +106,13 @@ func TestVersionsTabListsAndRestores(t *testing.T) {
 	h.openVersioned()
 	h.mustClick("notes.txt")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
 	vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
-	if len(h.a.mg.vers.rows) != 3 || len(vs) != 3 {
-		t.Fatalf("rows %d, server %d", len(h.a.mg.vers.rows), len(vs))
+	if len(h.a.mg.vers.data().rows) != 3 || len(vs) != 3 {
+		t.Fatalf("rows %d, server %d", len(h.a.mg.vers.data().rows), len(vs))
 	}
-	if !h.a.mg.vers.rows[0].Latest || h.a.mg.vers.rows[0].VersionID != vs[0].VersionID {
-		t.Fatalf("the latest version is not first: %+v", h.a.mg.vers.rows)
+	if !h.a.mg.vers.data().rows[0].Latest || h.a.mg.vers.data().rows[0].VersionID != vs[0].VersionID {
+		t.Fatalf("the latest version is not first: %+v", h.a.mg.vers.data().rows)
 	}
 	h.mustHave("Latest", shortVersion(vs[1].VersionID), shortVersion(vs[2].VersionID))
 	h.snap("versions-tab-light")
@@ -127,7 +127,7 @@ func TestVersionsTabListsAndRestores(t *testing.T) {
 	if n := len(h.env.Srv.Versions(demoVersioned, "notes.txt")); n != 4 {
 		t.Errorf("%d versions after restore, want 4 (history is kept)", n)
 	}
-	h.waitFor("list refreshed", func() bool { return h.a.mg.vers.state == loadReady && len(h.a.mg.vers.rows) == 4 })
+	h.waitFor("list refreshed", func() bool { return h.a.mg.vers.data().ready && len(h.a.mg.vers.data().rows) == 4 })
 }
 
 func TestVersionsDeletePermanentlyAsksFirst(t *testing.T) {
@@ -139,7 +139,7 @@ func TestVersionsDeletePermanentlyAsksFirst(t *testing.T) {
 	h.settle()
 	h.mustClick("app.yaml")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
 	vs := h.env.Srv.Versions(demoVersioned, "config/app.yaml")
 	if len(vs) != 2 {
 		t.Fatalf("seed has %d versions of app.yaml", len(vs))
@@ -172,7 +172,7 @@ func TestVersionsMultiSelectDeleteAndDownload(t *testing.T) {
 	h.openVersioned()
 	h.mustClick("notes.txt")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
 	vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
 	h.mustClick(shortVersion(vs[1].VersionID))
 	h.mustClick(shortVersion(vs[2].VersionID))
@@ -222,8 +222,8 @@ func TestVersionsTabShowsDeleteMarkers(t *testing.T) {
 	// Someone deletes the key while it is open: its newest entry is a marker.
 	h.env.Srv.DeleteObject(demoVersioned, "report.pdf")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
-	rows := h.a.mg.vers.rows
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
+	rows := h.a.mg.vers.data().rows
 	if len(rows) != 2 || !rows[0].DeleteMarker || !rows[0].Latest || rows[1].DeleteMarker {
 		t.Fatalf("rows = %+v", rows)
 	}
@@ -242,11 +242,11 @@ func TestVersionsTabFailureHasRetry(t *testing.T) {
 	h.env.Srv.SetUnsupported("versions")
 	h.mustClick("report.pdf")
 	h.mustClick("Versions")
-	h.waitFor("versions failed", func() bool { return h.a.mg.vers.state == loadFailed })
+	h.waitFor("versions failed", func() bool { return h.a.mg.vers.data().failed })
 	h.mustHave("Not supported by this provider", "Retry")
 	h.env.Srv.ClearUnsupported("")
 	h.mustClick("Retry")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.state == loadReady })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
 	h.mustHave("Latest")
 }
 
@@ -610,14 +610,14 @@ func TestPermissionsTabFollowsTheBucket(t *testing.T) {
 	}
 	h.mustClick("README.txt")
 	h.a.setInspTab(3)
-	h.waitFor("acl of acme-assets", func() bool { return h.a.mg.acl.state == loadReady })
-	if h.a.mg.acl.canned != "private" {
-		t.Fatalf("acme-assets README.txt is %q", h.a.mg.acl.canned)
+	h.waitFor("acl of acme-assets", func() bool { return h.a.mg.acl.data().ready })
+	if h.a.mg.acl.data().canned != "private" {
+		t.Fatalf("acme-assets README.txt is %q", h.a.mg.acl.data().canned)
 	}
 	h.a.openBucket("acme-backups")
 	h.settle()
 	h.mustClick("README.txt")
-	h.waitFor("acl of acme-backups", func() bool { return h.a.mg.acl.state == loadReady && h.a.mg.acl.canned == "public-read" })
+	h.waitFor("acl of acme-backups", func() bool { return h.a.mg.acl.data().ready && h.a.mg.acl.data().canned == "public-read" })
 }
 
 // The Versions tab did not show the version a save of the headers had made.
@@ -626,11 +626,11 @@ func TestVersionsTabFollowsANewVersion(t *testing.T) {
 	h.openVersioned()
 	h.mustClick("notes.txt")
 	h.a.setInspTab(4)
-	h.waitFor("versions", func() bool { return h.a.mg.vers.state == loadReady })
-	n := len(h.a.mg.vers.rows)
+	h.waitFor("versions", func() bool { return h.a.mg.vers.data().ready })
+	n := len(h.a.mg.vers.data().rows)
 	h.env.Srv.PutObject(demoVersioned, "notes.txt", []byte("v-next"), "text/plain", nil)
 	h.a.refreshHead() // what a save of the headers does
-	h.waitFor("one more version", func() bool { return h.a.mg.vers.state == loadReady && len(h.a.mg.vers.rows) == n+1 })
+	h.waitFor("one more version", func() bool { return h.a.mg.vers.data().ready && len(h.a.mg.vers.data().rows) == n+1 })
 }
 
 // "Show deleted" stayed on after a switch of accounts, for a bucket of the same

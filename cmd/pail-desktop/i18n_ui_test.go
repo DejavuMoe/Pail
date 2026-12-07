@@ -109,12 +109,10 @@ func TestHelpIconsShowTheirTipOnHoverAndOnKeyboardFocus(t *testing.T) {
 
 // A language change says the texts again where they show: MyGo reruns the
 // bindings, memos and effects that said a message. A view's body that read the
-// language itself (a message changed or kept before it showed, or inLanguage)
-// makes the whole view anew instead, 548 nodes on the main view. The budget is
-// what the switch makes now: 31 nodes, 29 of them the inspector's, whose body
-// is keyed on the language (inspector.go).
+// language itself (a message changed or kept before it showed) would make the
+// whole view anew instead, 548 nodes on the main view. The switch makes none.
 func TestLanguageSwitchRebuildsOnlyWhatSaysTheLanguage(t *testing.T) {
-	const budget = 31
+	const budget = 0
 	h := newHarness(t, "light")
 	h.tt.Frame()
 	before := h.tt.Stats()

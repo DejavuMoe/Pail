@@ -322,7 +322,7 @@ func TestVaultSnapshotOlderThanATransitionIsNotApplied(t *testing.T) {
 	h := newHarness(t, "light")
 	h.toVault()
 	h.lockNow()
-	if h.a.vu.state.Unlocked {
+	if h.a.vu.st().Peek().state.Unlocked {
 		t.Fatal("the vault is not locked")
 	}
 
@@ -338,12 +338,12 @@ func TestVaultSnapshotOlderThanATransitionIsNotApplied(t *testing.T) {
 	newer := nextCompletion(t, h.a)
 
 	old()
-	if h.a.vu.state.Unlocked || h.a.vu.st().Peek().state.Unlocked {
+	if h.a.vu.st().Peek().state.Unlocked {
 		t.Fatal("a snapshot from before the lock was applied: the cache says unlocked")
 	}
 	newer()
 	h.settle()
-	if h.a.vu.state.Unlocked || h.a.vu.st().Peek().state.Unlocked {
+	if h.a.vu.st().Peek().state.Unlocked {
 		t.Fatal("the cache says unlocked after the newer read")
 	}
 }
@@ -475,13 +475,13 @@ func TestHeadFallbackIsSetOnlyByAnAcceptedLanding(t *testing.T) {
 	}
 	// A failed read of the same object keeps what is on show.
 	h.a.headLanded(objDetails{}, errors.New("boom"))
-	if got := hd.s().Peek(); got.phase != loadReady || got.d.key != "README.txt" {
+	if got := hd.s().Peek(); got.d.key != "README.txt" {
 		t.Fatalf("a failed refresh dropped the details: %+v", got)
 	}
 	// A failed read of an object with no accepted details is a failure.
 	hd.last = nil
 	h.a.headLanded(objDetails{}, errors.New("boom"))
-	if got := hd.s().Peek(); got.phase != loadFailed {
+	if got := hd.s().Peek(); !got.failed {
 		t.Fatalf("a failure with no details on show was hidden: %+v", got)
 	}
 }
