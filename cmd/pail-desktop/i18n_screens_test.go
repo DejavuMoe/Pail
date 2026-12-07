@@ -262,7 +262,7 @@ func (h *harness) bucketOpenRewrite(enc bool) {
 	h.t.Helper()
 	h.a.openRewrite(enc, rewriteScope{loc: h.a.bucketRoot(bkt), all: true})
 	h.settle()
-	h.waitFor("counted", func() bool { return h.a.objOps.rw.est.state == delReady })
+	h.waitFor("counted", func() bool { return h.a.objOps.rw.data().est.state == delReady })
 	h.settle()
 }
 
@@ -328,8 +328,8 @@ func TestI18NBucket(t *testing.T) {
 
 	h.bucketOpenRewrite(false)
 	h.expectTranslated("storage class dialog", plain...)
-	h.a.objOps.rw.class = customClass
-	h.a.objOps.rw.custom = "cold!"
+	h.a.objOps.rw.update(func(f *rewriteData) { f.class = customClass })
+	h.a.objOps.rw.update(func(f *rewriteData) { f.custom = "cold!" })
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("storage class dialog, custom class", plain...)
@@ -338,11 +338,11 @@ func TestI18NBucket(t *testing.T) {
 
 	h.bucketOpenRewrite(true)
 	h.expectTranslated("encryption dialog", plain...)
-	h.a.objOps.rw.mode = 2
+	h.a.objOps.rw.update(func(f *rewriteData) { f.mode = 2 })
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("encryption dialog, KMS", plain...)
-	h.a.objOps.rw.mode = encSSEC
+	h.a.objOps.rw.update(func(f *rewriteData) { f.mode = encSSEC })
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("encryption dialog, SSE-C", plain...)
@@ -352,7 +352,7 @@ func TestI18NBucket(t *testing.T) {
 	h.a.openBucketCopy(bkt, true)
 	h.settle()
 	h.expectTranslated("move contents dialog", plain...)
-	h.a.objOps.bc.confirming = true
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.confirming = true })
 	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("move contents confirmation", plain...)
@@ -513,7 +513,7 @@ func (h *harness) dialogIn(tag string, open func(), check func()) {
 	h.settle()
 	check()
 	h.a.setConfirmOpen(false)
-	h.closeDlgFlag(&h.a.objOps.sg.open, h.a.objOps.sg.openSig)
+	h.a.objOps.sg.close()
 	h.setLocale("en")
 }
 
@@ -625,7 +625,7 @@ func TestI18NObjectsVersions(t *testing.T) {
 	}
 	h.pseudoDialog("delete version confirmation", ask)
 	h.zhDialog(ask, "永久删除此版本？", "将永久删除此版本，无法撤销。", "删除版本")
-	h.a.mg.vers.sel = map[string]bool{h.a.mg.vers.rows[0].VersionID: true, h.a.mg.vers.rows[1].VersionID: true}
+	h.a.mg.vers.setSel(map[string]bool{h.a.mg.vers.rows[0].VersionID: true, h.a.mg.vers.rows[1].VersionID: true})
 	h.a.notifyHead()
 	h.settle()
 	h.pseudo("versions selected")
@@ -648,16 +648,16 @@ func TestI18NObjectsSigned(t *testing.T) {
 	h.hoverHelp("How long the link keeps working, up to 7 days (the S3 limit). Anyone with the link can use it until then, and links signed with temporary credentials stop when those expire.")
 	h.hoverHelp("GET lets anyone with the link download the object. PUT lets them upload a file to this key, replacing what is there; a PUT link cannot point to a version.")
 	h.mustClick("Custom")
-	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "8", 2
+	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "8", 2 })
 	h.a.notifyDlg()
 	h.settle()
 	h.pseudo("signed too long")
 	h.zh("最长 7 天")
-	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "36", 1
+	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "36", 1 })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Generate")
-	h.waitFor("result", func() bool { return len(h.a.objOps.sg.res) == 1 })
+	h.waitFor("result", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
 	h.pseudo("signed result")
 	h.zh("复制公开 URL", "有效期 36 小时", "到期")
 
@@ -665,7 +665,7 @@ func TestI18NObjectsSigned(t *testing.T) {
 	h.chrome()
 	h.openSignedFor("README.txt", "manifest.json")
 	h.mustClick("Generate")
-	h.waitFor("result", func() bool { return len(h.a.objOps.sg.res) == 2 })
+	h.waitFor("result", func() bool { return len(h.a.objOps.sg.data().res) == 2 })
 	h.pseudo("signed many")
 	h.zh("全部复制", "2 个对象")
 }
