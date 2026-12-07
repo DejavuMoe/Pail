@@ -40,7 +40,7 @@ func (up *Update) Install(ctx context.Context, progress func(downloaded, total i
 	if err != nil {
 		return err
 	}
-	if err := installUpdate(ctx, up.open, up.manifest, up.u.publicKey(), up.u.Current, target, progress); err != nil {
+	if err := installUpdate(ctx, up.u.Fence, up.open, up.manifest, up.u.publicKey(), up.u.Current, target, progress); err != nil {
 		return fmt.Errorf("installing the update: %w", err)
 	}
 	return nil
@@ -48,7 +48,7 @@ func (up *Update) Install(ctx context.Context, progress func(downloaded, total i
 
 type getter func(ctx context.Context, url string) (io.ReadCloser, error)
 
-func installUpdate(ctx context.Context, get getter, m updatefmt.Manifest, key, current, target string, progress func(downloaded, total int64)) error {
+func installUpdate(ctx context.Context, fence *Fence, get getter, m updatefmt.Manifest, key, current, target string, progress func(downloaded, total int64)) error {
 	pub, err := updatefmt.ParsePublicKey(key)
 	if err != nil {
 		return err
@@ -75,9 +75,14 @@ func installUpdate(ctx context.Context, get getter, m updatefmt.Manifest, key, c
 	}
 
 	// commit is the point of no return: a canceled install stops here, before
-	// any file of the installation is replaced; a swap that has started
-	// finishes.
+	// any file of the installation is replaced, and so does one whose program
+	// is exiting (fence); a swap that has started finishes, and the fence holds
+	// the exit back until it has.
 	commit := func() error {
+		if !fence.enter() {
+			return ErrExiting
+		}
+		defer fence.leave()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -423,8 +428,11 @@ func cleanStaleWork(target string, now time.Time) {
 // rename renames a file of the app, retrying while Windows reports it in use
 // (antivirus software and indexers open new files).
 func rename(from, to string) error {
-	return retryInUse(func() error { return os.Rename(from, to) })
+	return retryInUse(func() error { return renameFile(from, to) })
 }
+
+// renameFile is os.Rename; tests hold an install between two renames.
+var renameFile = os.Rename
 
 func retryInUse(f func() error) error {
 	for i := 1; ; i++ {

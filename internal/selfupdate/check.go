@@ -27,6 +27,9 @@ type Updater struct {
 	// Proxy is the URL of the proxy requests go through; "" follows
 	// HTTP_PROXY, HTTPS_PROXY and NO_PROXY.
 	Proxy string
+	// Fence, when not nil, holds the program's exit back while Install
+	// replaces the files of the installation (Fence.Close).
+	Fence *Fence
 
 	// Tests replace these; zero values are the real ones.
 	key    string

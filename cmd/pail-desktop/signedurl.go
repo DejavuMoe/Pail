@@ -7,7 +7,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -30,6 +29,7 @@ const expiryCustom = 4 // the segment after the presets
 
 var (
 	signedMethods = []string{"GET", "PUT"}
+	methodLabels  = []func() string{lit("GET"), lit("PUT")}
 	customUnits   = []time.Duration{time.Minute, time.Hour, 24 * time.Hour}
 )
 
@@ -257,7 +257,7 @@ func (a *app) signedDialog() {
 func (a *app) signedOptions(cur signedData, methodSig, expirySig *ui.Signal[int], amountSig *ui.Signal[string], unitSig *ui.Signal[int], versionSig *ui.Signal[string]) {
 	d := &a.objOps.sg
 	boundField(locales.SignedMethod, locales.SignedMethodHelp, nil, func() {
-		segmented(methodSig, locales.SignedMethod(), signedMethods...).OnChange(func() {
+		segmented(methodSig, locales.SignedMethod(), methodLabels...).OnChange(func() {
 			d.update(func(f *signedData) { f.method, f.err = methodSig.Peek(), "" })
 		})
 	})
@@ -268,15 +268,13 @@ func (a *app) signedOptions(cur signedData, methodSig, expirySig *ui.Signal[int]
 		return msg
 	}
 	boundField(locales.SignedValidFor, locales.SignedExpiryHelp, expErr, func() {
-		ui.DynamicOn(i18n.Locale, func(string) {
-			labels := make([]string, 0, len(expiryPresets)+1)
-			for _, p := range expiryPresets {
-				labels = append(labels, p.label())
-			}
-			labels = append(labels, locales.SignedCustom())
-			segmented(expirySig, locales.SignedValidFor(), labels...).OnChange(func() {
-				d.update(func(f *signedData) { f.expiry, f.err = expirySig.Peek(), "" })
-			})
+		labels := make([]func() string, 0, len(expiryPresets)+1)
+		for _, p := range expiryPresets {
+			labels = append(labels, p.label)
+		}
+		labels = append(labels, locales.SignedCustom)
+		segmented(expirySig, locales.SignedValidFor(), labels...).OnChange(func() {
+			d.update(func(f *signedData) { f.expiry, f.err = expirySig.Peek(), "" })
 		})
 		ui.Show(func() bool { return expirySig.Get() == expiryCustom }, func() {
 			ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Margin(4, 0, 0, 0)).Children(func() {
@@ -293,10 +291,8 @@ func (a *app) signedOptions(cur signedData, methodSig, expirySig *ui.Signal[int]
 				in.OnSubmit(func() {
 					a.generateSigned()
 				})
-				ui.DynamicOn(i18n.Locale, func(string) {
-					segmented(unitSig, locales.SignedUnit(), locales.SignedUnitMinutes(), locales.SignedUnitHours(), locales.SignedUnitDays()).OnChange(func() {
-						d.update(func(f *signedData) { f.unit, f.err = unitSig.Peek(), "" })
-					})
+				segmented(unitSig, locales.SignedUnit(), locales.SignedUnitMinutes, locales.SignedUnitHours, locales.SignedUnitDays).OnChange(func() {
+					d.update(func(f *signedData) { f.unit, f.err = unitSig.Peek(), "" })
 				})
 			})
 		})

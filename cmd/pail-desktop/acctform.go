@@ -595,8 +595,13 @@ func (a *app) accountDialog() {
 func (a *app) accountReads(st *ui.Store[acctState]) {
 	if localAWS := a.localAWS; localAWS != nil {
 		id := st.Select(func(f *acctState) int { return f.id })
-		read := viewAsync(a, time.Minute, id.Get, func(_ context.Context, id int) (*localAnswer, error) {
+		read := viewAsync(a, time.Minute, id.Get, func(ctx context.Context, id int) (*localAnswer, error) {
 			local, _ := localAWS()
+			// The files are read whatever the context says: an answer
+			// that comes after the deadline is not taken.
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return &localAnswer{id: id, local: local}, nil
 		})
 		ui.Watch(func() *localAnswer {
@@ -690,7 +695,7 @@ func (a *app) accountFields(st *ui.Store[acctState]) {
 	})
 
 	formFieldHelp(locales.AcctProvider(), locales.AcctProviderHelp(), "", func() {
-		segmented(providerSig, locales.AcctProvider(), "AWS", locales.AcctS3Compatible()).OnChange(
+		segmented(providerSig, locales.AcctProvider(), lit("AWS"), locales.AcctS3Compatible).OnChange(
 			storeSet(st, providerSig, func(f *acctState) *int { return &f.provider }, func(f *acctState) { f.test = testIdle }))
 	})
 	formField(locales.CommonName(), errOf("name"), func() {

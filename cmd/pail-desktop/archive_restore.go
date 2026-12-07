@@ -6,7 +6,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -33,9 +32,7 @@ type archiveData struct {
 var archiveTiers = []core.RestoreTier{core.TierStandard, core.TierBulk, core.TierExpedited}
 
 // archiveTierLabels are the segment labels in the order of archiveTiers.
-func archiveTierLabels() []string {
-	return []string{locales.ArchiveTierStandard(), locales.ArchiveTierBulk(), locales.ArchiveTierExpedited()}
-}
+var archiveTierLabels = []func() string{locales.ArchiveTierStandard, locales.ArchiveTierBulk, locales.ArchiveTierExpedited}
 
 // archiveDays is the parsed day count; ok is false while it is not valid.
 func (f archiveData) archiveDays() (int, bool) {
@@ -164,10 +161,8 @@ func (a *app) archiveDialog() {
 			})
 		})
 		boundField(locales.ArchiveTier, locales.ArchiveTierHelp, nil, func() {
-			ui.DynamicOn(i18n.Locale, func(string) {
-				segmented(tierSig, locales.ArchiveTier(), archiveTierLabels()...).OnChange(func() {
-					d.update(func(f *archiveData) { f.tier, f.err = tierSig.Peek(), "" })
-				})
+			segmented(tierSig, locales.ArchiveTier(), archiveTierLabels...).OnChange(func() {
+				d.update(func(f *archiveData) { f.tier, f.err = tierSig.Peek(), "" })
 			})
 		})
 		ui.Column().Style(s.Gap(2)).Children(func() {

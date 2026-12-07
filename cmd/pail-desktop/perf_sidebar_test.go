@@ -37,7 +37,9 @@ func bucketName(i int) string { return fmt.Sprintf("bkt-%05d", i) }
 // it, and gives the whole list back with it chosen and in view.
 func TestPerfSidebarVirtualizesBuckets(t *testing.T) {
 	t.Parallel()
-	var budget int // the nodes an account of 256 buckets makes
+	// The nodes an account of 256 buckets makes as the view mounts, and as the
+	// list jumps to its far end.
+	var budget, jumpBudget int
 	for _, n := range []int{256, 5001, 10001} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
 			h := bucketsHarness(t, n)
@@ -88,8 +90,13 @@ func TestPerfSidebarVirtualizesBuckets(t *testing.T) {
 			h.tt.Frame()
 			h.settle()
 			rowsWithin("jumping to the end", a.vc.builds.bucketRows-rows)
-			if d := h.tt.Stats().Made - made; d == 0 || d > budget {
-				t.Fatalf("jumping to the end made %d nodes, want 1..%d", d, budget)
+			jumped := h.tt.Stats().Made - made
+			t.Logf("%d buckets: jumping to the end made %d nodes", n, jumped)
+			if n == 256 {
+				jumpBudget = jumped
+			}
+			if jumped == 0 || jumped > jumpBudget {
+				t.Fatalf("jumping to the end made %d nodes, want 1..%d (256 buckets)", jumped, jumpBudget)
 			}
 			if first, end := a.bucketRows.Visible(); end != n || first == 0 {
 				t.Fatalf("after the jump the list shows rows %d..%d, want through the last, %d, and not the first", first, end-1, n-1)

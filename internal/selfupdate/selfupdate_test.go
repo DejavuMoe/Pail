@@ -374,7 +374,7 @@ func TestInstall(t *testing.T) {
 				t.Fatalf("Delta = %v", up.Delta)
 			}
 			var last int64
-			err = installUpdate(context.Background(), up.open, up.manifest, u.publicKey(), u.Current, target, func(done, total int64) { last = done })
+			err = installUpdate(context.Background(), nil, up.open, up.manifest, u.publicKey(), u.Current, target, func(done, total int64) { last = done })
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -424,7 +424,7 @@ func TestInstallRejectsBadSignature(t *testing.T) {
 	writeApp(t, target, map[string]string{"pail": "old"})
 	u := r.updater("0.6.4", SourceGitHub)
 	get := func(ctx context.Context, url string) (io.ReadCloser, error) { return u.get(ctx, url) }
-	if err := installUpdate(context.Background(), get, m, u.publicKey(), "0.6.4", target, nil); err == nil {
+	if err := installUpdate(context.Background(), nil, get, m, u.publicKey(), "0.6.4", target, nil); err == nil {
 		t.Fatal("installed an archive with a wrong signature")
 	}
 	if b, _ := os.ReadFile(filepath.Join(target, "pail")); string(b) != "old" {

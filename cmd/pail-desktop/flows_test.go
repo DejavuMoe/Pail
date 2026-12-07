@@ -335,6 +335,39 @@ func TestDeleteConfirmedRemovesObject(t *testing.T) {
 	}
 }
 
+// The delete's acceptance clears the rows it deleted, not a choice the user
+// made while it was on its way: README.txt, chosen before the answer was
+// applied, stays chosen.
+func TestDeleteCompletionKeepsALaterSelection(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.mustClick("manifest.json")
+	h.tt.Key(0, ui.KeyDelete)
+	h.settle()
+	h.tt.Frame()
+	if err := h.tt.Click("Delete 1 item"); err != nil {
+		t.Fatal(err)
+	}
+	accepted := nextCompletion(t, h.a) // the delete's acceptance, held back
+	h.tt.Frame()
+	if err := h.tt.Click("README.txt"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if got := h.a.selectedKeys(); !slices.Equal(got, []string{"README.txt"}) {
+		t.Fatalf("chose %q, want README.txt", got)
+	}
+	accepted()
+	h.tt.Frame()
+	if got := h.a.selectedKeys(); !slices.Equal(got, []string{"README.txt"}) {
+		t.Fatalf("the delete's acceptance changed the later choice to %q", got)
+	}
+	h.waitFor("manifest.json deleted", func() bool { return !h.has("manifest.json") })
+	if got := h.a.selectedKeys(); !slices.Equal(got, []string{"README.txt"}) {
+		t.Fatalf("the finished delete changed the later choice to %q", got)
+	}
+}
+
 func TestDeleteFolderCountsFirst(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")

@@ -7,7 +7,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -75,9 +74,7 @@ func rewriteClassChoices() []choice {
 var encModes = []string{"none", "AES256", "aws:kms", "SSE-C"}
 
 // encLabels are the segment labels in the order of encModes.
-func encLabels() []string {
-	return []string{locales.CommonNone(), "SSE-S3", "SSE-KMS", "SSE-C"}
-}
+var encLabels = []func() string{locales.CommonNone, lit("SSE-S3"), lit("SSE-KMS"), lit("SSE-C")}
 
 const encSSEC = 3
 
@@ -212,7 +209,7 @@ func (a *app) submitRewrite() {
 			a.setTransTab(0)
 			value := class
 			if enc {
-				value = encLabels()[max(0, slices.Index(encModes, e.Mode))]
+				value = encLabels[max(0, slices.Index(encModes, e.Mode))]()
 			}
 			a.follow(id, func(t Task) {
 				sum := a.bulkSummary(t)
@@ -316,10 +313,8 @@ func (a *app) classControls(classSig, customSig *ui.Signal[string]) {
 		return rewriteData{class: g.class, custom: g.custom}.classError()
 	}
 	boundField(locales.RewriteClassLabel, locales.RewriteClassHelp, classErr, func() {
-		ui.DynamicOn(i18n.Locale, func(string) {
-			selectBox(locales.RewriteClassLabel(), classSig, rewriteClassChoices(), 0).OnChange(func() {
-				d.update(func(f *rewriteData) { f.class, f.err = classSig.Peek(), "" })
-			})
+		selectBoxFn(locales.RewriteClassLabel(), classSig, rewriteClassChoices, 0).OnChange(func() {
+			d.update(func(f *rewriteData) { f.class, f.err = classSig.Peek(), "" })
 		})
 		ui.Show(func() bool { return classSig.Get() == customClass }, func() {
 			in := inputBox(customSig, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{
@@ -342,11 +337,9 @@ func (a *app) encryptionControls(modeSig *ui.Signal[int], kmsSig, keyRefSig *ui.
 	d := &a.objOps.rw
 	reason := a.ssecReason
 	boundField(locales.RewriteEncLabel, locales.RewriteEncHelp, nil, func() {
-		ui.DynamicOn(i18n.Locale, func(string) {
-			off := []bool{false, false, false, reason() != ""}
-			segmentedOff(modeSig, locales.RewriteEncLabel(), off, encLabels()...).OnChange(func() {
-				d.update(func(f *rewriteData) { f.mode, f.err = modeSig.Peek(), "" })
-			})
+		off := []bool{false, false, false, ui.Untrack(reason) != ""}
+		segmentedOff(modeSig, locales.RewriteEncLabel(), off, encLabels...).OnChange(func() {
+			d.update(func(f *rewriteData) { f.mode, f.err = modeSig.Peek(), "" })
 		})
 		ui.Show(func() bool { return reason() != "" }, func() {
 			mutedText(reason)
@@ -371,10 +364,8 @@ func (a *app) encryptionControls(modeSig *ui.Signal[int], kmsSig, keyRefSig *ui.
 				mutedText(locales.RewriteNoSecrets)
 				return
 			}
-			ui.DynamicOn(i18n.Locale, func(string) {
-				selectBox(locales.RewriteSecretRef(), keyRefSig, plainChoices(refs, ""), 0).OnChange(func() {
-					d.update(func(f *rewriteData) { f.keyRef, f.err = keyRefSig.Peek(), "" })
-				})
+			selectBox(locales.RewriteSecretRef(), keyRefSig, plainChoices(refs, ""), 0).OnChange(func() {
+				d.update(func(f *rewriteData) { f.keyRef, f.err = keyRefSig.Peek(), "" })
 			})
 		})
 	})

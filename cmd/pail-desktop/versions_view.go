@@ -759,21 +759,22 @@ func (a *app) restoreAll() {
 	a.submitRestore(core.Selection{Location: loc, All: true}, loc)
 }
 
-// restoreChoice is the folder and the rows chosen when an action started. The
-// generation counts every change of the choice, so one made again (X, Y, X) is
-// told from the one the action started with, which the rows alone cannot.
-type restoreChoice struct {
+// actionChoice is the folder and the rows chosen when an action (a restore, a
+// delete) started. The generation counts every change of the choice, so one
+// made again (X, Y, X) is told from the one the action started with, which the
+// rows alone cannot.
+type actionChoice struct {
 	scope Scope
 	gen   uint64
 	sig   string
 }
 
-func (a *app) choice() restoreChoice {
-	return restoreChoice{scope: a.scopeSig.Peek(), gen: a.selGen(), sig: a.selectionSig()}
+func (a *app) choice() actionChoice {
+	return actionChoice{scope: a.scopeSig.Peek(), gen: a.selGen(), sig: a.selectionSig()}
 }
 
 // held reports whether the choice is still the one c was taken from.
-func (c restoreChoice) held(a *app) bool {
+func (c actionChoice) held(a *app) bool {
 	return a.scopeSig.Peek() == c.scope && a.selGen() == c.gen && a.selectionSig() == c.sig
 }
 

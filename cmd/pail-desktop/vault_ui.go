@@ -742,7 +742,7 @@ func (a *app) securityRows(vs vaultSelects) {
 			return 0
 		}, locales.VaultStorage(), func(sel int) {
 			a.askBackend(sel)
-		}, locales.VaultSystemKeychain(), locales.VaultEncryptedVault())
+		}, locales.VaultSystemKeychain, locales.VaultEncryptedVault)
 	}, notes...)
 	if !vault {
 		return

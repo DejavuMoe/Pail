@@ -52,14 +52,17 @@ func (a *app) onEvent(e core.Event) {
 	in := &a.inbox
 	progress := !e.Removed && e.Task.Status == core.StatusRunning
 	in.mu.Lock()
+	if in.closed {
+		// The app has stopped: nothing will apply it, so nothing keeps it.
+		in.mu.Unlock()
+		return
+	}
 	in.events = append(in.events, e)
 	if !progress {
 		in.urgent = true
 	}
 	post, quiet := false, false
 	switch {
-	case in.closed:
-		// the app has stopped: nothing will apply it
 	case in.scheduled:
 		// an apply is on its way and takes this event too
 	case !progress:
