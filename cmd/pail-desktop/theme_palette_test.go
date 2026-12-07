@@ -5,7 +5,9 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,17 +17,17 @@ func TestEachTokenIsListed(t *testing.T) {
 	t.Parallel()
 	var k tokens
 	v := reflect.ValueOf(&k).Elem()
-	colorT := reflect.TypeOf(ui.Color{})
+	colorT := reflect.TypeOf(s.Color{})
 	n := 0
 	for i := 0; i < v.NumField(); i++ {
 		if v.Field(i).Type() != colorT {
 			t.Fatalf("tokens.%s is a %s: each lists colours only", v.Type().Field(i).Name, v.Field(i).Type())
 		}
 		n++
-		v.Field(i).Set(reflect.ValueOf(ui.Color{R: uint8(n), A: 255}))
+		v.Field(i).Set(reflect.ValueOf(s.RGB(uint8(n), 0, 0)))
 	}
 	seen := map[uint8]bool{}
-	k.each(func(i int, c *ui.Color) {
+	k.each(func(i int, c *s.Color) {
 		if i != len(seen) {
 			t.Errorf("each numbers a colour %d, want %d", i, len(seen))
 		}
@@ -41,6 +43,42 @@ func TestTokensForTheme(t *testing.T) {
 	t.Parallel()
 	if tokensFor(false) != lightTokens || tokensFor(true) != darkTokens {
 		t.Error("the palettes are not Paper and Graphite")
+	}
+}
+
+// In "system" mode, themedRoot follows host appearance changes via SetDark and
+// cross-fades cleanly in Oklab to rest with zero frames requested.
+func TestSystemThemeFollowsOSDark(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	mode := ui.NewSignal("system")
+	view := func() {
+		themedRoot(mode, false, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
+		})
+	}
+	tt := ui.NewTester(view, 120, 80)
+	tt.Frame()
+	if got := tt.Image().RGBAAt(40, 40); !near(got, lightTokens.Background, 1) {
+		t.Fatalf("system light canvas = %v, want %v", got, lightTokens.Background)
+	}
+	tt.SetDark(true)
+	tt.Advance(durTint / 2)
+	tt.Frame()
+	mid := tt.Image().RGBAAt(40, 40)
+	if near(mid, lightTokens.Background, 1) || near(mid, darkTokens.Background, 1) {
+		t.Errorf("system dark mid-fade = %v, want between %v and %v", mid, lightTokens.Background, darkTokens.Background)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if got := tt.Image().RGBAAt(40, 40); !near(got, darkTokens.Background, 1) || tt.FrameRequested() {
+		t.Errorf("system dark rest = %v (pending %v), want %v", got, tt.FrameRequested(), darkTokens.Background)
+	}
+	tt.SetDark(false)
+	tt.Advance(time.Second)
+	tt.Frame()
+	if got := tt.Image().RGBAAt(40, 40); !near(got, lightTokens.Background, 1) || tt.FrameRequested() {
+		t.Errorf("system light rest = %v (pending %v), want %v", got, tt.FrameRequested(), lightTokens.Background)
 	}
 }
 
@@ -73,24 +111,54 @@ func TestColoursCrossFade(t *testing.T) {
 		if !near(canvas(), to.Background, 1) {
 			t.Errorf("%s: at rest the canvas is %v, want %v", what, canvas(), to.Background)
 		}
-		if h.tt.FramePending() {
+		if h.tt.FrameRequested() {
 			t.Errorf("%s: the window still asks for frames after the colours arrived", what)
 		}
 	}
-	change("light to dark", darkTokens, func() { h.a.opts.theme = "dark" })
-	change("dark to light", lightTokens, func() { h.a.opts.theme = "light" })
+	change("light to dark", darkTokens, func() { h.a.setThemeMode("dark") })
+	change("dark to light", lightTokens, func() { h.a.setThemeMode("light") })
 
 	// Reduced motion keeps the fade (nothing moves in it); with the animations
 	// off the colours are there in the frame of the change.
-	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.tt.SetReduceMotion(true)
 	h.tt.Frame()
-	change("reduced motion", darkTokens, func() { h.a.opts.theme = "dark" })
+	change("reduced motion", darkTokens, func() { h.a.setThemeMode("dark") })
 
 	still := newHarness(t, "light")
-	still.a.opts.theme = "dark"
+	still.a.setThemeMode("dark")
 	still.tt.Frame()
-	if got := still.tt.Image().RGBAAt(700, 300); !near(got, darkTokens.Background, 1) || still.tt.FramePending() {
-		t.Errorf("with the animations off the canvas is %v in the frame of the change (pending %v)", got, still.tt.FramePending())
+	if got := still.tt.Image().RGBAAt(700, 300); !near(got, darkTokens.Background, 1) || still.tt.FrameRequested() {
+		t.Errorf("with the animations off the canvas is %v in the frame of the change (pending %v)", got, still.tt.FrameRequested())
+	}
+}
+
+// TestInactiveWindowKeepsSelectionColor pins that losing window focus never
+// overwrites opaque Selection fills (sidebar, Settings rail) with Accent.
+func TestInactiveWindowKeepsSelectionColor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		mode string
+		want tokens
+	}{
+		{"light", lightTokens},
+		{"dark", darkTokens},
+	} {
+		h := newHarness(t, tc.mode)
+		h.a.openTool("settings")
+		h.settle()
+		r, ok := h.tt.Find("Appearance")
+		if !ok {
+			t.Fatalf("%s: Appearance rail row not found", tc.mode)
+		}
+		px, py := int(r.X+r.W-4), int(r.Y+r.H/2)
+		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.Selection, 2) {
+			t.Fatalf("%s active: rail fill = %v, want Selection %v", tc.mode, got, tc.want.Selection)
+		}
+		h.tt.SetWindowActive(false)
+		h.tt.Frame()
+		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.Selection, 2) {
+			t.Errorf("%s inactive: rail fill = %v, want Selection %v (must not become Accent %v)", tc.mode, got, tc.want.Selection, tc.want.Accent)
+		}
 	}
 }
 
@@ -111,7 +179,7 @@ func TestPaletteSnapshots(t *testing.T) {
 			h.a.openNewFolder()
 			h.settle()
 			h.snap("palette-" + mode + "-dialog")
-			h.a.newFolder = false
+			h.a.setNewFolderOpen(false)
 			h.a.openTool("settings")
 			h.settle()
 			h.snap("palette-" + mode + "-settings")

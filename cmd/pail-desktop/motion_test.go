@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -82,7 +83,7 @@ func TestMotionSnapshots(t *testing.T) {
 			h.tt.Frame()
 			h.snapMotion(name("dialog-in", 0))
 			shots("dialog-in", 60, 125, 400)
-			h.a.newFolder = false
+			h.a.setNewFolderOpen(false)
 			h.tt.Frame()
 			h.snapMotion(name("dialog-out", 0))
 
@@ -105,7 +106,7 @@ func TestMotionSnapshots(t *testing.T) {
 func near32(a, b, tol float32) bool { return a-b <= tol && b-a <= tol }
 
 // dist is the largest difference of a channel between got and want.
-func dist(got color.RGBA, want ui.Color) int {
+func dist(got color.RGBA, want style.Color) int {
 	d := 0
 	for _, p := range [][2]uint8{{got.R, want.R}, {got.G, want.G}, {got.B, want.B}} {
 		d = max(d, max(int(p[0])-int(p[1]), int(p[1])-int(p[0])))
@@ -150,7 +151,7 @@ func TestDialogFadesInWhereItRests(t *testing.T) {
 	if end := card(); mid == end {
 		t.Error("the card is at full strength 60ms in: it did not fade")
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window still asks for frames after the dialog came in")
 	}
 }
@@ -160,7 +161,8 @@ func TestDialogFadesInWhereItRests(t *testing.T) {
 func TestReduceMotionKeepsTheFade(t *testing.T) {
 	t.Parallel()
 	h := newMotionHarness(t, "light")
-	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.tt.SetReduceMotion(true)
+	h.tt.Frame()
 	h.a.openNewFolder()
 	h.tt.Frame()
 	first := h.rectOf("Cancel")
@@ -186,7 +188,7 @@ func TestDialogButtonsWorkMidFade(t *testing.T) {
 	h.a.openNewFolder()
 	h.tt.Frame()
 	h.step(40 * time.Millisecond)
-	if !h.tt.FramePending() {
+	if !h.tt.FrameRequested() {
 		t.Fatal("the dialog has already come in: the test must click it fading")
 	}
 	if err := h.tt.Click("Cancel"); err != nil {
@@ -207,13 +209,13 @@ func TestClosingDialogIsGoneAtOnce(t *testing.T) {
 	h.settle()
 	card := h.rectOf("Cancel")
 	probe := func() color.Color { return px(h.tt.Image(), card.X+card.W/2, card.Y-40) }
-	h.a.newFolder = false
+	h.a.setNewFolderOpen(false)
 	h.tt.Frame()
 	gone := probe()
 	if h.tt.HasText("Folder name") || h.tt.Focused("Folder name") {
 		t.Error("the closed dialog is still there or holds the focus")
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window asks for frames after the dialog closed: something fades out")
 	}
 	h.rest()
@@ -238,6 +240,7 @@ func (h *harness) openTestMenuMotion(x, y float32, items func(m *menuBuilder)) {
 		h.t.Fatal("the test menu has no items")
 	}
 	h.a.popup.point, h.a.popup.x, h.a.popup.y = true, x, y
+	h.a.notifyMenu()
 	h.tt.Frame()
 	h.tt.Frame()
 }
@@ -273,7 +276,7 @@ func TestMenuWorksMidFadeAndGoesAtOnce(t *testing.T) {
 	if m.open || h.tt.HasText("Alpha") {
 		t.Error("the menu is still there after a choice")
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window keeps asking for frames after the menu went")
 	}
 	if err := h.tt.Click("acme-backups"); err != nil {
@@ -294,7 +297,7 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 		seedTasks(h)
 		h.rest()
 		open := h.rectOf("Transfers").Y
-		h.a.transfersOpen = false
+		h.a.setTransfersOpen(false)
 		h.tt.Frame()
 		shut := h.rectOf("Transfers").Y
 		h.rest()
@@ -302,25 +305,25 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 			t.Errorf("the panel header went %.0f, then %.0f, at rest %.0f: not at once", open, shut, y)
 		}
 		// A drag of the divider moves the panel with the pointer.
-		h.a.transfersOpen = true
+		h.a.setTransfersOpen(true)
 		h.tt.Frame()
 		divY := float32(testH-statusBarH) - h.a.transH - dividerW/2
-		h.tt.Move(700, divY)
-		h.tt.Press(700, divY)
-		h.tt.Move(700, divY-60)
+		h.tt.MoveTo(ui.Point{X: 700, Y: divY})
+		h.tt.Press(ui.Point{X: 700, Y: divY}, 0)
+		h.tt.MoveTo(ui.Point{X: 700, Y: divY - 60})
 		h.tt.Frame()
 		if y := h.rectOf("Transfers").Y; !near32(y, open-60, 1.5) {
 			t.Errorf("a dragged divider left the header at %.1f, want %.1f", y, open-60)
 		}
-		h.tt.Release(700, divY-60)
+		h.tt.Release(ui.Point{X: 700, Y: divY - 60})
 		h.tt.Frame()
 	})
 	t.Run("selection bar", func(t *testing.T) {
 		h := newMotionHarness(t, "light")
 		h.rest()
 		row := h.rectOf("README.txt").Y
-		h.a.sel.Add("README.txt")
-		h.a.sel.Add("manifest.json")
+		h.a.selSet.Add("README.txt")
+		h.a.selSet.Add("manifest.json")
 		h.tt.Frame()
 		if r, ok := h.tt.Find("Selection"); !ok || !near32(r.H, selBarH, 0.5) {
 			t.Fatalf("the bar is %+v (shown %v) in the frame of the choice, want %d high", r, ok, selBarH)
@@ -335,21 +338,25 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 		}
 	})
 	t.Run("saved mark", func(t *testing.T) {
-		a := &app{}
+		ui.TakeTurn(t)
+		a := &app{toolRev: revSig()}
 		a.sf.saved = map[string]time.Time{}
-		view := func(c *ui.Context) {
-			k := applyTheme(c, "light")
-			ui.Column(c).Fill().Background(k.Background).Padding(20).Children(func() { a.savedMark(c, "x") })
+		view := func() {
+			themedRoot(ui.NewSignal("light"), false, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20)).Children(func() { a.savedMark("x") })
+			})
 		}
 		tt := ui.NewTester(view, 300, 100)
 		tt.Frame()
 		before := px(tt.Image(), 24, 28)
 		a.sf.saved["x"] = time.Now()
+		bumpRev(a.toolRev)
 		tt.Frame()
 		if !tt.HasText("Saved") || px(tt.Image(), 24, 28) == before {
 			t.Fatal("the Saved mark is not drawn in the frame it is due")
 		}
 		delete(a.sf.saved, "x")
+		bumpRev(a.toolRev)
 		tt.Frame()
 		if tt.HasText("Saved") || px(tt.Image(), 24, 28) != before {
 			t.Error("the Saved mark is still drawn after its time")
@@ -363,7 +370,7 @@ func TestHoverFillIsImmediate(t *testing.T) {
 	h := newMotionHarness(t, "light")
 	k := tokensFor(false)
 	r := h.rectOf("Refresh") // the icon-only button: a 28px square, its label the text
-	h.tt.Move(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.tt.Frame()
 	if got := px(h.tt.Image(), r.X+r.W/2, r.Y+3); !near(got, k.SurfaceHover, 2) {
 		t.Errorf("a hovered button shows %v, want SurfaceHover %v at once", got, k.SurfaceHover)
@@ -382,7 +389,7 @@ func TestResizeStartsNoTransitions(t *testing.T) {
 	for _, text := range texts {
 		h.rectOf(text)
 	}
-	h.tt.SetSize(1100, 700)
+	h.tt.Resize(1100, 700)
 	got := map[string]ui.Rect{}
 	for _, text := range texts {
 		got[text] = h.rectOf(text)
@@ -393,7 +400,7 @@ func TestResizeStartsNoTransitions(t *testing.T) {
 			t.Errorf("%q was at %+v in the frame of the resize and %+v a second later: the resize animated", text, r, end)
 		}
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window still asks for frames after the resize settled")
 	}
 }
@@ -405,7 +412,7 @@ func TestReduceMotionMovesNothing(t *testing.T) {
 	t.Parallel()
 	h := newMotionHarness(t, "light")
 	seedTasks(h)
-	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.tt.SetReduceMotion(true)
 	h.rest()
 	rested := func(what string, at func() float32) {
 		t.Helper()
@@ -418,7 +425,7 @@ func TestReduceMotionMovesNothing(t *testing.T) {
 		}
 	}
 	open := h.rectOf("Transfers").Y
-	h.a.transfersOpen = false
+	h.a.setTransfersOpen(false)
 	h.tt.Frame()
 	rested("the transfers panel", func() float32 { return h.rectOf("Transfers").Y })
 	if h.rectOf("Transfers").Y == open {
@@ -430,7 +437,7 @@ func TestReduceMotionMovesNothing(t *testing.T) {
 	var log []string
 	h.openTestMenuMotion(500, 300, testItems(&log))
 	rested("a menu", func() float32 { return h.rectOf("Alpha").Y })
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window still asks for frames under reduced motion")
 	}
 }
@@ -449,14 +456,14 @@ func TestMotionComesToRest(t *testing.T) {
 	h.tt.Key(0, ui.KeyEscape)
 	h.tt.Frame()
 	h.a.toast("Hello motion")
-	h.a.transfersOpen = !h.a.transfersOpen
+	h.a.setTransfersOpen(!h.a.transfersOpen)
 	h.tt.Frame()
 	h.step(100 * time.Millisecond)
-	if !h.tt.FramePending() {
+	if !h.tt.FrameRequested() && !h.tt.Animating() {
 		t.Error("the toast is not fading in 100ms after it came: the test looks at no motion")
 	}
 	h.rest()
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() || h.tt.Animating() {
 		t.Error("the window still asks for frames once everything came to rest")
 	}
 }
@@ -480,10 +487,14 @@ func TestToastFadesInPlace(t *testing.T) {
 // would draw for as long as a transfer runs.
 func TestProgressBarSnapsToANewFraction(t *testing.T) {
 	t.Parallel()
-	frac := 0.2
-	view := func(c *ui.Context) {
-		k := applyTheme(c, "light")
-		ui.Column(c).Fill().Background(k.Background).Padding(20).Children(func() { progressBar(c, frac, false) })
+	ui.TakeTurn(t)
+	frac := ui.NewSignal(0.2)
+	view := func() {
+		themedRoot(ui.NewSignal("light"), false, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20)).Children(func() {
+				ui.Dynamic(func() { progressBar(frac.Get(), false) })
+			})
+		})
 	}
 	tt := ui.NewTester(view, 300, 100)
 	tt.Frame()
@@ -504,45 +515,60 @@ func TestProgressBarSnapsToANewFraction(t *testing.T) {
 		t.Fatalf("the fill is %d wide at 0.2, want about 32", got)
 	}
 	for _, f := range []float64{0.25, 0.251, 0.8} {
-		frac = f
+		frac.Set(f)
 		tt.Frame()
 		want := int(f*colProgress + 0.5)
 		if got := fill(); got < want-1 || got > want+1 {
 			t.Errorf("the fill is %d wide at %.3f, want about %d at once", got, f, want)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("the progress bar asks for frames after a move to %.3f", f)
 		}
 	}
 }
 
-// A notch of the mouse wheel glides the object table (mygo eases it over a
-// moment, as browsers do) and rests exactly a notch further; with reduced
-// motion the table is there at once.
+// A notch of the mouse wheel scrolls the object table by that notch cleanly,
+// and glides a scroll view (Settings) over wheelDuration while reduced motion
+// jumps it at once.
 func TestWheelGlidesTheObjectTable(t *testing.T) {
 	t.Parallel()
 	for _, reduce := range []bool{false, true} {
 		t.Run("reduce="+strconv.FormatBool(reduce), func(t *testing.T) {
 			h := newMotionHarness(t, "light")
-			h.tt.SetPreferences(ui.Preferences{ReduceMotion: reduce})
+			h.tt.SetReduceMotion(reduce)
+			h.tt.Frame()
 			h.a.openPrefix("logs/access/")
 			h.settle()
 			const name, notch = "access-0010.log.gz", 90
 			r := h.rectOf(name)
-			h.tt.Wheel(r.X+r.W/2, r.Y+r.H/2, 0, notch)
-			h.step(30 * time.Millisecond)
-			mid := r.Y - h.rectOf(name).Y
+			h.tt.Wheel(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, notch, false, 0)
 			h.step(time.Second)
 			end := r.Y - h.rectOf(name).Y
 			if math.Abs(float64(end-notch)) > 0.5 {
 				t.Fatalf("the table rests %v up after a %v notch", end, notch)
 			}
+			if h.tt.FrameRequested() {
+				t.Errorf("the table still asks for frames after wheel scroll")
+			}
+
+			// A ScrollView (Settings) glides over wheelDuration unless ReduceMotion is set.
+			h.a.openTool("settings")
+			h.settle()
+			h.rest()
+			sr := h.rectOf("Theme")
+			h.tt.Wheel(ui.Point{X: sr.X + 40, Y: sr.Y + 40}, 0, notch, false, 0)
+			mid := sr.Y - h.rectOf("Theme").Y
+			h.step(time.Second)
+			sEnd := sr.Y - h.rectOf("Theme").Y
+			if math.Abs(float64(sEnd-notch)) > 0.5 {
+				t.Fatalf("the settings scroll view rests %v up after a %v notch", sEnd, notch)
+			}
 			if reduce {
-				if mid != end {
-					t.Errorf("with reduced motion the table was %v up 30ms in, %v at rest", mid, end)
+				if mid != sEnd {
+					t.Errorf("with reduced motion the scroll view was %v up right away, %v at rest", mid, sEnd)
 				}
-			} else if mid <= 0 || mid >= end {
-				t.Errorf("30ms in the table was %v up: not between 0 and %v", mid, end)
+			} else if mid <= 0 || mid >= sEnd {
+				t.Errorf("one frame in the scroll view was %v up: not between 0 and %v", mid, sEnd)
 			}
 		})
 	}
@@ -557,8 +583,9 @@ func TestCountsDoNotRoll(t *testing.T) {
 		t.Fatalf("the bucket shows %d rows, the test needs a few", n)
 	}
 	h.a.rows = h.a.rows[:len(h.a.rows)-1]
+	h.a.notifyListing()
 	h.tt.Frame()
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the item count animates as it changes")
 	}
 }
@@ -569,7 +596,7 @@ func TestCollapsedTransfersCountsAreSeparate(t *testing.T) {
 	t.Parallel()
 	h := newMotionHarness(t, "light")
 	seedTasks(h)
-	h.a.transfersOpen = false
+	h.a.setTransfersOpen(false)
 	h.tt.Frame()
 	h.rest()
 	for _, s := range []string{"3 active", "1 completed", "2 failed"} {
@@ -583,7 +610,7 @@ func TestCollapsedTransfersCountsAreSeparate(t *testing.T) {
 // count breaks the rule of motion.go.
 func TestOnlyTheTokenMoves(t *testing.T) {
 	t.Parallel()
-	anim := regexp.MustCompile(`\.(AnimatePose|AnimateTo|AnimateColor|Transition|ContentTransition)\(|ui\.Animation\{|SpringOptions`)
+	anim := regexp.MustCompile(`ui\.(Animate|NewAnimated|AnimateTo|Spring|AnimateColorTo|NewAnimatedColor|Keyframes|Loop|NewTimeline|Animation|Transition|SpringOptions)\b|\.(AnimatePose|AnimateTo|AnimateColor|Transition|ContentTransition)\(`)
 	allowed := map[string]string{
 		"motion.go": "",
 	}

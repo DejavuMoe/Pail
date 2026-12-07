@@ -98,24 +98,25 @@ func TestProgressEventsAreCoalesced(t *testing.T) {
 // ---- what a frame derives ----------------------------------------------------------------------
 
 // A frame in which neither the choice nor the rows moved makes none of the
-// values derived from them again; a click mygo's table handles does.
+// values derived from them again, creates zero UI nodes, and does zero frame
+// work; a click mygo's table handles updates only what depends on the choice.
 func TestFramesReuseWhatIsDerivedFromTheSelection(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	if stampField < 0 {
-		t.Fatal("mygo's Selection has no stamp to read any more: every frame would recompute")
-	}
 	h.a.selectAll()
-	h.tt.Frame()
-	h.tt.Frame()
+	h.settle()
 	b := h.a.vc.builds
+	st0 := h.tt.Stats()
 	for range 5 {
 		h.tt.Frame()
 	}
 	if got := h.a.vc.builds; got != b {
 		t.Fatalf("five frames with nothing changed built %+v, want %+v", got, b)
 	}
-	// mygo's table changes the choice on a click, past the counters of ours.
+	if st1 := h.tt.Stats(); st1.Made != st0.Made || st1.Frames != st0.Frames {
+		t.Fatalf("idle frames did work: Made %d->%d, Frames %d->%d", st0.Made, st1.Made, st0.Frames, st1.Frames)
+	}
+	// mygo's table changes the choice on a click through a.selSet.
 	h.mustClick("manifest.json")
 	h.tt.Frame()
 	if keys := h.a.selectedKeys(); len(keys) != 1 || keys[0] != "manifest.json" {
@@ -125,39 +126,132 @@ func TestFramesReuseWhatIsDerivedFromTheSelection(t *testing.T) {
 		t.Fatalf("a click did not invalidate what is derived from the choice: %+v then %+v", b, got)
 	}
 	b = h.a.vc.builds
+	st0 = h.tt.Stats()
 	for range 3 {
 		h.tt.Frame()
 	}
 	if got := h.a.vc.builds; got != b {
 		t.Fatalf("frames after the click built %+v, want %+v", got, b)
 	}
+	if st1 := h.tt.Stats(); st1.Made != st0.Made || st1.Frames != st0.Frames {
+		t.Fatalf("idle frames after click did work: Made %d->%d, Frames %d->%d", st0.Made, st1.Made, st0.Frames, st1.Frames)
+	}
+	assertCleanReactivity(t, h.tt)
 }
 
-func TestSelectionStampSeesEveryChangeOfMygo(t *testing.T) {
-	t.Parallel()
-	var s selection
-	s.touch()
-	gen := s.gen
-	s.sync()
-	if s.gen != gen {
-		t.Fatal("a sync with nothing changed counts as a change")
+func assertCleanReactivity(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Errorf("untracked signal reads: %v", got)
 	}
-	// In this order: removing "a" changes nothing unless it was added first.
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Errorf("signal writes in owned scope: %v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Errorf("static effects reading no signals: %v", got)
+	}
+	if got := tt.StoreWrites(); len(got) > 0 {
+		t.Errorf("store writes outside Update: %v", got)
+	}
+}
+
+func TestSelectionSetReactsToEveryChange(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	a := &app{selSet: ui.NewSet[string]()}
+	gen := a.selGen()
+	if a.selGen() != gen {
+		t.Fatal("reading selGen with nothing changed advanced the counter")
+	}
 	for _, c := range []struct {
 		name string
 		f    func()
 	}{
-		{"add", func() { s.Selection.Add("a") }},
-		{"remove", func() { s.Selection.Remove("a") }},
-		{"clear", func() { s.Selection.Add("b"); s.sync(); s.Selection.Clear() }},
+		{"add", func() { a.selSet.Add("a") }},
+		{"delete", func() { a.selSet.Delete("a") }},
+		{"toggle", func() { a.selSet.Toggle("b") }},
+		{"clear", func() { a.selSet.Clear() }},
+		{"replace", func() { a.selSet.Replace("c", "d") }},
 	} {
-		before := s.gen
+		before := a.selGen()
 		c.f()
-		s.sync()
-		if s.gen == before {
-			t.Errorf("%s through mygo's own methods went unnoticed", c.name)
+		if a.selGen() == before {
+			t.Errorf("%s through ui.Set went unnoticed by selGen", c.name)
 		}
 	}
+}
+
+// MyGo 1.0 deterministic work budgets:
+//  1. Idle frames make 0 nodes and do 0 work.
+//  2. Toggling row selection does not rebuild the object table.
+//  3. Streaming transfer progress updates transfers without rebuilding object
+//     table rows.
+func TestMyGo10WorkBudgets(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	a := h.a
+	mod := time.Date(2026, 3, 14, 9, 26, 0, 0, time.UTC)
+	for i := range 80 {
+		name := fmt.Sprintf("budget-%03d.json", i)
+		a.raw = append(a.raw, Entry{Key: name, Name: name, Size: int64(i+1) * 512, Modified: mod, StorageClass: "STANDARD"})
+	}
+	a.rawGen++
+	a.rebuildRows()
+	h.settle()
+
+	// 1. Idle frames make 0 nodes and perform 0 work.
+	before := h.tt.Stats()
+	for range 5 {
+		h.tt.Frame()
+	}
+	after := h.tt.Stats()
+	if after.Made != before.Made || after.Frames != before.Frames {
+		t.Fatalf("idle frames: Made %d->%d, Frames %d->%d (want 0 delta)", before.Made, after.Made, before.Frames, after.Frames)
+	}
+
+	// 2. Toggling selection with the selection bar already visible does not
+	// rebuild the table rows.
+	a.selSet.Replace("README.txt", "manifest.json")
+	h.settle()
+	rowTextBefore := a.vc.builds.rowText
+	before = h.tt.Stats()
+	a.selSet.Toggle("budget-000.json")
+	h.tt.Frame()
+	after = h.tt.Stats()
+	if a.vc.builds.rowText != rowTextBefore {
+		t.Fatalf("toggling selection rebuilt row texts: %d -> %d", rowTextBefore, a.vc.builds.rowText)
+	}
+	if made := after.Made - before.Made; made > 24 {
+		t.Fatalf("toggling selection made %d nodes (want <= 24; table has %d rows)", made, len(a.rows))
+	}
+
+	// 3. Streaming transfer progress updates transfers without rebuilding
+	// object table rows.
+	a.onEvent(core.Event{Task: Task{
+		ID: "stream-1", Kind: core.KindUpload, Title: "Upload archive.tar.gz",
+		Status: core.StatusRunning, BytesTotal: 100 << 20, BytesDone: 10 << 20, Speed: 20 << 20, Created: mod,
+	}})
+	a.drain()
+	a.setTransfersOpen(true)
+	a.setTransTab(0)
+	h.settle()
+
+	rowTextBefore = a.vc.builds.rowText
+	before = h.tt.Stats()
+	a.onEvent(core.Event{Task: Task{
+		ID: "stream-1", Kind: core.KindUpload, Title: "Upload archive.tar.gz",
+		Status: core.StatusRunning, BytesTotal: 100 << 20, BytesDone: 50 << 20, Speed: 25 << 20, Created: mod,
+	}})
+	a.drain()
+	h.tt.Frame()
+	after = h.tt.Stats()
+	if a.vc.builds.rowText != rowTextBefore {
+		t.Fatalf("transfer progress rebuilt object table row texts: %d -> %d", rowTextBefore, a.vc.builds.rowText)
+	}
+	if made := after.Made - before.Made; made > 40 {
+		t.Fatalf("transfer progress update made %d nodes (want <= 40; object table has %d rows)", made, len(a.rows))
+	}
+	assertCleanReactivity(t, h.tt)
 }
 
 func TestListingDerivedValuesAreKept(t *testing.T) {
@@ -209,6 +303,7 @@ func TestListingDerivedValuesAreKept(t *testing.T) {
 
 func TestFilterDoesNotSortAgain(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := benchApp(2000)
 	a.vc.builds.sorted = 0
 	for _, q := range []string{"0001", "0001 ", "report-0000012", "", "REPORT-00000"} {
@@ -239,6 +334,7 @@ func TestFilterDoesNotSortAgain(t *testing.T) {
 
 func TestFolderSizesArriveInBatches(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := benchApp(10)
 	a.sort = ui.SortOrder{Column: "size"}
 	a.rebuildRows()
@@ -260,6 +356,7 @@ func TestFolderSizesArriveInBatches(t *testing.T) {
 
 func TestClipboardLookupBuildsItsSetOnce(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := benchApp(500)
 	a.mg.clip = clipData{loc: a.scope, cut: true, keys: []string{a.rows[3].Key, a.rows[4].Key}}
 	got := 0
@@ -305,6 +402,7 @@ func TestMenuPredicatesDoNotWalkTheSelection(t *testing.T) {
 // read from its allocations, the headless renderer drawing it all the same.
 func benchTable(b *testing.B, n int) (*app, *ui.Tester) {
 	b.Helper()
+	ui.TakeTurn(b)
 	env, err := newDemoEnv(b.TempDir(), true)
 	if err != nil {
 		b.Fatal(err)
@@ -328,7 +426,7 @@ func benchTable(b *testing.B, n int) (*app, *ui.Tester) {
 		a.raw = append(a.raw, Entry{Key: name, Name: name, Size: int64(i) * 1337, Modified: mod.Add(time.Duration(i) * time.Minute), StorageClass: "STANDARD"})
 	}
 	a.rawGen++
-	a.rowsDirty = true
+	a.rebuildRows()
 	tt.Frame()
 	tt.Frame()
 	return a, tt
@@ -359,7 +457,7 @@ func BenchmarkObjectTableFrame(b *testing.B) {
 		b.ReportAllocs()
 		i := 0
 		for b.Loop() {
-			tt.Move(x, ys[i%2])
+			tt.MoveTo(ui.Point{X: x, Y: ys[i%2]})
 			i++
 		}
 	})
@@ -373,7 +471,7 @@ func BenchmarkObjectTableFrame(b *testing.B) {
 			if i%2 == 1 {
 				dy = -dy
 			}
-			tt.Scroll(x, y, 0, dy)
+			tt.Scroll(ui.Point{X: x, Y: y}, 0, dy)
 			i++
 		}
 	})
@@ -399,7 +497,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	}
 	for _, e := range a.rows {
 		if r, ok := a.rowRects[e.Key]; ok {
-			h.tt.Move(r.X+4, r.Y+r.H/2)
+			h.tt.MoveTo(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 		}
 	}
 	h.mustClick("manifest.json")
@@ -418,21 +516,33 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 			}
 		}
 	}
-	// New rows format their texts again, once.
-	a.sort = ui.SortOrder{Column: "size", Descending: true}
+	// Re-sorting the same visible keys reuses mounted rows without reformatting
+	// row texts.
+	firstBefore := a.rows[0].Key
+	a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 	h.tt.Frame()
+	if a.rows[0].Key == firstBefore && len(a.rows) > 1 {
+		t.Logf("note: first row stayed %q after size sort", firstBefore)
+	}
+	if a.vc.builds.rowText != shown {
+		t.Fatalf("re-sorting unchanged keys formatted %d row texts, want 0", a.vc.builds.rowText-shown)
+	}
+	// A newly added row formats its text once, then stays cached.
+	a.raw = append(a.raw, Entry{Key: "fresh-row.txt", Name: "fresh-row.txt", Size: 42, Modified: time.Now(), StorageClass: "STANDARD"})
+	a.rawGen++
+	a.rebuildRows()
 	h.tt.Frame()
-	resorted := a.vc.builds.rowText
-	if resorted == shown {
-		t.Fatal("a new sort kept the texts of the rows before it")
+	added := a.vc.builds.rowText
+	if added == shown {
+		t.Fatal("a new row did not format its text")
 	}
 	h.tt.Frame()
-	if a.vc.builds.rowText != resorted {
-		t.Fatal("the frame after the sort formatted the rows again")
+	if a.vc.builds.rowText != added {
+		t.Fatal("the frame after adding a row formatted row texts again")
 	}
-	// So does another language: the labels and the class names are words.
+	// Another language formats the rows in the new language: labels and class names are words.
 	h.setLocale("zh-Hans")
-	if a.vc.builds.rowText == resorted {
+	if a.vc.builds.rowText == added {
 		t.Fatal("a new language kept the texts of the old one")
 	}
 	for key, txt := range a.vc.texts {
@@ -440,4 +550,88 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 			t.Fatalf("%s: label %q in the new language", key, txt.label)
 		}
 	}
+}
+
+// rowTexts syncs against rowsGen and locale on entry so an updated entry never
+// serves stale cached strings even before a frame/effect flush runs.
+func TestRowTextsSyncsWithoutEffectFlush(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	a := h.a
+	h.tt.Frame()
+
+	idx := -1
+	for i := range a.raw {
+		if !a.raw[i].Folder {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("no file row in demo listing")
+	}
+	key := a.raw[idx].Key
+	oldSize := a.raw[idx].Size
+	newSize := oldSize + 4096
+	if got := a.rowTexts(&a.raw[idx]).size; got != humanBytes(oldSize) {
+		t.Fatalf("initial cached size = %q, want %q", got, humanBytes(oldSize))
+	}
+
+	// Update raw and rebuildRows without running any frame flush; rowTexts must
+	// immediately invalidate the stale entry.
+	a.raw[idx].Size = newSize
+	a.rawGen++
+	a.rebuildRows()
+	rowIdx := a.byKey[key]
+	if got := a.rowTexts(&a.rows[rowIdx]).size; got != humanBytes(newSize) {
+		t.Fatalf("rowTexts after rebuildRows returned stale size %q, want %q", got, humanBytes(newSize))
+	}
+}
+
+// selVer is initialized unowned so tearing down child Show/DynamicOn/Memo
+// scopes (selection bar, tier changes, locale switches) never disposes and
+// recreates it or spuriously invalidates selection caches.
+func TestSelVerSurvivesOwnerChurn(t *testing.T) {
+	h := newHarness(t, "light") // not parallel: switches locale
+	a := h.a
+	h.settle()
+
+	orig := a.vc.selVer
+	if orig == nil {
+		t.Fatal("selVer was not initialized after settle")
+	}
+
+	// Toggle selection bar visibility (Show branch mount/unmount).
+	a.selSet.Replace("README.txt", "manifest.json")
+	h.settle()
+	a.selSet.Clear()
+	h.settle()
+	a.selSet.Replace("README.txt")
+	h.settle()
+	if a.vc.selVer != orig {
+		t.Fatal("selVer was recreated after selection bar Show churn")
+	}
+
+	// Resize across table column tiers (DynamicOn teardown/rebuild) without
+	// changing selection: selVer stays the same instance and selGen does not advance.
+	genBefore := a.selGen()
+	h.resize(960, 600)
+	h.resize(1440, 900)
+	if a.vc.selVer != orig {
+		t.Fatal("selVer was recreated after table tier DynamicOn churn")
+	}
+	if got := a.selGen(); got != genBefore {
+		t.Fatalf("selGen advanced across tier resize with unchanged selection: %d -> %d", genBefore, got)
+	}
+
+	// Language switch rebuilds the table DynamicOn branch too.
+	h.setLocale("zh-Hans")
+	h.setLocale("en")
+	if a.vc.selVer != orig {
+		t.Fatal("selVer was recreated after locale switch")
+	}
+	if got := a.selGen(); got != genBefore {
+		t.Fatalf("selGen advanced across locale switch with unchanged selection: %d -> %d", genBefore, got)
+	}
+	assertCleanReactivity(t, h.tt)
 }

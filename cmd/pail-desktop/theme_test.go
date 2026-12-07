@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	s "github.com/egoist/mygo/style"
 )
 
 // luminance is the WCAG 2 relative luminance of an opaque color.
-func luminance(c ui.Color) float64 {
+func luminance(c s.Color) float64 {
 	lin := func(v uint8) float64 {
 		x := float64(v) / 255
 		if x <= 0.03928 {
@@ -23,7 +23,7 @@ func luminance(c ui.Color) float64 {
 	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
 }
 
-func contrast(a, b ui.Color) float64 {
+func contrast(a, b s.Color) float64 {
 	x, y := luminance(a), luminance(b)
 	if x < y {
 		x, y = y, x
@@ -41,7 +41,7 @@ func TestTokenContrastFloors(t *testing.T) {
 	for name, k := range map[string]tokens{"paper": lightTokens, "graphite": darkTokens} {
 		checks := []struct {
 			what   string
-			fg, bg ui.Color
+			fg, bg s.Color
 			min    float64
 		}{
 			{"Text on Background", k.Text, k.Background, 7},

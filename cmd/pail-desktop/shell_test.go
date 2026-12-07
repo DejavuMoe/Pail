@@ -46,19 +46,75 @@ func attach(t *testing.T, env *demoEnv, theme string) *harness {
 // or playing (false: motion_test.go, which moves the tester's clock itself).
 func attachMotion(t *testing.T, env *demoEnv, theme string, still bool) *harness {
 	t.Helper()
+	ui.TakeTurn(t)
 	a := newApp(env.Svc, options{theme: theme, width: testW, height: testH, demo: true, still: still})
 	t.Cleanup(a.close)
 	t.Cleanup(func() { testLocale.Store("en") })
+	var h *harness
 	a.localeSet = func(tag string) {
 		if tag == "" {
 			tag = "en"
 		}
 		testLocale.Store(tag)
+		if h != nil && h.tt != nil {
+			h.tt.SetLocale(tag)
+		}
 	}
 	a.localAWS = nil
-	h := &harness{t: t, a: a, env: env, tt: ui.NewTester(a.view, testW, testH)}
+	h = &harness{t: t, a: a, env: env, tt: ui.NewTester(a.view, testW, testH)}
+	t.Cleanup(func() {
+		if !t.Failed() {
+			h.checkReactivity()
+		}
+	})
 	h.settle()
 	return h
+}
+
+// checkReactivity fails the test if any reactive anti-pattern occurred during
+// the test: untracked reads, writes in owned scopes, static effects, or store
+// mutations outside Update.
+func (h *harness) checkReactivity() {
+	h.t.Helper()
+	if u := h.tt.Untracked(); len(u) > 0 {
+		h.t.Errorf("untracked signal reads: %v", u)
+	}
+	if w := h.tt.OwnedWrites(); len(w) > 0 {
+		h.t.Errorf("signal writes in owned scope: %v", w)
+	}
+	if se := h.tt.StaticEffects(); len(se) > 0 {
+		h.t.Errorf("static effects (read no signal): %v", se)
+	}
+	if sw := h.tt.StoreWrites(); len(sw) > 0 {
+		h.t.Errorf("store writes outside Update: %v", sw)
+	}
+}
+
+// turn drains queued app work inside a window turn and draws one frame.
+func (h *harness) turn() {
+	if h.a.uiCtx != nil {
+		h.a.uiCtx.Post(h.a.uiTurn)
+	} else {
+		h.a.uiTurn()
+	}
+	h.tt.Frame()
+}
+
+// clickWith clicks the element labelled or showing s with mods held.
+func (h *harness) clickWith(mods ui.Modifiers, s string) error {
+	h.t.Helper()
+	h.tt.HoldModifiers(mods)
+	err := h.tt.Click(s)
+	h.tt.HoldModifiers(0)
+	return err
+}
+
+// clickAtWith clicks point p with mods held.
+func (h *harness) clickAtWith(mods ui.Modifiers, p ui.Point) {
+	h.t.Helper()
+	h.tt.HoldModifiers(mods)
+	h.tt.ClickAt(p)
+	h.tt.HoldModifiers(0)
 }
 
 // newHarness opens acme-assets, the bucket most tests browse.
@@ -74,10 +130,10 @@ func newHarness(t *testing.T, theme string) *harness {
 func (h *harness) settle() {
 	h.t.Helper()
 	for i := 0; i < 8000; i++ { // a refused connection is retried for a few seconds
-		h.tt.Frame()
+		h.turn()
 		if h.a.idle() && len(h.a.pending) == 0 {
 			h.playOut()
-			h.tt.Frame()
+			h.turn()
 			return
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -98,7 +154,7 @@ func (h *harness) playOut() {
 		return // nothing moves: the frame the test has is the resting one
 	}
 	prev, still := h.sig(), 0
-	for i := 0; i < 90 && (still < 3 || h.tt.FramePending()); i++ {
+	for i := 0; i < 90 && (still < 3 || h.tt.FrameRequested() || h.tt.Animating()); i++ {
 		h.tt.Advance(16 * time.Millisecond)
 		if s := h.sig(); s != prev {
 			prev, still = s, 0
@@ -123,7 +179,7 @@ func (h *harness) sig() uint64 {
 func (h *harness) waitFor(what string, cond func() bool) {
 	h.t.Helper()
 	for i := 0; i < 2500; i++ {
-		h.tt.Frame()
+		h.turn()
 		if cond() {
 			return
 		}
@@ -208,9 +264,9 @@ func (h *harness) writePNG(dir, name string) {
 func (h *harness) writePNGThemes(dir, name string) {
 	h.t.Helper()
 	was := h.a.opts.theme
-	defer func() { h.a.opts.theme = was; h.tt.Frame() }()
+	defer func() { h.a.setThemeMode(was); h.tt.Frame() }()
 	for _, th := range []string{"light", "dark"} {
-		h.a.opts.theme = th
+		h.a.setThemeMode(th)
 		h.tt.Frame()
 		h.tt.Frame()
 		h.writePNG(filepath.Join(dir, th), name)
@@ -249,8 +305,12 @@ func TestShellRendersKeyTexts(t *testing.T) {
 
 func TestDoubleClickFolderAndBreadcrumbUp(t *testing.T) {
 	h := newHarness(t, "light")
-	h.tt.Click("assets")
-	h.tt.Click("assets")
+	r, ok := h.tt.Find("assets")
+	if !ok {
+		t.Fatal("no assets row")
+	}
+	h.tt.ClickCount(r.Center(), 1)
+	h.tt.ClickCount(r.Center(), 2)
 	h.settle()
 	if h.a.scope.Prefix != "assets/" {
 		t.Fatalf("prefix = %q, want assets/ (selected=%v)", h.a.scope.Prefix, h.a.selectedKeys())
@@ -284,9 +344,11 @@ func TestMultiSelectUpdatesStatusBar(t *testing.T) {
 	h.settle()
 	one := h.a.rows[h.a.byKey["README.txt"]].Size
 	h.mustHave("1 selected · " + humanBytes(one))
-	h.tt.ClickWith(ui.Shift, "manifest.json")
+	if err := h.clickWith(ui.Shift, "manifest.json"); err != nil {
+		t.Fatal(err)
+	}
 	h.settle()
-	if n := h.a.sel.Len(); n != 2 {
+	if n := h.a.selSet.PeekLen(); n != 2 {
 		t.Fatalf("selection = %d, want 2", n)
 	}
 	total := one + h.a.rows[h.a.byKey["manifest.json"]].Size
@@ -318,8 +380,8 @@ func TestBigFolderPagesToTheEnd(t *testing.T) {
 	}
 	h.tt.Key(ui.Cmd, ui.KeyA)
 	h.settle()
-	if h.a.sel.Len() != 5000 {
-		t.Errorf("select all = %d", h.a.sel.Len())
+	if h.a.selSet.PeekLen() != 5000 {
+		t.Errorf("select all = %d", h.a.selSet.PeekLen())
 	}
 	h.mustHave("5,000 items selected") // the selection bar
 }

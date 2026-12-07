@@ -34,7 +34,7 @@ type auditCase struct {
 // resize sets the window size the headless tester lays out in.
 func (h *harness) resize(w, ht int) {
 	h.t.Helper()
-	h.tt.SetSize(w, ht)
+	h.tt.Resize(float32(w), float32(ht))
 	h.settle()
 }
 
@@ -82,8 +82,12 @@ func bucketSettingsCase(section string) auditCase {
 			for i, s := range bsSections {
 				if s.label() == section {
 					h.a.mg.bs.section = i
+					if h.a.mg.bs.sectionSig != nil {
+						h.a.mg.bs.sectionSig.Set(i)
+					}
 				}
 			}
+			h.a.notifyDlg()
 			h.settle()
 			h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady || s.state == loadFailed })
 			h.settle()
@@ -97,6 +101,7 @@ func dialogCases() []auditCase {
 		{name: "account-add-aws", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.a.openAccountForm(false)
 			h.a.af.provider = 0
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "account-add-s3-advanced", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
@@ -104,7 +109,7 @@ func dialogCases() []auditCase {
 		}},
 		{name: "account-add-s3-advanced-scrolled", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.openAdvancedAccountForm()
-			h.tt.Scroll(480, 300, 0, -400) // the bar shows while the body moves
+			h.tt.Scroll(ui.Point{X: 480, Y: 300}, 0, -400) // the bar shows while the body moves
 			h.tt.Frame()
 		}},
 		{name: "select-open", footer: []string{"Cancel", "Save"}, setup: func(h *harness) {
@@ -116,6 +121,7 @@ func dialogCases() []auditCase {
 			h.a.openEmptyBucket("acme-versioned")
 			h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, "acme-versioned") })
 			h.a.mg.eb.all = true
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "account-edit-cdn-errors", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
@@ -123,6 +129,8 @@ func dialogCases() []auditCase {
 			h.settle()
 			h.a.af.advanced = true
 			h.a.af.cdnURL, h.a.af.cdnBuckets = "ftp://cdn.example.com", "Not_A_Bucket"
+			h.a.notifyDlg()
+			h.settle()
 			h.mustClick("Save")
 		}},
 		{name: "account-test-failed", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
@@ -130,6 +138,7 @@ func dialogCases() []auditCase {
 			h.a.af.provider = 1
 			h.a.af.advanced = true
 			h.a.af.test, h.a.af.testMsg = testFailed, "Can't reach the server. Check the connection and the endpoint"
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "chrome-about", footer: []string{"Close"}, setup: func(h *harness) { h.a.run("about", "test"); h.settle() }},
@@ -139,25 +148,32 @@ func dialogCases() []auditCase {
 			h.a.openNewBucket()
 			h.a.mg.nb.name = "Bad_Name"
 			h.a.mg.nb.err = "BucketAlreadyOwnedByYou: you already own this bucket"
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "bucket-delete", footer: []string{"Cancel", "Delete bucket"}, setup: func(h *harness) {
 			h.a.openDeleteBucket("acme-backups")
 			h.a.mg.db.err, h.a.mg.db.notEmpty = "The bucket you tried to delete is not empty", true
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "bucket-empty", footer: []string{"Cancel", "Empty bucket"}, setup: func(h *harness) { h.a.openEmptyBucket("acme-assets"); h.settle() }},
 		{name: "delete-confirm", footer: []string{"Cancel", "Delete 2 items"}, setup: func(h *harness) {
 			h.mustClick("README.txt")
-			h.tt.ClickWith(ui.Shift, "manifest.json")
+			h.tt.HoldModifiers(ui.Shift)
+			if err := h.tt.Click("manifest.json"); err != nil {
+				h.t.Fatal(err)
+			}
+			h.tt.HoldModifiers(0)
 			h.settle()
 			h.a.askDelete()
 			h.settle()
 		}},
-		{name: "folder-new", footer: []string{"Cancel", "Create"}, setup: func(h *harness) { h.a.newFolder = true; h.settle() }},
+		{name: "folder-new", footer: []string{"Cancel", "Create"}, setup: func(h *harness) { h.a.setNewFolderOpen(true); h.settle() }},
 		{name: "confirm-generic", footer: []string{"Cancel", "Remove"}, setup: func(h *harness) {
 			h.a.confirm = confirmState{open: true, title: "Remove configuration?", rows: h.a.scopeRows(Scope{Bucket: bkt}), danger: true, action: "Remove",
 				message: "The bucket goes back to the provider's default for this setting."}
+			h.a.setConfirmOpen(true)
 			h.settle()
 		}},
 		{name: "storage-class", footer: []string{"Cancel", "Apply"}, setup: func(h *harness) {
@@ -175,6 +191,7 @@ func dialogCases() []auditCase {
 			h.a.openBucketCopy(bkt, true)
 			h.settle()
 			h.a.objOps.bc.confirming = true
+			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "signed-url-options", footer: []string{"Cancel", "Generate"}, setup: func(h *harness) {
@@ -266,8 +283,9 @@ func seedTasks(h *harness) {
 	}
 	h.a.reindexTasks()
 	h.a.rebuildTransfers()
-	h.a.transfersOpen = true
 	h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
+	h.a.setTransfersOpen(true)
+	h.a.notifyTasks()
 	h.tt.Frame()
 }
 
@@ -277,12 +295,16 @@ func browserCases() []auditCase {
 		{name: "browser-selected-file", setup: func(h *harness) { h.mustClick("manifest.json") }},
 		{name: "browser-multi", setup: func(h *harness) {
 			h.mustClick("README.txt")
-			h.tt.ClickWith(ui.Shift, "manifest.json")
+			h.tt.HoldModifiers(ui.Shift)
+			if err := h.tt.Click("manifest.json"); err != nil {
+				h.t.Fatal(err)
+			}
+			h.tt.HoldModifiers(0)
 			h.settle()
 		}},
 		{name: "browser-folder-selected", setup: func(h *harness) { h.mustClick("assets") }},
 		{name: "browser-no-match", setup: func(h *harness) { h.a.search = "zzzz"; h.a.rebuildRows(); h.settle() }},
-		{name: "browser-inspector-closed", setup: func(h *harness) { h.a.inspectorOpen = false; h.settle() }},
+		{name: "browser-inspector-closed", setup: func(h *harness) { h.a.setInspectorOpen(false); h.settle() }},
 		{name: "browser-toast", setup: func(h *harness) {
 			h.a.toast("Bucket name copied")
 			h.tt.Frame()
@@ -296,13 +318,13 @@ func browserCases() []auditCase {
 			h.tt.Frame()
 		}},
 		{name: "browser-transfers", setup: func(h *harness) { seedTasks(h) }},
-		{name: "browser-transfers-failed", setup: func(h *harness) { seedTasks(h); h.a.transTab = 2; h.tt.Frame() }},
-		{name: "browser-transfers-completed", setup: func(h *harness) { seedTasks(h); h.a.transTab = 1; h.tt.Frame() }},
+		{name: "browser-transfers-failed", setup: func(h *harness) { seedTasks(h); h.a.setTransTab(2); h.tt.Frame() }},
+		{name: "browser-transfers-completed", setup: func(h *harness) { seedTasks(h); h.a.setTransTab(1); h.tt.Frame() }},
 		{name: "browser-transfers-collapsed", setup: func(h *harness) {
 			seedTasks(h)
-			h.a.transfersOpen = false
 			h.a.tl.tr.userCollapsed = true
 			h.a.tl.tr.prevOpen = false
+			h.a.setTransfersOpen(false)
 			h.tt.Frame()
 		}},
 		{name: "browser-versions-tab", setup: func(h *harness) { h.mustClick("manifest.json"); h.mustClick("Versions"); h.settle() }},
@@ -370,6 +392,8 @@ func toolCases() []auditCase {
 			h.a.syncSelect(0)
 			h.settle()
 			h.a.tl.sync.f.name = "Docs v2"
+			h.a.tl.sync.syncSigs()
+			h.a.tl.sync.bump()
 			h.tt.Frame()
 			h.mustClick("New")
 		}},

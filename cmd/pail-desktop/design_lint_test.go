@@ -47,6 +47,11 @@ func selectorCallName(call *ast.CallExpr) (recvIdent, selName string, ok bool) {
 func TestDesignLintFontWeights(t *testing.T) {
 	t.Parallel()
 	fset, files := parseDesktopSources(t)
+	allowedWeightNames := map[string]bool{
+		"Normal":   true,
+		"Medium":   true,
+		"Semibold": true,
+	}
 	for name, f := range files {
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
@@ -57,14 +62,21 @@ func TestDesignLintFontWeights(t *testing.T) {
 			if !ok || sel != "FontWeight" || len(call.Args) != 1 {
 				return true
 			}
-			lit, ok := call.Args[0].(*ast.BasicLit)
-			if !ok || lit.Kind != token.INT {
-				return true
-			}
-			w, err := strconv.Atoi(lit.Value)
-			if err != nil || (w != 400 && w != 500 && w != 600) {
-				pos := fset.Position(call.Pos())
-				t.Errorf("%s:%d: FontWeight(%s) violates 400/500/600 weight scale", name, pos.Line, lit.Value)
+			switch arg := call.Args[0].(type) {
+			case *ast.BasicLit:
+				if arg.Kind != token.INT {
+					return true
+				}
+				w, err := strconv.Atoi(arg.Value)
+				if err != nil || (w != 400 && w != 500 && w != 600) {
+					pos := fset.Position(call.Pos())
+					t.Errorf("%s:%d: FontWeight(%s) violates 400/500/600 weight scale", name, pos.Line, arg.Value)
+				}
+			case *ast.SelectorExpr:
+				if !allowedWeightNames[arg.Sel.Name] {
+					pos := fset.Position(call.Pos())
+					t.Errorf("%s:%d: FontWeight(%s) violates 400/500/600 weight scale", name, pos.Line, arg.Sel.Name)
+				}
 			}
 			return true
 		})
@@ -85,7 +97,7 @@ func TestDesignLintShadowsOnlyInOverlayAndSwitch(t *testing.T) {
 			}
 			if _, sel, ok := selectorCallName(call); ok && sel == "Shadow" {
 				pos := fset.Position(call.Pos())
-				t.Errorf("%s:%d: .Shadow() is allowed only in overlay.go and controls.go", name, pos.Line)
+				t.Errorf("%s:%d: Shadow() is allowed only in overlay.go and controls.go", name, pos.Line)
 			}
 			return true
 		})
@@ -122,7 +134,8 @@ func TestDesignLintSplitOnlyThroughAppSplit(t *testing.T) {
 			if !ok {
 				return true
 			}
-			if id, isID := sel.X.(*ast.Ident); isID && id.Name == "ui" && (sel.Sel.Name == "Split" || sel.Sel.Name == "SplitVertical") {
+			if id, isID := sel.X.(*ast.Ident); isID && id.Name == "ui" &&
+				(sel.Sel.Name == "Split" || sel.Sel.Name == "SplitVertical" || sel.Sel.Name == "SplitPercent" || sel.Sel.Name == "SplitVerticalPercent") {
 				pos := fset.Position(sel.Pos())
 				t.Errorf("%s:%d: ui.%s must go through (*app).split in layout.go", name, pos.Line, sel.Sel.Name)
 			}
@@ -151,7 +164,7 @@ func TestDesignLintScrollAreasReserveGutter(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if recv == "ui" && sel == "Scroll" {
+				if recv == "ui" && (sel == "ScrollView" || sel == "Scroll") {
 					hasScroll = true
 					scrollLine = fset.Position(call.Pos()).Line
 				}
@@ -161,7 +174,7 @@ func TestDesignLintScrollAreasReserveGutter(t *testing.T) {
 				return true
 			})
 			if hasScroll && !hasInsets {
-				t.Errorf("%s:%d: %s calls ui.Scroll without ScrollbarInsets", name, scrollLine, fn.Name.Name)
+				t.Errorf("%s:%d: %s calls ui.ScrollView without ScrollbarInsets", name, scrollLine, fn.Name.Name)
 			}
 		}
 	}
@@ -213,14 +226,18 @@ func TestDesignLintNoHardcodedUIStrings(t *testing.T) {
 		"Placeholder": {0},
 	}
 	checkedFuncs := map[string][]int{
-		"fieldLabel":      {1},
-		"sectionLabel":    {1},
-		"mutedText":       {1},
-		"emptyBlock":      {2, 3}, // arg 1 is icon name
-		"primaryButton":   {1},
-		"secondaryButton": {1},
-		"dangerButton":    {1},
-		"ghostButton":     {2, 3}, // arg 1 is icon
+		"fieldLabel":          {0},
+		"sectionLabel":        {0},
+		"sectionTitle":        {0},
+		"mutedText":           {0},
+		"subtleText":          {0},
+		"emptyBlock":          {1, 2}, // arg 0 is icon name
+		"emptyLines":          {1, 2}, // arg 0 is icon name
+		"primaryButton":       {0},
+		"secondaryButton":     {0},
+		"dangerButton":        {0},
+		"dangerOutlineButton": {0},
+		"ghostButton":         {1, 2}, // arg 0 is icon
 	}
 
 	for name, f := range files {
@@ -233,7 +250,7 @@ func TestDesignLintNoHardcodedUIStrings(t *testing.T) {
 			switch fn := call.Fun.(type) {
 			case *ast.SelectorExpr:
 				if id, isID := fn.X.(*ast.Ident); isID && id.Name == "ui" && fn.Sel.Name == "Text" {
-					indices = []int{1}
+					indices = []int{0}
 				} else if idx, ok := checkedSelectors[fn.Sel.Name]; ok {
 					indices = idx
 				}
