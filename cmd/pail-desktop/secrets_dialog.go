@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -12,77 +13,111 @@ import (
 
 // secretsState is the "Manage secrets" dialog: the references that upload
 // rules use for SSE-C keys and ZIP passwords. Values go to the keyring and are
-// never shown again.
+// never shown again. open and openSig are what mgmt.go keeps in step with the
+// dialog flags; the form is the store.
 type secretsState struct {
-	open        bool
-	openSig     *ui.Signal[bool]
+	openFlag
+	form *ui.Store[secretsForm]
+}
+
+// secretsForm is one opening of the dialog.
+type secretsForm struct {
+	id          int
+	refs        []string // the references the keyring holds
 	name, value string
 	err         string
 	busy        bool
 }
 
+// st is the dialog's form store (made on first use).
+func (s *secretsState) st() *ui.Store[secretsForm] {
+	if s.form == nil {
+		s.form = ui.NewStore(secretsForm{})
+	}
+	return s.form
+}
+
 func (a *app) openSecrets() {
-	sig := ensureSig(&a.tl.secrets.openSig, false)
-	a.tl.secrets = secretsState{open: true, openSig: sig}
-	sig.Set(true)
-	a.notifyDlg()
+	s := &a.tl.secrets
+	s.st().Set(secretsForm{id: nextFormID(), refs: a.svc.SecretRefs()})
+	s.setOpen(true)
+}
+
+// secretsRefresh reads the references again, after one was added or removed.
+func (a *app) secretsRefresh() {
+	refs := a.svc.SecretRefs()
+	a.tl.secrets.st().Update(func(f *secretsForm) { f.refs = refs })
 }
 
 func (a *app) secretAdd() {
-	s := &a.tl.secrets
-	name := strings.TrimSpace(s.name)
+	st := a.tl.secrets.st()
+	f := st.Peek()
+	name := strings.TrimSpace(f.name)
+	fail := func(msg string) { st.Update(func(f *secretsForm) { f.err = msg }) }
 	switch {
-	case s.busy:
+	case f.busy:
 		return
 	case name == "":
-		s.err = locales.SecretsEnterName()
-		a.notifyDlg()
+		fail(locales.SecretsEnterName())
 		return
-	case s.value == "":
-		s.err = locales.SecretsEnterValue()
-		a.notifyDlg()
+	case f.value == "":
+		fail(locales.SecretsEnterValue())
 		return
 	}
-	value := s.value
-	s.busy, s.err = true, ""
-	a.notifyDlg()
+	id, value := f.id, f.value
+	st.Update(func(f *secretsForm) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
 		err := a.svc.SetSecret(name, value)
 		return func() {
-			s.busy = false
+			// The keyring took the secret (or refused it) whichever form is up;
+			// only the form that asked is told, and the dialog's list is read
+			// again either way.
+			mine := st.Peek().id == id
 			if err != nil {
-				s.err = a.noteErr(err, "secret", func() {
-					if s.open && s.name == name && s.value == value {
+				msg := a.noteErr(err, "secret", func() {
+					cur := st.Peek()
+					if a.tl.secrets.open && cur.id == id && cur.name == f.name && cur.value == value {
 						a.secretAdd()
 					}
 				})
-				a.notifyDlg()
+				if mine {
+					st.Update(func(f *secretsForm) { f.busy, f.err = false, msg })
+				} else {
+					a.toast(msg)
+				}
 				return
 			}
-			s.name, s.value = "", ""
-			a.notifyDlg()
+			a.secretsRefresh()
+			if mine {
+				st.Update(func(f *secretsForm) { f.busy, f.name, f.value = false, "", "" })
+			}
 			a.toast(locales.SecretsSaved(name))
 		}
 	})
 }
 
 func (a *app) secretAskDelete(name string) {
+	id := a.tl.secrets.st().Peek().id
 	a.confirm = confirmState{
 		open: true, title: locales.SecretsDeleteTitle(),
 		rows:    []KV{{locales.SecretsRowSecret(), name}},
 		message: locales.SecretsDeleteMessage(),
 		action:  locales.CommonDelete(), danger: true,
 		run: func() {
-			s := &a.tl.secrets
+			st := a.tl.secrets.st()
 			a.bg(func() func() {
 				err := a.svc.DeleteSecret(name)
 				return func() {
 					if err != nil {
-						s.err = humanError(err)
-						a.notifyDlg()
+						if st.Peek().id == id {
+							msg := humanError(err)
+							st.Update(func(f *secretsForm) { f.err = msg })
+						} else {
+							a.toast(humanError(err))
+						}
 						return
 					}
-					a.notifyDlg()
+					a.secretsRefresh()
 					a.toast(locales.SecretsDeleted(name))
 				}
 			})
@@ -93,21 +128,20 @@ func (a *app) secretAskDelete(name string) {
 
 func (a *app) secretsDialog() {
 	s := &a.tl.secrets
-	openSig := dlgOpenSig(s.open, &s.openSig)
+	st := s.st()
+	openSig := s.sig()
 	ui.Watch(openSig.Get, func(on, _ bool) { s.open = on })
 	dialog(openSig, func() string {
 		return locales.SecretsTitle()
 	}, func() {
-		nameSig := ui.NewSignal(s.name)
-		valSig := ui.NewSignal(s.value)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			nameSig.Set(s.name)
-			valSig.Set(s.value)
-		})
+		nameSig := storeSig(st, func(f *secretsForm) *string { return &f.name })
+		valSig := storeSig(st, func(f *secretsForm) *string { return &f.value })
+		refs := st.SelectFunc(func(f *secretsForm) []string { return f.refs }, slices.Equal)
+		errMsg := st.Select(func(f *secretsForm) string { return f.err })
+		busy := st.Select(func(f *secretsForm) bool { return f.busy })
 		well(ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.MaxHeight(168))).Children(func() {
 			ui.Dynamic(func() {
-				a.dlgRev.Get()
-				refs := a.svc.SecretRefs()
+				refs := refs.Get()
 				if len(refs) == 0 {
 					ui.Text(locales.SecretsNone()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
 					return
@@ -134,52 +168,30 @@ func (a *app) secretsDialog() {
 					in := inputBox(nameSig, locales.SecretsNameLabel(), locales.CommonName(), inputOpts{
 						mono: true,
 						invalidFn: func() bool {
-							a.dlgRev.Get()
-							return s.err != "" && strings.TrimSpace(nameSig.Get()) == ""
+							return errMsg.Get() != "" && strings.TrimSpace(nameSig.Get()) == ""
 						},
 					})
-					in.OnChange(func() {
-						s.name = nameSig.Peek()
-						s.err = ""
-						a.notifyDlg()
-					})
+					in.OnChange(storeSet(st, nameSig, func(f *secretsForm) *string { return &f.name }, func(f *secretsForm) { f.err = "" }))
 				})
 				ui.Box().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
 					in := inputBox(valSig, locales.SecretsValueLabel(), locales.CommonValue(), inputOpts{password: true})
-					in.OnChange(func() {
-						s.value = valSig.Peek()
-						s.err = ""
-						a.notifyDlg()
-					})
+					in.OnChange(storeSet(st, valSig, func(f *secretsForm) *string { return &f.value }, func(f *secretsForm) { f.err = "" }))
 					in.OnSubmit(func() {
 						a.secretAdd()
 					})
 				})
-				secondaryButton(locales.CommonAdd(), false).Disabled(func() bool {
-					a.dlgRev.Get()
-					return s.busy
-				}).OnClick(func() {
+				secondaryButton(locales.CommonAdd(), false).Disabled(busy.Get).OnClick(func() {
 					a.secretAdd()
 				})
 			})
-			ui.Show(func() bool {
-				a.dlgRev.Get()
-				return s.err != ""
-			}, func() {
-				ui.Text(func() string {
-					a.dlgRev.Get()
-					return s.err
-				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
+			ui.Show(func() bool { return errMsg.Get() != "" }, func() {
+				ui.Text(errMsg.Get).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
 			})
 		})
 	}, func() {
-		inLanguage(func() {
-			buttonRow(func() {
-				primaryButton(locales.CommonDone(), false).OnClick(func() {
-					s.open = false
-					openSig.Set(false)
-					a.notifyDlg()
-				})
+		buttonRow(func() {
+			primaryButton(locales.CommonDone(), false).OnClick(func() {
+				s.setOpen(false)
 			})
 		})
 	})

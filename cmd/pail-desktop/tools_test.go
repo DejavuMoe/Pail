@@ -52,8 +52,8 @@ func (h *harness) openCloudFront() *fakeCF {
 func (h *harness) openAdvancedAccountForm() {
 	h.t.Helper()
 	h.a.openAccountForm(false)
-	h.a.af.provider = 1
-	h.a.af.advanced = true
+	h.a.af.update(func(f *acctState) { f.provider = 1 })
+	h.a.af.update(func(f *acctState) { f.advanced = true })
 	h.a.notifyDlg()
 	h.settle()
 }
@@ -195,23 +195,23 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 	h.settle()
 	h.mustClick("Manage secrets…")
 	h.mustHave("Secrets", "No secrets yet", "Done")
-	s := &h.a.tl.secrets
-	s.name, s.value = "backup-zip", "p4ss"
+	s := h.a.tl.secrets.st()
+	s.Update(func(f *secretsForm) { f.name, f.value = "backup-zip", "p4ss" })
 	h.a.notifyDlg()
 	h.snap("secrets-dialog-light")
 	h.mustClick("Add")
 	h.waitFor("secret saved", func() bool { return slices.Contains(h.a.svc.SecretRefs(), "backup-zip") })
 	h.settle()
 	h.mustHave("backup-zip")
-	if s.name != "" || s.value != "" {
+	if f := s.Peek(); f.name != "" || f.value != "" {
 		t.Error("the fields were not cleared after adding")
 	}
 	// An empty value is refused before the service is asked.
-	s.name = "x"
+	s.Update(func(f *secretsForm) { f.name = "x" })
 	h.a.notifyDlg()
 	h.mustClick("Add")
-	if s.err != "Enter a value" {
-		t.Errorf("error = %q", s.err)
+	if f := s.Peek(); f.err != "Enter a value" {
+		t.Errorf("error = %q", f.err)
 	}
 	// The reference is offered to rules.
 	if got := h.a.refChoices("Choose…", ""); len(got) != 2 || got[1].Value != "backup-zip" {

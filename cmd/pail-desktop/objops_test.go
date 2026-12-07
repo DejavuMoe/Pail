@@ -818,7 +818,7 @@ func TestSettingsLogSwitchPersistsAndOpensTheLogFolder(t *testing.T) {
 	// The switch sits right of its label; clicking it saves at once.
 	h.clickSettingSwitch("Write diagnostic log")
 	h.waitFor("log setting saved", func() bool { return h.env.Svc.Settings().LogToFile })
-	if !h.a.sf.logOn {
+	if !h.a.sf.now().logOn {
 		t.Error("the switch does not show on")
 	}
 	raw, err := os.ReadFile(filepath.Join(h.env.Dir, "settings.json"))

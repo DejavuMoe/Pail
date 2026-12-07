@@ -26,8 +26,9 @@ func closedPortURL(t *testing.T) string {
 }
 
 func (h *harness) fillAccount(name, endpoint, access, secret string) {
-	f := &h.a.af
-	f.provider, f.name, f.endpoint, f.access, f.secret = 1, name, endpoint, access, secret
+	h.a.af.update(func(f *acctState) {
+		f.provider, f.name, f.endpoint, f.access, f.secret = 1, name, endpoint, access, secret
+	})
 	h.a.notifyDlg()
 	h.settle()
 }
@@ -66,17 +67,17 @@ func TestAccountDialogValidation(t *testing.T) {
 		t.Fatal("an invalid form was saved")
 	}
 	// S3-compatible shows the endpoint and path-style, and checks the URL.
-	h.a.af.provider, h.a.af.endpoint = 1, "ftp://nope"
+	h.a.af.update(func(f *acctState) { f.provider, f.endpoint = 1, "ftp://nope" })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Endpoint", "Path-style addressing", "Use an http:// or https:// URL")
 	// Credentials follow the select.
-	h.a.af.creds = core.CredProfile
+	h.a.af.update(func(f *acctState) { f.creds = core.CredProfile })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Profile", "Enter a profile name")
 	h.mustNotHave("Secret access key")
-	h.a.af.creds = core.CredAnonymous
+	h.a.af.update(func(f *acctState) { f.creds = core.CredAnonymous })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Profile", "Access key ID")
@@ -95,9 +96,9 @@ func TestAccountTestConnectionSuccessAndFailure(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.fillAccount("Staging", h.env.Srv.URL, "demo", "demo-secret")
 	h.mustClick("Test connection")
-	h.waitFor("test result", func() bool { return h.a.af.test == testOK || h.a.af.test == testFailed })
-	if h.a.af.test != testOK {
-		t.Fatalf("test against s3test failed: %s", h.a.af.testMsg)
+	h.waitFor("test result", func() bool { return h.a.af.now().test == testOK || h.a.af.now().test == testFailed })
+	if h.a.af.now().test != testOK {
+		t.Fatalf("test against s3test failed: %s", h.a.af.now().testMsg)
 	}
 	h.mustHave("Connected")
 	h.snap("account-dialog-light")
@@ -105,12 +106,12 @@ func TestAccountTestConnectionSuccessAndFailure(t *testing.T) {
 		t.Fatal("testing must not save the account")
 	}
 
-	h.a.af.endpoint = closedPortURL(t)
+	h.a.af.update(func(f *acctState) { f.endpoint = closedPortURL(t) })
 	h.a.notifyDlg()
 	h.mustClick("Test connection")
-	h.waitFor("failed test", func() bool { return h.a.af.test == testFailed })
-	if !strings.Contains(h.a.af.testMsg, "Can't reach the server") {
-		t.Errorf("failure text = %q", h.a.af.testMsg)
+	h.waitFor("failed test", func() bool { return h.a.af.now().test == testFailed })
+	if !strings.Contains(h.a.af.now().testMsg, "Can't reach the server") {
+		t.Errorf("failure text = %q", h.a.af.now().testMsg)
 	}
 	h.mustHave("Can't reach the server")
 	if len(h.env.Svc.Accounts()) != 1 {
@@ -123,7 +124,7 @@ func TestAccountSaveAddsAndSwitches(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openAccountForm(false)
 	h.fillAccount("Staging", h.env.Srv.URL, "demo", "demo-secret")
-	h.a.af.path = true
+	h.a.af.update(func(f *acctState) { f.path = true })
 	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
@@ -154,7 +155,7 @@ func TestAccountSwitcherMenuListsAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.a.af.open || h.a.af.editing != "" {
+	if !h.a.af.open || h.a.af.now().editing != "" {
 		t.Fatalf("Add account… did not open an empty form: %+v", h.a.af)
 	}
 }
@@ -164,11 +165,11 @@ func TestEditAccountKeepsSecretWhenLeftEmpty(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openAccountForm(true)
 	h.settle()
-	if h.a.af.name != demoAccountName || h.a.af.secret != "" || !h.a.af.hasSec {
+	if h.a.af.now().name != demoAccountName || h.a.af.now().secret != "" || !h.a.af.now().hasSec {
 		t.Fatalf("form not filled from the account: %+v", h.a.af)
 	}
 	h.mustHave("Edit account")
-	h.a.af.name = "Demo renamed"
+	h.a.af.update(func(f *acctState) { f.name = "Demo renamed" })
 	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("renamed", func() bool { return h.env.Svc.Accounts()[0].Name == "Demo renamed" && !h.a.af.open })
@@ -298,13 +299,13 @@ func TestSettingsApplyAsTheyChange(t *testing.T) {
 	// the field goes back to the saved value and nothing is written.
 	h.editSetting("Part size", "1")
 	h.mustHave("Enter a whole number from 5 to 5120 MiB")
-	if h.a.sf.part != "16" || h.env.Svc.Settings().PartSizeMiB != 16 {
-		t.Fatalf("an invalid part size stuck: field %q, saved %d", h.a.sf.part, h.env.Svc.Settings().PartSizeMiB)
+	if h.a.sf.now().part != "16" || h.env.Svc.Settings().PartSizeMiB != 16 {
+		t.Fatalf("an invalid part size stuck: field %q, saved %d", h.a.sf.now().part, h.env.Svc.Settings().PartSizeMiB)
 	}
 	h.editSetting("Concurrent uploads", "abc")
 	h.mustHave("Enter a whole number from 1 to 64")
-	if h.a.sf.upload != "8" || h.env.Svc.Settings().Limits.Upload != 8 {
-		t.Fatalf("an invalid upload limit stuck: field %q", h.a.sf.upload)
+	if h.a.sf.now().upload != "8" || h.env.Svc.Settings().Limits.Upload != 8 {
+		t.Fatalf("an invalid upload limit stuck: field %q", h.a.sf.now().upload)
 	}
 
 	// A valid one saves on Enter...
@@ -333,8 +334,8 @@ func TestSettingsApplyAsTheyChange(t *testing.T) {
 	h.fieldBefore("Choose…")
 	h.replaceAndEnter("relative/path")
 	h.mustHave("Use a full folder path")
-	if h.a.sf.dir != picked || h.env.Svc.Settings().DefaultDownloadDir != picked {
-		t.Fatalf("a relative folder stuck: %q", h.a.sf.dir)
+	if h.a.sf.now().dir != picked || h.env.Svc.Settings().DefaultDownloadDir != picked {
+		t.Fatalf("a relative folder stuck: %q", h.a.sf.now().dir)
 	}
 	h.mustClick("Clear download folder")
 	h.waitFor("folder cleared", func() bool { return h.env.Svc.Settings().DefaultDownloadDir == "" })
@@ -361,8 +362,8 @@ func TestSettingsSaveFailureIsShownInline(t *testing.T) {
 	}
 	h.editSetting("Part size", "64")
 	h.waitFor("failure", func() bool { return strings.Contains(strings.Join(h.tt.Texts(), "\n"), "Could not save") })
-	if h.a.sf.part != "16" {
-		t.Errorf("the field kept %q after the save failed", h.a.sf.part)
+	if h.a.sf.now().part != "16" {
+		t.Errorf("the field kept %q after the save failed", h.a.sf.now().part)
 	}
 }
 
@@ -385,17 +386,17 @@ func TestSettingsLatestIntentSurvivesPendingSave(t *testing.T) {
 	h.a.loadSettingsForm()
 	initial := h.a.svc.Settings()
 	h.a.settingsMu.Lock()
-	h.a.sf.conflict = string(core.ConflictOverwrite)
+	h.a.sf.update(func(f *settingsState) { f.conflict = string(core.ConflictOverwrite) })
 	h.a.commitConflict()
-	h.a.sf.conflict = string(initial.Conflict)
+	h.a.sf.update(func(f *settingsState) { f.conflict = string(initial.Conflict) })
 	h.a.commitConflict()
-	h.a.sf.part = "32"
+	h.a.sf.update(func(f *settingsState) { f.part = "32" })
 	h.a.commitNumber(numSettings[4])
-	h.a.sf.part = "16"
+	h.a.sf.update(func(f *settingsState) { f.part = "16" })
 	h.a.commitNumber(numSettings[4])
-	h.a.sf.dir = t.TempDir()
+	h.a.sf.update(func(f *settingsState) { f.dir = t.TempDir() })
 	h.a.commitDir()
-	h.a.sf.dir = initial.DefaultDownloadDir
+	h.a.sf.update(func(f *settingsState) { f.dir = initial.DefaultDownloadDir })
 	h.a.commitDir()
 	h.a.setKeepRecentOps(true)
 	h.a.settingsMu.Unlock()
@@ -419,18 +420,18 @@ func TestSettingsStaleFailureDoesNotRevertLaterIntent(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.loadSettingsForm()
 	refuseConfigWrite(t, h, "settings.json")
-	h.a.sf.conflict = string(core.ConflictOverwrite)
+	h.a.sf.update(func(f *settingsState) { f.conflict = string(core.ConflictOverwrite) })
 	h.a.commitConflict()
 	old := nextCompletion(t, h.a)
 	if err := os.Remove(filepath.Join(h.env.Dir, "settings.json")); err != nil {
 		t.Fatal(err)
 	}
-	h.a.sf.conflict = string(core.ConflictSkip)
+	h.a.sf.update(func(f *settingsState) { f.conflict = string(core.ConflictSkip) })
 	h.a.commitConflict()
 	nextCompletion(t, h.a)()
 	old()
-	if h.a.sf.conflict != string(core.ConflictSkip) || h.a.sf.errs["conflict"] != "" || h.a.svc.Settings().Conflict != core.ConflictSkip {
-		t.Fatalf("stale failure reverted a later save: form=%q err=%q saved=%q", h.a.sf.conflict, h.a.sf.errs["conflict"], h.a.svc.Settings().Conflict)
+	if h.a.sf.now().conflict != string(core.ConflictSkip) || h.a.sf.now().errs["conflict"] != "" || h.a.svc.Settings().Conflict != core.ConflictSkip {
+		t.Fatalf("stale failure reverted a later save: form=%q err=%q saved=%q", h.a.sf.now().conflict, h.a.sf.now().errs["conflict"], h.a.svc.Settings().Conflict)
 	}
 }
 
@@ -465,8 +466,8 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			h := newHarness(t, "light")
 			h.a.openAccountForm(false)
-			h.a.af.name, h.a.af.creds = "first-account", core.CredAnonymous
-			h.a.af.provider, h.a.af.endpoint = 1, h.env.Srv.URL
+			h.a.af.update(func(f *acctState) { f.name, f.creds = "first-account", core.CredAnonymous })
+			h.a.af.update(func(f *acctState) { f.provider, f.endpoint = 1, h.env.Srv.URL })
 			if fail {
 				refuseConfigWrite(t, h, "accounts.json")
 			}
@@ -474,11 +475,11 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 			old := nextCompletion(t, h.a)
 			h.a.setAfOpen(false)
 			h.a.openAccountForm(false)
-			h.a.af.name = "later-unsent-account"
+			h.a.af.update(func(f *acctState) { f.name = "later-unsent-account" })
 			h.a.notifyDlg()
 			old()
-			if f := h.a.af; !f.open || f.name != "later-unsent-account" || f.saving || f.saveErr != "" || h.a.accountID != h.env.Account.ID {
-				t.Fatalf("old account save changed new dialog/selection: open=%v name=%q saving=%v err=%q account=%q", f.open, f.name, f.saving, f.saveErr, h.a.accountID)
+			if f, s := h.a.af, h.a.af.now(); !f.open || s.name != "later-unsent-account" || s.saving || s.saveErr != "" || h.a.accountID != h.env.Account.ID {
+				t.Fatalf("old account save changed new dialog/selection: open=%v name=%q saving=%v err=%q account=%q", f.open, s.name, s.saving, s.saveErr, h.a.accountID)
 			}
 			added := slices.ContainsFunc(h.a.accounts, func(a Account) bool { return a.Name == "first-account" })
 			if added == fail {
@@ -513,13 +514,13 @@ func TestAccountTestResultFollowsTheForm(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openAccountForm(true)
 	h.settle()
-	h.a.af.saveErr = "the keychain refused" // as a failed save leaves it
+	h.a.af.update(func(f *acctState) { f.saveErr = "the keychain refused" }) // as a failed save leaves it
 	h.a.notifyDlg()
 	h.a.testAccount()
-	h.waitFor("test done", func() bool { return h.a.af.test == testOK })
+	h.waitFor("test done", func() bool { return h.a.af.now().test == testOK })
 	h.settle()
 	h.mustHave("Connected")
-	h.a.af.endpoint = "http://elsewhere.invalid:9000"
+	h.a.af.update(func(f *acctState) { f.endpoint = "http://elsewhere.invalid:9000" })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Connected")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,33 +24,91 @@ import (
 // quiet "Saved" mark next to its control for a moment; a failed save shows
 // the reason there instead.
 
-// settingsForm is the Settings tool view. Fields are text so that a
-// half-typed number never snaps back; each is checked when it is committed.
+// settingsForm is the Settings tool view. What the page edits is one store;
+// the rest is what other code writes as plain fields until it is converted.
 type settingsForm struct {
-	loaded                           bool
+	loaded bool
+	// cmdLinked is written by cmdlink.go when the command is installed (macOS);
+	// syncPlainSettings copies it to the store.
+	cmdLinked bool
+	// langSig is set by setLanguage (i18n.go).
+	langSig *ui.Signal[string]
+	form    *ui.Store[settingsState]
+}
+
+// settingsState is what the Settings page edits. Fields are text so that a
+// half-typed number never snaps back; each is checked when it is committed.
+type settingsState struct {
 	upload, download, other, workers string
 	part                             string
 	upRate, downRate                 string // bandwidth limits, KiB/s
 	conflict                         string
 	dir                              string
-	logOn                            bool
-	recentOps                        string               // how many recent operations to keep
-	keepOps                          bool                 // keep them when another account is chosen
-	http2, softRender                bool                 // HTTP/2 with the services; drawing on the CPU
-	cmdLinked                        bool                 // macOS: the pail command is linked to this app
-	proxy                            proxyForm            // the Network section (proxy_view.go)
-	errs                             map[string]string    // by setting key: why the last edit was not saved
-	saved                            map[string]time.Time // by setting key: when it was last saved
+	// dirRev counts the edits of dir (typing, clearing, a picked folder): a folder
+	// chooser's answer applies only to the edit it was opened over.
+	dirRev               int
+	logOn                bool
+	recentOps            string // how many recent operations to keep
+	keepOps              bool   // keep them when another account is chosen
+	http2, softRender    bool   // HTTP/2 with the services; drawing on the CPU
+	trayOn, quitIdle     bool
+	cmdLinked            bool // macOS: the pail command is linked to this app
+	themeIdx             int
+	updPolicy, updSource string
+	proxy                proxyForm          // the Network section (proxy_view.go)
+	savedProxy           core.ProxySettings // the proxy as saved
+	errs                 map[string]string  // by setting key: why the last edit was not saved
+	saved                map[string]time.Time
+}
 
-	// Reactive control signals paired with the fields above (initialized in loadSettingsForm).
-	uploadSig, downloadSig, otherSig, workersSig *ui.Signal[string]
-	partSig, upRateSig, downRateSig              *ui.Signal[string]
-	conflictSig, dirSig, recentOpsSig            *ui.Signal[string]
-	logOnSig, keepOpsSig, http2Sig               *ui.Signal[bool]
-	softRenderSig, cmdLinkedSig                  *ui.Signal[bool]
-	themeIdxSig                                  *ui.Signal[int]
-	langSig                                      *ui.Signal[string]
-	trayOnSig, quitIdleSig                       *ui.Signal[bool]
+// st is the form's store (made on first use, empty until loadSettingsForm).
+func (f *settingsForm) st() *ui.Store[settingsState] {
+	if f.form == nil {
+		f.form = ui.NewStore(settingsState{})
+	}
+	return f.form
+}
+
+// now is the form as it stands.
+func (f *settingsForm) now() settingsState { return f.st().Peek() }
+
+// update edits the form.
+func (f *settingsForm) update(fn func(*settingsState)) { f.st().Update(fn) }
+
+// setErr files why key was not saved.
+func (s *settingsState) setErr(key, msg string) {
+	s.errs = withEntry(s.errs, key, msg)
+}
+
+// clearErr forgets the failure of key.
+func (s *settingsState) clearErr(key string) {
+	if _, ok := s.errs[key]; ok {
+		s.errs = maps.Clone(s.errs)
+		delete(s.errs, key)
+	}
+}
+
+// markSaved notes that key was saved now.
+func (s *settingsState) markSaved(key string) {
+	s.saved = withEntry(s.saved, key, time.Now())
+}
+
+func (s *settingsState) clearSaved(key string) {
+	if _, ok := s.saved[key]; ok {
+		s.saved = maps.Clone(s.saved)
+		delete(s.saved, key)
+	}
+}
+
+// withEntry is m with key set, as a new map: a map in a store is replaced,
+// never edited, so a reader of the old one is not changed under it.
+func withEntry[V any](m map[string]V, key string, v V) map[string]V {
+	out := maps.Clone(m)
+	if out == nil {
+		out = map[string]V{}
+	}
+	out[key] = v
+	return out
 }
 
 // themeModes are the ids of the themes; their names are themeLabels.
@@ -78,123 +137,116 @@ type numSetting struct {
 	label, tip func() string
 	lo, hi     int
 	unit       string
-	text       func(f *settingsForm) *string
-	sig        func(f *settingsForm) **ui.Signal[string]
+	text       func(f *settingsState) *string
 	get        func(core.Settings) int
 	set        func(*core.Settings, int)
 }
 
 var numSettings = []numSetting{
 	{"upload", locales.SettingsUploads, locales.SettingsUploadsHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.upload },
-		func(f *settingsForm) **ui.Signal[string] { return &f.uploadSig },
+		func(f *settingsState) *string { return &f.upload },
 		func(s core.Settings) int { return s.Limits.Upload },
 		func(s *core.Settings, n int) { s.Limits.Upload = n }},
 	{"download", locales.SettingsDownloadsN, locales.SettingsDownloadsNHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.download },
-		func(f *settingsForm) **ui.Signal[string] { return &f.downloadSig },
+		func(f *settingsState) *string { return &f.download },
 		func(s core.Settings) int { return s.Limits.Download },
 		func(s *core.Settings, n int) { s.Limits.Download = n }},
 	{"other", locales.SettingsOther, locales.SettingsOtherHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.other },
-		func(f *settingsForm) **ui.Signal[string] { return &f.otherSig },
+		func(f *settingsState) *string { return &f.other },
 		func(s core.Settings) int { return s.Limits.Other },
 		func(s *core.Settings, n int) { s.Limits.Other = n }},
 	{"workers", locales.SettingsWorkers, locales.SettingsWorkersHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.workers },
-		func(f *settingsForm) **ui.Signal[string] { return &f.workersSig },
+		func(f *settingsState) *string { return &f.workers },
 		func(s core.Settings) int { return s.BulkWorkers },
 		func(s *core.Settings, n int) { s.BulkWorkers = n }},
 	{"part", locales.SettingsPart, locales.SettingsPartHelp, 5, 5120, " MiB",
-		func(f *settingsForm) *string { return &f.part },
-		func(f *settingsForm) **ui.Signal[string] { return &f.partSig },
+		func(f *settingsState) *string { return &f.part },
 		func(s core.Settings) int { return s.PartSizeMiB },
 		func(s *core.Settings, n int) { s.PartSizeMiB = n }},
 	{"upRate", locales.SettingsUploadRate, locales.SettingsRateHelp, 0, core.MaxBandwidthKiBps, " KiB/s",
-		func(f *settingsForm) *string { return &f.upRate },
-		func(f *settingsForm) **ui.Signal[string] { return &f.upRateSig },
+		func(f *settingsState) *string { return &f.upRate },
 		func(s core.Settings) int { return s.UploadKiBps },
 		func(s *core.Settings, n int) { s.UploadKiBps = n }},
 	{"downRate", locales.SettingsDownloadRate, locales.SettingsRateHelp, 0, core.MaxBandwidthKiBps, " KiB/s",
-		func(f *settingsForm) *string { return &f.downRate },
-		func(f *settingsForm) **ui.Signal[string] { return &f.downRateSig },
+		func(f *settingsState) *string { return &f.downRate },
 		func(s core.Settings) int { return s.DownloadKiBps },
 		func(s *core.Settings, n int) { s.DownloadKiBps = n }},
 	{"recentOps", locales.SettingsRecentOps, locales.SettingsRecentOpsHelp, core.MinRecentOps, core.MaxRecentOps, "",
-		func(f *settingsForm) *string { return &f.recentOps },
-		func(f *settingsForm) **ui.Signal[string] { return &f.recentOpsSig },
+		func(f *settingsState) *string { return &f.recentOps },
 		func(s core.Settings) int { return s.RecentOps },
 		func(s *core.Settings, n int) { s.RecentOps = n }},
 }
 
-// loadSettingsForm fills the form from the saved settings. It constructs fresh
-// signals for each control so calling it on initial view mount causes zero
-// OwnedWrites.
+// loadSettingsForm fills the form from the saved settings. The store is made
+// with its value (not written), so calling it as the view is built writes
+// nothing.
 func (a *app) loadSettingsForm() {
 	st := a.svc.Settings()
 	f := &a.sf
-	*f = settingsForm{loaded: true, errs: map[string]string{}, saved: map[string]time.Time{}}
-	f.upload, f.download, f.other = strconv.Itoa(st.Limits.Upload), strconv.Itoa(st.Limits.Download), strconv.Itoa(st.Limits.Other)
-	f.workers, f.part = strconv.Itoa(st.BulkWorkers), strconv.Itoa(st.PartSizeMiB)
-	f.upRate, f.downRate = strconv.Itoa(st.UploadKiBps), strconv.Itoa(st.DownloadKiBps)
-	f.conflict, f.dir = string(st.Conflict), st.DefaultDownloadDir
-	f.proxy = proxyFormOf(st.Proxy)
-	f.logOn = st.LogToFile
-	f.recentOps, f.keepOps = strconv.Itoa(st.RecentOps), st.KeepRecentOps
-	f.http2, f.softRender = !st.HTTP1Only, st.SoftwareRendering
+	s := settingsState{errs: map[string]string{}, saved: map[string]time.Time{}}
+	s.upload, s.download, s.other = strconv.Itoa(st.Limits.Upload), strconv.Itoa(st.Limits.Download), strconv.Itoa(st.Limits.Other)
+	s.workers, s.part = strconv.Itoa(st.BulkWorkers), strconv.Itoa(st.PartSizeMiB)
+	s.upRate, s.downRate = strconv.Itoa(st.UploadKiBps), strconv.Itoa(st.DownloadKiBps)
+	s.conflict, s.dir = string(st.Conflict), st.DefaultDownloadDir
+	s.proxy, s.savedProxy = proxyFormOf(st.Proxy), st.Proxy
+	s.logOn = st.LogToFile
+	s.recentOps, s.keepOps = strconv.Itoa(st.RecentOps), st.KeepRecentOps
+	s.http2, s.softRender = !st.HTTP1Only, st.SoftwareRendering
 	if cmdLinkOffered() {
 		target, err := cmdLinkTarget()
 		f.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
 	}
+	s.cmdLinked = f.cmdLinked
+	s.themeIdx = max(0, slices.Index(themeModes, a.themeMode()))
+	s.trayOn, s.quitIdle = a.tray.on, a.tray.quitIdle
+	s.updPolicy, s.updSource = updatePolicyValue(st.Updates), updateSourceValue(st.Updates)
 
-	f.uploadSig = sigOf(f.upload)
-	f.downloadSig = sigOf(f.download)
-	f.otherSig = sigOf(f.other)
-	f.workersSig = sigOf(f.workers)
-	f.partSig = sigOf(f.part)
-	f.upRateSig = sigOf(f.upRate)
-	f.downRateSig = sigOf(f.downRate)
-	f.conflictSig = sigOf(f.conflict)
-	f.dirSig = sigOf(f.dir)
-	f.recentOpsSig = sigOf(f.recentOps)
-	f.logOnSig = sigOf(f.logOn)
-	f.keepOpsSig = sigOf(f.keepOps)
-	f.http2Sig = sigOf(f.http2)
-	f.softRenderSig = sigOf(f.softRender)
-	f.cmdLinkedSig = sigOf(f.cmdLinked)
-	f.themeIdxSig = sigOf(max(0, slices.Index(themeModes, a.themeMode())))
-	f.langSig = sigOf(a.lang)
-	f.trayOnSig = sigOf(a.tray.on)
-	f.quitIdleSig = sigOf(a.tray.quitIdle)
+	f.form = ui.NewStore(s)
+	f.langSig = ui.NewSignal(a.lang)
+	f.loaded = true
+}
+
+// syncPlainSettings copies into the form what other code still keeps as plain
+// state: the tray's two switches and whether the command is linked.
+func (a *app) syncPlainSettings() {
+	if !a.sf.loaded {
+		return
+	}
+	on, idle, linked := a.tray.on, a.tray.quitIdle, a.sf.cmdLinked
+	a.sf.update(func(s *settingsState) { s.trayOn, s.quitIdle, s.cmdLinked = on, idle, linked })
+}
+
+// syncSavedProxy copies the proxy as saved into the form (a vault reset can
+// drop the proxy password).
+func (a *app) syncSavedProxy() {
+	if !a.sf.loaded {
+		return
+	}
+	p := a.svc.Settings().Proxy
+	a.sf.update(func(s *settingsState) { s.savedProxy = p })
 }
 
 // sfFail files why a setting was not saved, under its field.
 func (a *app) sfFail(key, msg string) {
-	if a.sf.errs == nil {
-		a.sf.errs = map[string]string{}
-	}
-	a.sf.errs[key] = msg
-	a.notifyTool()
+	a.sf.update(func(s *settingsState) { s.setErr(key, msg) })
 }
 
-// sfErr returns a reactive reader for the inline error of setting key.
+// sfErr returns a reactive reader for the inline error of setting key. Make it
+// where the view is built.
 func (a *app) sfErr(key string) func() string {
-	return func() string {
-		if a.toolRev != nil {
-			a.toolRev.Get()
-		}
-		return a.sf.errs[key]
-	}
+	return a.sf.st().Select(func(s *settingsState) string { return s.errs[key] }).Get
 }
 
 // applySetting saves one change: mutate edits a fresh copy of the saved
 // settings, so a setting this change does not touch is never overwritten by a
-// stale form. Changes are written one at a time. revert puts the control back
-// when the save fails.
+// stale form. Changes are written one at a time, in the order they were made,
+// and the app waits for the last of them when it quits (drainSettings).
+// revert puts the control back when the save fails.
 func (a *app) applySetting(key string, mutate func(*core.Settings), revert func()) {
-	delete(a.sf.errs, key)
-	delete(a.sf.saved, key)
-	a.notifyTool()
+	a.sf.update(func(s *settingsState) {
+		s.clearErr(key)
+		s.clearSaved(key)
+	})
 	if a.settingsPending == nil {
 		a.settingsPending = map[string]chan struct{}{}
 	}
@@ -221,6 +273,7 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 				if revert != nil {
 					revert()
 				}
+				a.syncPlainSettings()
 				msg := locales.SettingsErrSave(humanError(err))
 				if key == "autolock" {
 					msg = locales.VaultSaveFailed(humanError(err))
@@ -231,95 +284,98 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 				}
 				return
 			}
-			if a.sf.saved == nil {
-				a.sf.saved = map[string]time.Time{}
-			}
-			a.sf.saved[key] = time.Now()
-			a.notifyTool()
+			a.sf.update(func(s *settingsState) { s.markSaved(key) })
 		})
 	}()
+}
+
+// drainSettings waits, at most limit, for the settings saves that were asked
+// for to be written: each save waits for the one before it, so the last one
+// being done means all are. It is what the app does on the way out, so a switch
+// flipped just before closing is kept. It reports whether they all were.
+func (a *app) drainSettings(limit time.Duration) bool {
+	tail := a.settingsTail
+	if tail == nil {
+		return true
+	}
+	t := time.NewTimer(limit)
+	defer t.Stop()
+	select {
+	case <-tail:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // commitNumber checks and saves one number field. An invalid number is
 // explained and the field goes back to the saved value.
 func (a *app) commitNumber(ns numSetting) {
-	f := &a.sf
-	txt := ns.text(f)
+	st := a.sf.st()
+	f := st.Peek()
 	cur := ns.get(a.svc.Settings())
-	n, err := strconv.Atoi(strings.TrimSpace(*txt))
+	n, err := strconv.Atoi(strings.TrimSpace(*ns.text(&f)))
 	if err != nil || n < ns.lo || n > ns.hi {
-		*txt = strconv.Itoa(cur)
-		if sig := *ns.sig(f); sig != nil {
-			sig.Set(*txt)
-		}
-		a.sfFail(ns.key, locales.SettingsErrNumber(strconv.Itoa(ns.lo), strconv.Itoa(ns.hi), ns.unit))
+		msg := locales.SettingsErrNumber(strconv.Itoa(ns.lo), strconv.Itoa(ns.hi), ns.unit)
+		st.Update(func(s *settingsState) {
+			*ns.text(s) = strconv.Itoa(cur)
+			s.setErr(ns.key, msg)
+		})
 		return
 	}
-	delete(f.errs, ns.key)
-	*txt = strconv.Itoa(n)
-	if sig := *ns.sig(f); sig != nil {
-		sig.Set(*txt)
-	}
+	st.Update(func(s *settingsState) {
+		s.clearErr(ns.key)
+		*ns.text(s) = strconv.Itoa(n)
+	})
 	if n == cur && a.settingsPending[ns.key] == nil {
-		a.notifyTool()
 		return
 	}
 	a.applySetting(ns.key, func(st *core.Settings) { ns.set(st, n) }, func() {
 		v := strconv.Itoa(ns.get(a.svc.Settings()))
-		*ns.text(&a.sf) = v
-		if sig := *ns.sig(&a.sf); sig != nil {
-			sig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) { *ns.text(s) = v })
 	})
 }
 
 // commitDir checks and saves the default download folder ("" asks every time).
 func (a *app) commitDir() {
-	f := &a.sf
+	st := a.sf.st()
 	cur := a.svc.Settings().DefaultDownloadDir
-	d := strings.TrimSpace(f.dir)
+	d := strings.TrimSpace(st.Peek().dir)
 	if d != "" && !filepath.IsAbs(d) {
-		f.dir = cur
-		if f.dirSig != nil {
-			f.dirSig.Set(cur)
-		}
-		a.sfFail("dir", locales.SettingsErrDir())
+		msg := locales.SettingsErrDir()
+		st.Update(func(s *settingsState) {
+			s.dir = cur
+			s.dirRev++
+			s.setErr("dir", msg)
+		})
 		return
 	}
-	delete(f.errs, "dir")
-	f.dir = d
-	if f.dirSig != nil {
-		f.dirSig.Set(d)
-	}
+	st.Update(func(s *settingsState) {
+		s.clearErr("dir")
+		s.dir = d
+	})
 	if d == cur && a.settingsPending["dir"] == nil {
-		a.notifyTool()
 		return
 	}
 	a.applySetting("dir", func(st *core.Settings) { st.DefaultDownloadDir = d }, func() {
 		v := a.svc.Settings().DefaultDownloadDir
-		a.sf.dir = v
-		if a.sf.dirSig != nil {
-			a.sf.dirSig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) {
+			s.dir = v
+			s.dirRev++
+		})
 	})
 }
 
 // commitConflict saves the file-exists policy.
 func (a *app) commitConflict() {
 	cur := string(a.svc.Settings().Conflict)
-	v := a.sf.conflict
-	if a.sf.conflictSig != nil {
-		a.sf.conflictSig.Set(v)
-	}
+	v := a.sf.now().conflict
 	if v == cur && a.settingsPending["conflict"] == nil {
 		return
 	}
 	a.applySetting("conflict", func(st *core.Settings) { st.Conflict = core.ConflictPolicy(v) }, func() {
 		saved := string(a.svc.Settings().Conflict)
-		a.sf.conflict = saved
-		if a.sf.conflictSig != nil {
-			a.sf.conflictSig.Set(saved)
-		}
+		a.sf.update(func(s *settingsState) { s.conflict = saved })
 	})
 }
 
@@ -337,64 +393,40 @@ func (a *app) setTheme(mode string) {
 
 // setLogToFile switches the diagnostic log at once and saves the choice.
 func (a *app) setLogToFile(on bool) {
-	a.sf.logOn = on
-	if a.sf.logOnSig != nil {
-		a.sf.logOnSig.Set(on)
-	}
+	a.sf.update(func(s *settingsState) { s.logOn = on })
 	a.applySetting("log", func(st *core.Settings) { st.LogToFile = on }, func() {
 		v := a.svc.Settings().LogToFile
-		a.sf.logOn = v
-		if a.sf.logOnSig != nil {
-			a.sf.logOnSig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) { s.logOn = v })
 	})
 }
 
 // setKeepRecentOps chooses whether the list of recent operations survives a
 // change of account, and saves the choice. It takes effect at the next change.
 func (a *app) setKeepRecentOps(on bool) {
-	a.sf.keepOps = on
-	if a.sf.keepOpsSig != nil {
-		a.sf.keepOpsSig.Set(on)
-	}
+	a.sf.update(func(s *settingsState) { s.keepOps = on })
 	a.applySetting("keepOps", func(st *core.Settings) { st.KeepRecentOps = on }, func() {
 		v := a.svc.Settings().KeepRecentOps
-		a.sf.keepOps = v
-		if a.sf.keepOpsSig != nil {
-			a.sf.keepOpsSig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) { s.keepOps = v })
 	})
 }
 
 // setHTTP2 chooses whether requests use HTTP/2 where it is offered, and saves
 // the choice. The next request of each account connects anew.
 func (a *app) setHTTP2(on bool) {
-	a.sf.http2 = on
-	if a.sf.http2Sig != nil {
-		a.sf.http2Sig.Set(on)
-	}
+	a.sf.update(func(s *settingsState) { s.http2 = on })
 	a.applySetting("http2", func(st *core.Settings) { st.HTTP1Only = !on }, func() {
 		v := !a.svc.Settings().HTTP1Only
-		a.sf.http2 = v
-		if a.sf.http2Sig != nil {
-			a.sf.http2Sig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) { s.http2 = v })
 	})
 }
 
 // setSoftwareRendering chooses whether the window is drawn on the CPU, and
 // saves the choice. It takes effect when the app starts again.
 func (a *app) setSoftwareRendering(on bool) {
-	a.sf.softRender = on
-	if a.sf.softRenderSig != nil {
-		a.sf.softRenderSig.Set(on)
-	}
+	a.sf.update(func(s *settingsState) { s.softRender = on })
 	a.applySetting("softRender", func(st *core.Settings) { st.SoftwareRendering = on }, func() {
 		v := a.svc.Settings().SoftwareRendering
-		a.sf.softRender = v
-		if a.sf.softRenderSig != nil {
-			a.sf.softRenderSig.Set(v)
-		}
+		a.sf.update(func(s *settingsState) { s.softRender = v })
 	})
 }
 
@@ -416,17 +448,26 @@ func (a *app) openLogDir() {
 	}()
 }
 
+// chooseDownloadDir asks for a folder for the downloads. The chooser belongs to
+// the edit of the folder field it was opened over: if the field was edited (or
+// the page made again) while the chooser was up, its answer is dropped, so it
+// never overwrites a newer draft.
 func (a *app) chooseDownloadDir() {
+	st := a.sf.st()
+	rev := st.Peek().dirRev
 	go func() {
 		ds := a.pick(true)
 		if len(ds) == 0 {
 			return
 		}
 		a.post(func() {
-			a.sf.dir = ds[0]
-			if a.sf.dirSig != nil {
-				a.sf.dirSig.Set(ds[0])
+			if a.sf.st() != st || st.Peek().dirRev != rev {
+				return
 			}
+			st.Update(func(s *settingsState) {
+				s.dir = ds[0]
+				s.dirRev++
+			})
 			a.commitDir()
 		})
 	}()
@@ -444,11 +485,8 @@ const savedFor = 2500 * time.Millisecond
 // so the control keeps its place at the edge of the card.
 func (a *app) savedMark(key string) {
 	c := ui.Current()
-	initShown := false
-	if t, ok := a.sf.saved[key]; ok && time.Since(t) < savedFor {
-		initShown = true
-	}
-	shown := ui.NewSignal(initShown)
+	st := a.sf.st()
+	at := st.Select(func(s *settingsState) time.Time { return s.saved[key] })
 	var cancel func()
 	clearTimer := func() {
 		if cancel != nil {
@@ -457,34 +495,33 @@ func (a *app) savedMark(key string) {
 		}
 	}
 	ui.OnCleanup(clearTimer)
-	sync := func() {
+	// show says the mark for the save at t and sets the time it goes.
+	show := func(t time.Time) bool {
 		clearTimer()
-		t, ok := a.sf.saved[key]
-		if !ok {
-			shown.Set(false)
-			return
-		}
 		left := savedFor - time.Since(t)
-		if left <= 0 {
-			delete(a.sf.saved, key)
-			shown.Set(false)
-			return
+		if t.IsZero() || left <= 0 {
+			return false
 		}
-		shown.Set(true)
-		cancel = c.After(left, func() {
+		return true
+	}
+	t0 := at.Peek()
+	shown := ui.NewSignal(show(t0))
+	arm := func(t time.Time) {
+		cancel = c.After(savedFor-time.Since(t), func() {
 			cancel = nil
-			if t2, ok := a.sf.saved[key]; ok && time.Since(t2) >= savedFor {
-				delete(a.sf.saved, key)
-				shown.Set(false)
-				if a.toolRev != nil {
-					a.notifyTool()
-				}
-			}
+			shown.Set(false)
 		})
 	}
-	if a.toolRev != nil {
-		ui.Watch(a.toolRev.Get, func(_, _ uint64) { sync() })
+	if shown.Peek() {
+		arm(t0)
 	}
+	ui.Watch(at.Get, func(t, _ time.Time) {
+		on := show(t)
+		shown.Set(on)
+		if on {
+			arm(t)
+		}
+	})
 	ui.Show(shown, func() {
 		ui.Row().Key("saved:"+key).Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			ui.Icon(icons.Get("check")).Style(style.FontSize(14), style.TextColor(style.Palette.Success))
@@ -503,9 +540,8 @@ func (a *app) commitOnLeave(key string, in *ui.TextInputElement, sync func(), co
 	})
 	in.OnChange(func() {
 		sync()
-		if a.sf.errs[key] != "" {
-			delete(a.sf.errs, key)
-			a.notifyTool()
+		if a.sf.now().errs[key] != "" {
+			a.sf.update(func(s *settingsState) { s.clearErr(key) })
 		}
 	})
 	in.OnFocus(func(focused bool) {
@@ -517,8 +553,8 @@ func (a *app) commitOnLeave(key string, in *ui.TextInputElement, sync func(), co
 }
 
 func (a *app) numberRow(ns numSetting) {
-	f := &a.sf
-	sig := ensureSig(ns.sig(f), *ns.text(f))
+	st := a.sf.st()
+	sig := storeSig(st, ns.text)
 	errFn := a.sfErr(ns.key)
 	a.settingsRowHelp(ns.label(), ns.tip(), errFn, func() {
 		a.savedMark(ns.key)
@@ -527,9 +563,7 @@ func (a *app) numberRow(ns numSetting) {
 			invalidFn: func() bool { return errFn() != "" },
 			suffix:    strings.TrimSpace(ns.unit),
 		})
-		a.commitOnLeave(ns.key, in, func() {
-			*ns.text(&a.sf) = sig.Peek()
-		}, func() {
+		a.commitOnLeave(ns.key, in, storeSet(st, sig, ns.text, nil), func() {
 			a.commitNumber(ns)
 		})
 	})
@@ -540,8 +574,9 @@ func (a *app) settingsView() {
 	if !a.sf.loaded {
 		a.loadSettingsForm()
 	}
+	st := a.sf.st()
 	n := &a.srail
-	st := n.scrollState()
+	sc := n.scrollState()
 	if !n.bp.set {
 		n.bp.at = settingsRailNeed
 	}
@@ -551,7 +586,7 @@ func (a *app) settingsView() {
 		scrolling bool
 	}
 	ui.Watch(func() scrollPos {
-		return scrollPos{y: st.Y(), scrolling: st.Scrolling()}
+		return scrollPos{y: sc.Y(), scrolling: sc.Scrolling()}
 	}, func(pos, _ scrollPos) {
 		n.syncPin(pos.y, pos.scrolling)
 	})
@@ -566,7 +601,7 @@ func (a *app) settingsView() {
 		if n.want == "" {
 			return
 		}
-		n.measure(st.Y())
+		n.measure(sc.Y())
 		if _, ok := n.tops[n.want]; ok {
 			target := n.want
 			n.want = ""
@@ -584,29 +619,18 @@ func (a *app) settingsView() {
 			cancelWant = nil
 		}
 	})
+	// A section asked for (openUpdates) while the page is up.
+	ui.Watch(n.wantSignal().Get, func(_, _ int) { tryWant() })
 
-	formGen := ui.NewSignal(0)
-	ui.Watch(a.toolRev.Get, func(_, _ uint64) {
-		if !a.sf.loaded {
-			a.loadSettingsForm()
-			formGen.Update(func(v int) int { return v + 1 })
-		}
-		f := &a.sf
-		if f.trayOnSig != nil {
-			f.trayOnSig.Set(a.tray.on)
-		}
-		if f.quitIdleSig != nil {
-			f.quitIdleSig.Set(a.tray.quitIdle)
-		}
-		if f.cmdLinkedSig != nil {
-			f.cmdLinkedSig.Set(f.cmdLinked)
-		}
-		tryWant()
-	})
+	// The tray's switches and the command link are plain state that tray.go and
+	// cmdlink.go write and announce with notifyTool: this is the one place the
+	// page still follows that announcement, until they write the form.
+	if a.toolRev != nil {
+		ui.Watch(a.toolRev.Get, func(_, _ uint64) { a.syncPlainSettings() })
+	}
 	ui.Watch(a.themeSig.Get, func(mode, _ string) {
-		if a.sf.themeIdxSig != nil {
-			a.sf.themeIdxSig.Set(max(0, slices.Index(themeModes, mode)))
-		}
+		idx := max(0, slices.Index(themeModes, mode))
+		st.Update(func(s *settingsState) { s.themeIdx = idx })
 	})
 
 	railMemo := ui.NewMemo(func() bool {
@@ -618,7 +642,7 @@ func (a *app) settingsView() {
 		ui.Show(railMemo, func() {
 			a.settingsRailView(curMemo)
 		})
-		page := ui.ScrollView().TrackScroll(st).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).ScrollbarInsets(style.Pad(0, 2, 0, 0))
+		page := ui.ScrollView().TrackScroll(sc).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).ScrollbarInsets(style.Pad(0, 2, 0, 0))
 		n.pageEl = page
 		// A page wider than the column keeps it in the middle, so the free
 		// space falls on both sides instead of all at the right.
@@ -630,31 +654,35 @@ func (a *app) settingsView() {
 					style.Padding(settingsPad-settingsGroupGap, settingsPad, settingsPad+8, settingsPad),
 					style.When(railMemo, style.MaxWidth(settingsColW+8+settingsPad), style.PaddingLeft(8)),
 				).Children(func() {
-					ui.DynamicOn(formGen.Get, func(_ int) {
-						n.els = map[string]ui.Element{}
-						a.appearanceSection()
-						a.transfersSection()
-						a.downloadsSection()
-						a.networkSection()
-						a.securitySection()
-						a.diagnosticsSection()
-						a.updatesSection()
-						a.aboutSection()
-					})
+					n.els = map[string]ui.Element{}
+					a.appearanceSection()
+					a.transfersSection()
+					a.downloadsSection()
+					a.networkSection()
+					a.securitySection()
+					a.diagnosticsSection()
+					a.updatesSection()
+					a.aboutSection()
 				})
 			})
 		})
 	})
+	// A section asked for before the page was up (openUpdates opens it first).
+	ui.Untrack(func() bool { tryWant(); return true })
 }
 
 func (a *app) appearanceSection() {
-	f := &a.sf
-	themeSig := ensureSig(&f.themeIdxSig, max(0, slices.Index(themeModes, a.themeMode())))
-	langSig := ensureSig(&f.langSig, a.lang)
-	traySig := ensureSig(&f.trayOnSig, a.tray.on)
-	quitIdleSig := ensureSig(&f.quitIdleSig, a.tray.quitIdle)
-	softSig := ensureSig(&f.softRenderSig, f.softRender)
-	cmdSig := ensureSig(&f.cmdLinkedSig, f.cmdLinked)
+	st := a.sf.st()
+	themeSig := storeSig(st, func(s *settingsState) *int { return &s.themeIdx })
+	langSig := a.sf.langSig
+	if langSig == nil {
+		langSig = ui.NewSignal(a.lang)
+		a.sf.langSig = langSig
+	}
+	traySig := storeSig(st, func(s *settingsState) *bool { return &s.trayOn })
+	quitIdleSig := storeSig(st, func(s *settingsState) *bool { return &s.quitIdle })
+	softSig := storeSig(st, func(s *settingsState) *bool { return &s.softRender })
+	cmdSig := storeSig(st, func(s *settingsState) *bool { return &s.cmdLinked })
 
 	a.settingsGroup("appearance", func() {
 		a.settingsCard(func() {
@@ -719,8 +747,8 @@ func (a *app) appearanceSection() {
 }
 
 func (a *app) transfersSection() {
-	f := &a.sf
-	conflictSig := ensureSig(&f.conflictSig, f.conflict)
+	st := a.sf.st()
+	conflictSig := storeSig(st, func(s *settingsState) *string { return &s.conflict })
 	a.settingsGroup("transfers", func() {
 		a.settingsCard(func() {
 			for _, ns := range numSettings[:7] {
@@ -729,7 +757,7 @@ func (a *app) transfersSection() {
 			a.settingsRowHelp(locales.SettingsConflictRow(), locales.SettingsConflictHelp(), a.sfErr("conflict"), func() {
 				a.savedMark("conflict")
 				selectBox(locales.SettingsConflictLabel(), conflictSig, conflictChoices(), settingsSelW).OnChange(func() {
-					a.sf.conflict = conflictSig.Peek()
+					storeSet(st, conflictSig, func(s *settingsState) *string { return &s.conflict }, nil)()
 					a.commitConflict()
 				})
 			})
@@ -738,9 +766,21 @@ func (a *app) transfersSection() {
 }
 
 func (a *app) downloadsSection() {
-	f := &a.sf
-	dirSig := ensureSig(&f.dirSig, f.dir)
+	st := a.sf.st()
+	dirField := func(s *settingsState) *string { return &s.dir }
+	dirSig := storeSig(st, dirField)
 	errFn := a.sfErr("dir")
+	// Every edit of the field is a new draft: a chooser opened over an older one
+	// does not replace it (chooseDownloadDir).
+	syncDir := func() {
+		v := dirSig.Peek()
+		st.Update(func(s *settingsState) {
+			if s.dir != v {
+				s.dir = v
+				s.dirRev++
+			}
+		})
+	}
 	a.settingsGroup("downloads", func() {
 		a.settingsCard(func() {
 			a.settingsRowHelp(locales.SettingsDir(), locales.SettingsDirHelp(), errFn, func() {
@@ -750,17 +790,15 @@ func (a *app) downloadsSection() {
 						invalidFn: func() bool { return errFn() != "" },
 					})
 					in.Style(style.When(func() bool { return dirSig.Get() != "" }, style.Font("monospace")))
-					a.commitOnLeave("dir", in, func() {
-						a.sf.dir = dirSig.Peek()
-					}, a.commitDir)
+					a.commitOnLeave("dir", in, syncDir, a.commitDir)
 				})
 				secondaryButton(locales.CommonChoose(), false).Style(style.NoShrink(true)).OnClick(func() {
 					a.chooseDownloadDir()
 				})
 				ui.Show(func() bool { return dirSig.Get() != "" }, func() {
 					ghostButton(icons.Get("x"), "", locales.SettingsClear(), false).Label(locales.SettingsClearLabel()).Style(style.NoShrink(true)).OnClick(func() {
-						a.sf.dir = ""
 						dirSig.Set("")
+						syncDir()
 						a.commitDir()
 					})
 				})
@@ -770,9 +808,9 @@ func (a *app) downloadsSection() {
 }
 
 func (a *app) diagnosticsSection() {
-	f := &a.sf
-	logSig := ensureSig(&f.logOnSig, f.logOn)
-	keepOpsSig := ensureSig(&f.keepOpsSig, f.keepOps)
+	st := a.sf.st()
+	logSig := storeSig(st, func(s *settingsState) *bool { return &s.logOn })
+	keepOpsSig := storeSig(st, func(s *settingsState) *bool { return &s.keepOps })
 	a.settingsGroup("diagnostics", func() {
 		a.settingsCard(func() {
 			a.settingsRowHelp(locales.SettingsLog(), locales.SettingsLogHelp(), a.sfErr("log"), func() {

@@ -58,7 +58,7 @@ func TestUpdatesCheckInstallRestart(t *testing.T) {
 	h.snapBoth("settings-update-available")
 
 	h.mustClick("Download and install")
-	h.waitFor("installed", func() bool { return h.a.upd.phase == updReady })
+	h.waitFor("installed", func() bool { return h.a.upd.now().phase == updReady })
 	h.settle()
 	h.showSetting("Version 0.7.1 is installed")
 	h.mustHave("Restart Pail to use it.", "Restart")
@@ -136,7 +136,7 @@ func TestUpdatesAtStart(t *testing.T) {
 	h.mustHave("Version 0.7.1 is available")
 
 	// The same day does not check again.
-	h.a.upd.phase = updIdle
+	h.a.upd.update(func(f *updState) { f.phase = updIdle })
 	h.a.checkUpdatesAtStart()
 	h.settle()
 	if f.checks != 1 {

@@ -563,7 +563,7 @@ func (a *app) idle() bool {
 
 // busyNow reports whether a vault dialog waits on the service (idle).
 func (v *vaultUI) busyNow() bool {
-	return v.create.busy || v.unlock.busy || v.change.busy || v.toKeychain.busy || v.reset.busy
+	return v.create.busy() || v.unlock.busy() || v.change.busy() || v.toKeychain.busy() || v.reset.busy()
 }
 
 // Take a real UI completion out of the queue so the test chooses its order.

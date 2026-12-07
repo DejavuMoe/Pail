@@ -339,8 +339,7 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 	})
 	t.Run("saved mark", func(t *testing.T) {
 		ui.TakeTurn(t)
-		a := &app{toolRev: revSig()}
-		a.sf.saved = map[string]time.Time{}
+		a := &app{}
 		view := func() {
 			themedRoot(ui.NewSignal("light"), false, func() {
 				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20)).Children(func() { a.savedMark("x") })
@@ -349,14 +348,12 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 		tt := ui.NewTester(view, 300, 100)
 		tt.Frame()
 		before := px(tt.Image(), 24, 28)
-		a.sf.saved["x"] = time.Now()
-		bumpRev(a.toolRev)
+		a.sf.update(func(f *settingsState) { f.markSaved("x") })
 		tt.Frame()
 		if !tt.HasText("Saved") || px(tt.Image(), 24, 28) == before {
 			t.Fatal("the Saved mark is not drawn in the frame it is due")
 		}
-		delete(a.sf.saved, "x")
-		bumpRev(a.toolRev)
+		a.sf.update(func(f *settingsState) { f.clearSaved("x") })
 		tt.Frame()
 		if tt.HasText("Saved") || px(tt.Image(), 24, 28) != before {
 			t.Error("the Saved mark is still drawn after its time")

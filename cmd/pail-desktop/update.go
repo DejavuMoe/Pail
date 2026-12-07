@@ -34,13 +34,23 @@ const (
 	updFailed               // the last check or install failed: err
 )
 
-// updateUI is the state of the Updates section.
-type updateUI struct {
+// updState is what the Updates section shows: where the update stands, which one
+// it is, how far its download has come. attempt numbers the downloads: what a
+// download reports (progress, its end) carries the number it began with and
+// counts only while the section is still at that attempt, so a cancelled
+// download that finishes late cannot undo the one begun after it.
+type updState struct {
 	phase       updPhase
 	up          *selfupdate.Update
 	err         string
-	done, total int64              // bytes downloaded of the update
-	cancel      context.CancelFunc // stops the download
+	done, total int64 // bytes downloaded of the update
+	attempt     int
+}
+
+// updateUI is the Updates part of the app state.
+type updateUI struct {
+	form   *ui.Store[updState]
+	cancel context.CancelFunc // stops the download of the attempt that is running
 	// unsupported is why this installation cannot update itself, or nil.
 	unsupported error
 
@@ -49,6 +59,17 @@ type updateUI struct {
 	install  func(ctx context.Context, up *selfupdate.Update, progress func(done, total int64)) error
 	relaunch func()
 }
+
+// st is the section's store (made on first use).
+func (u *updateUI) st() *ui.Store[updState] {
+	if u.form == nil {
+		u.form = ui.NewStore(updState{})
+	}
+	return u.form
+}
+
+// now is where the update stands.
+func (u *updateUI) now() updState { return u.st().Peek() }
 
 // updater is the selfupdate.Updater for the saved source and proxy.
 func (a *app) updater(ctx context.Context) (*selfupdate.Updater, error) {
@@ -91,11 +112,11 @@ func (a *app) checkUpdatesAtStart() {
 // reports a failure in the log only and an update in a toast.
 func (a *app) checkUpdates(quiet bool) {
 	u := &a.upd
-	if u.phase == updChecking || u.phase == updDownloading || u.phase == updReady {
+	st := u.st()
+	if p := st.Peek().phase; p == updChecking || p == updDownloading || p == updReady {
 		return
 	}
-	u.phase, u.err = updChecking, ""
-	a.notifyTool()
+	st.Update(func(s *updState) { s.phase, s.err = updChecking, "" })
 	a.busyOps.Add(1)
 	go func() {
 		up, err := u.check(a.ctx)
@@ -106,40 +127,46 @@ func (a *app) checkUpdates(quiet bool) {
 		}
 		a.post(func() {
 			defer a.busyOps.Add(-1) // once applied
-			if u.phase != updChecking {
+			if st.Peek().phase != updChecking {
 				return
 			}
 			switch {
 			case err != nil:
-				u.phase, u.err = updFailed, locales.UpdatesCheckFailed(updateError(err))
+				msg := locales.UpdatesCheckFailed(updateError(err))
+				st.Update(func(s *updState) { s.phase, s.err = updFailed, msg })
 				if quiet {
 					log.Printf("updates: %v", err)
 				}
 			case up == nil:
-				u.phase = updLatest
+				st.Update(func(s *updState) { s.phase = updLatest })
 			default:
-				u.phase, u.up = updFound, up
+				st.Update(func(s *updState) { s.phase, s.up = updFound, up })
 				if quiet || a.tool != "settings" {
 					a.toastAction(locales.UpdatesAvailableToast(up.Version), locales.UpdatesView(), a.openUpdates)
 				}
 			}
-			a.notifyTool()
 		})
 	}()
 }
 
 // installUpdate downloads and installs the update found; a download can be
-// cancelled and started again.
+// cancelled and started again. Each start is an attempt of its own: what the
+// download of an earlier one reports late (its progress, its being cancelled)
+// is dropped, so it cannot change the one that runs now.
 func (a *app) installUpdate() {
 	u := &a.upd
-	if u.phase != updFound && u.phase != updFailed || u.up == nil {
+	st := u.st()
+	cur := st.Peek()
+	if cur.phase != updFound && cur.phase != updFailed || cur.up == nil {
 		return
 	}
-	up := u.up
+	up, att := cur.up, cur.attempt+1
 	ctx, cancel := context.WithCancel(a.ctx)
-	u.phase, u.err, u.cancel = updDownloading, "", cancel
-	u.done, u.total = 0, up.Size
-	a.notifyTool()
+	u.cancel = cancel
+	st.Update(func(s *updState) {
+		s.phase, s.err, s.attempt = updDownloading, "", att
+		s.done, s.total = 0, up.Size
+	})
 	a.busyOps.Add(1)
 	go func() {
 		var last time.Time
@@ -148,9 +175,8 @@ func (a *app) installUpdate() {
 			if now := time.Now(); now.Sub(last) >= 100*time.Millisecond || done == total {
 				last = now
 				a.post(func() {
-					if u.phase == updDownloading {
-						u.done, u.total = done, total
-						a.notifyTool()
+					if c := st.Peek(); c.attempt == att && c.phase == updDownloading {
+						st.Update(func(s *updState) { s.done, s.total = done, total })
 					}
 				})
 			}
@@ -159,20 +185,23 @@ func (a *app) installUpdate() {
 		cancel()
 		a.post(func() {
 			defer a.busyOps.Add(-1) // once applied
+			if st.Peek().attempt != att {
+				return // a newer attempt owns the section now
+			}
 			u.cancel = nil
 			switch {
 			case err != nil && cancelled:
-				u.phase = updFound
+				st.Update(func(s *updState) { s.phase = updFound })
 			case err != nil:
-				u.phase, u.err = updFailed, locales.UpdatesInstallFailed(updateError(err))
+				msg := locales.UpdatesInstallFailed(updateError(err))
+				st.Update(func(s *updState) { s.phase, s.err = updFailed, msg })
 				if a.tool != "settings" {
-					a.toast(u.err)
+					a.toast(msg)
 				}
 			default:
-				u.phase = updReady
+				st.Update(func(s *updState) { s.phase = updReady })
 				a.toastAction(locales.UpdatesReadyToast(up.Version), locales.UpdatesRestart(), a.restartForUpdate)
 			}
-			a.notifyTool()
 		})
 	}()
 }
@@ -200,8 +229,7 @@ func (a *app) openUpdates() {
 	if a.tool != "settings" {
 		a.openTool("settings")
 	}
-	a.srail.want = "updates"
-	a.notifyTool()
+	a.srail.ask("updates")
 }
 
 // updateError words why a check or an install failed.
@@ -243,13 +271,22 @@ func updateSources() []choice {
 	}
 }
 
-// setUpdatePolicy and setUpdateSource save a choice of the Updates section.
+// setUpdatePolicy and setUpdateSource save a choice of the Updates section;
+// a save that fails puts the choice back to the saved one.
 func (a *app) setUpdatePolicy(v string) {
-	a.applySetting("updPolicy", func(st *core.Settings) { st.Updates.Policy = selfupdate.Policy(v) }, nil)
+	a.sf.update(func(s *settingsState) { s.updPolicy = v })
+	a.applySetting("updPolicy", func(st *core.Settings) { st.Updates.Policy = selfupdate.Policy(v) }, func() {
+		saved := updatePolicyValue(a.svc.Settings().Updates)
+		a.sf.update(func(s *settingsState) { s.updPolicy = saved })
+	})
 }
 
 func (a *app) setUpdateSource(v string) {
-	a.applySetting("updSource", func(st *core.Settings) { st.Updates.Source = selfupdate.Source(v) }, nil)
+	a.sf.update(func(s *settingsState) { s.updSource = v })
+	a.applySetting("updSource", func(st *core.Settings) { st.Updates.Source = selfupdate.Source(v) }, func() {
+		saved := updateSourceValue(a.svc.Settings().Updates)
+		a.sf.update(func(s *settingsState) { s.updSource = saved })
+	})
 }
 
 func updatePolicyValue(st core.UpdateSettings) string {
@@ -269,62 +306,43 @@ func updateSourceValue(st core.UpdateSettings) string {
 // updatesSection is the Updates group of Settings: when Pail checks, where
 // from, and the state of the update with what can be done next.
 func (a *app) updatesSection() {
-	initSt := a.svc.Settings().Updates
-	policySig := ui.NewSignal(updatePolicyValue(initSt))
-	sourceSig := ui.NewSignal(updateSourceValue(initSt))
-	ui.Watch(a.toolRev.Get, func(_, _ uint64) {
-		st := a.svc.Settings().Updates
-		policySig.Set(updatePolicyValue(st))
-		sourceSig.Set(updateSourceValue(st))
-	})
-
-	errFor := func(key string) func() string {
-		return func() string {
-			a.toolRev.Get()
-			return a.sf.errs[key]
-		}
-	}
+	sf := a.sf.st()
+	us := a.upd.st()
+	policySig := storeSig(sf, func(s *settingsState) *string { return &s.updPolicy })
+	sourceSig := storeSig(sf, func(s *settingsState) *string { return &s.updSource })
 
 	a.settingsGroup("updates", func() {
 		a.settingsCard(func() {
-			a.settingsRowHelp(locales.UpdatesPolicy(), locales.UpdatesPolicyHelp(), errFor("updPolicy"), func() {
+			a.settingsRowHelp(locales.UpdatesPolicy(), locales.UpdatesPolicyHelp(), a.sfErr("updPolicy"), func() {
 				a.savedMark("updPolicy")
 				selectBox(locales.UpdatesPolicy(), policySig, updatePolicies(), settingsSelW).OnChange(func() {
 					a.setUpdatePolicy(policySig.Peek())
 				})
 			})
-			a.settingsRowHelp(locales.UpdatesSource(), locales.UpdatesSourceHelp(), errFor("updSource"), func() {
+			a.settingsRowHelp(locales.UpdatesSource(), locales.UpdatesSourceHelp(), a.sfErr("updSource"), func() {
 				a.savedMark("updSource")
 				selectBox(locales.UpdatesSource(), sourceSig, updateSources(), settingsSelW).OnChange(func() {
 					a.setUpdateSource(sourceSig.Peek())
 				})
 			})
 			ui.Dynamic(func() {
-				a.toolRev.Get()
-				a.updateStatusRow(a.svc.Settings().Updates.LastCheck)
+				// The time of the last check is the service's; it changes with the
+				// phase (a check ends), which is what the row follows.
+				cur := us.Get()
+				a.updateStatusRow(cur, ui.Untrack(func() time.Time { return a.svc.Settings().Updates.LastCheck }))
 			})
 			a.settingsRow(locales.UpdatesChanges(), "", func() {
 				a.link("file-text", locales.UpdatesChangelog(), locales.UpdatesChangelogTip(), changelogURL()).Style(s.Margin(0, -8, 0, 0))
 			})
 		})
-		ui.Show(func() bool {
-			a.toolRev.Get()
-			return a.upd.unsupported != nil
-		}, func() {
-			ui.Text(func() string {
-				a.toolRev.Get()
-				if a.upd.unsupported == nil {
-					return ""
-				}
-				return updateError(a.upd.unsupported)
-			}).Style(secondaryText, s.MarginStart(2))
-		})
+		if a.upd.unsupported != nil {
+			ui.Text(updateError(a.upd.unsupported)).Style(secondaryText, s.MarginStart(2))
+		}
 	})
 }
 
 // updateStatusRow says where the update stands and offers the next step.
-func (a *app) updateStatusRow(last time.Time) {
-	u := &a.upd
+func (a *app) updateStatusRow(u updState, last time.Time) {
 	label := locales.UpdatesCurrent(version)
 	var notes []string
 	checked := ""
@@ -361,7 +379,7 @@ func (a *app) updateStatusRow(last time.Time) {
 		err = u.err
 	}
 	a.settingsRowHelp(label, locales.UpdatesStatusHelp(), err, func() {
-		if u.unsupported != nil {
+		if a.upd.unsupported != nil {
 			return
 		}
 		switch u.phase {
@@ -404,3 +422,6 @@ func (a *app) updateStatusRow(last time.Time) {
 		}
 	}, notes...)
 }
+
+// update edits where the update stands.
+func (u *updateUI) update(fn func(*updState)) { u.st().Update(fn) }

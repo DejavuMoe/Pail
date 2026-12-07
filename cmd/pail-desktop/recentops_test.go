@@ -394,15 +394,15 @@ func TestRecentOperationsSettings(t *testing.T) {
 	h.settle()
 	h.showSetting("Recent operations to keep")
 	h.mustHave("Diagnostics", "Recent operations to keep", "Keep on account switch")
-	if st := h.env.Svc.Settings(); st.RecentOps != 100 || st.KeepRecentOps || h.a.sf.recentOps != "100" || h.a.sf.keepOps {
-		t.Fatalf("defaults: %+v, form %q %v", st, h.a.sf.recentOps, h.a.sf.keepOps)
+	if st := h.env.Svc.Settings(); st.RecentOps != 100 || st.KeepRecentOps || h.a.sf.now().recentOps != "100" || h.a.sf.now().keepOps {
+		t.Fatalf("defaults: %+v, form %q %v", st, h.a.sf.now().recentOps, h.a.sf.now().keepOps)
 	}
 
 	// Beyond 1000 (or below 1) is explained and nothing is written.
 	h.editSetting("Recent operations to keep", "1001")
 	h.mustHave("Enter a whole number from 1 to 1000")
-	if h.a.sf.recentOps != "100" || h.env.Svc.Settings().RecentOps != 100 {
-		t.Fatalf("1001 stuck: field %q, saved %d", h.a.sf.recentOps, h.env.Svc.Settings().RecentOps)
+	if h.a.sf.now().recentOps != "100" || h.env.Svc.Settings().RecentOps != 100 {
+		t.Fatalf("1001 stuck: field %q, saved %d", h.a.sf.now().recentOps, h.env.Svc.Settings().RecentOps)
 	}
 	h.editSetting("Recent operations to keep", "0")
 	if h.env.Svc.Settings().RecentOps != 100 {
@@ -419,7 +419,7 @@ func TestRecentOperationsSettings(t *testing.T) {
 
 	h.clickSettingSwitch("Keep on account switch")
 	h.waitFor("keep saved", func() bool { return h.env.Svc.Settings().KeepRecentOps })
-	if !h.a.sf.keepOps {
+	if !h.a.sf.now().keepOps {
 		t.Error("the switch does not show on")
 	}
 	// Saving another setting keeps both.

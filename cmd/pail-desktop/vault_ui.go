@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,11 @@ import (
 // lock indicator in the status bar and the retry of an action that failed
 // because the vault was locked. Every service call runs on a goroutine; the
 // answer comes back through post, like the rest of the app.
+//
+// What the UI knows of the vault is one *ui.Store[vaultState]: the backend and
+// the lock state a read left (refreshVault writes them in one Update), and the
+// form of each dialog as a Field of it. A view reads the part it shows through
+// a Select, so a read that changes nothing wakes nothing.
 
 const (
 	minPasswordRunes = 8
@@ -42,64 +48,120 @@ func keychainName() string {
 	return "Secret Service"
 }
 
-// pwDialog is the state shared by the password dialogs. Which fields a dialog
+// vaultState is everything the vault screens read.
+type vaultState struct {
+	backend     string          // Service.SecretBackend as of the last read
+	state       core.VaultState // Service.VaultState as of the last read
+	keyringDown bool            // a secret operation reported ErrKeyringUnavailable
+	// lastReset is the outcome of the last ResetVault, shown under the section.
+	lastReset *core.VaultReset
+
+	create, unlock, change, toKeychain pwForm
+	reset                              resetForm
+}
+
+// pwForm is the form shared by the password dialogs. Which fields a dialog
 // uses depends on the dialog; err belongs to one field, fail to the footer.
-type pwDialog struct {
-	open, busy, tried bool
-	openSig           *ui.Signal[bool]
-	old, pw, pw2      string
-	err, fail         string
+type pwForm struct {
+	busy, tried  bool
+	old, pw, pw2 string
+	err, fail    string
 	// existing: creating the vault found a vault file, so its password opens it.
 	// needPW: moving back to the keychain needs the password because the vault is locked.
 	existing, needPW bool
 }
 
-func (d *pwDialog) set(next pwDialog) {
-	sig := ensureSig(&d.openSig, false)
-	next.openSig = sig
-	*d = next
-	sig.Set(next.open)
-}
-
-// vaultUI is the vault part of the app state.
-type vaultUI struct {
-	backend string          // cached Service.SecretBackend
-	state   core.VaultState // cached Service.VaultState
-	polling bool            // a pollVault is in flight
-	// readGen numbers the reads of the cache (refreshVault); applied is the
-	// newest one applied, so an answer that a newer read overtook is dropped.
-	readGen, applied int
-	keyringDown      bool // a secret operation reported ErrKeyringUnavailable
-	// tickStop ends the ticker of vaultPoll; nil while none runs. tickers
-	// counts the tickers started (tests).
-	tickStop context.CancelFunc
-	tickers  int
-
-	create, unlock, change, toKeychain pwDialog
-	reset                              resetState
-
-	// retries are the actions that failed with ErrLocked, run once the vault is open.
-	retries  map[string]func()
-	order    []string
-	lastAuto map[string]time.Time // when a key was last retried without asking
-	// lastReset is the outcome of the last ResetVault, shown under the section.
-	lastReset *core.VaultReset
-}
-
-type resetState struct {
-	open, busy bool
-	openSig    *ui.Signal[bool]
+// resetForm is the form of the reset dialog.
+type resetForm struct {
+	busy       bool
 	typed, err string
 	accounts   []string // names that will need their secret again
 	refs       []string
 	proxy      bool // the proxy password is stored and will be lost
 }
 
-func (r *resetState) set(next resetState) {
-	sig := ensureSig(&r.openSig, false)
-	next.openSig = sig
-	*r = next
-	sig.Set(next.open)
+// pwDialog is one password dialog: its open flag (which mgmt.go keeps in step
+// with the signal) and its form, a Field of the vault store.
+type pwDialog struct {
+	openFlag
+	form *ui.Store[pwForm]
+}
+
+// resetDialog is the reset dialog.
+type resetDialog struct {
+	openFlag
+	form *ui.Store[resetForm]
+}
+
+func (d *pwDialog) st() *ui.Store[pwForm] { return d.form }
+
+// busy reports whether the dialog waits on the service.
+func (d *pwDialog) busy() bool { return d.form != nil && d.form.Peek().busy }
+
+// show opens the dialog on a new form.
+func (d *pwDialog) show(f pwForm) {
+	d.form.Set(f)
+	d.setOpen(true)
+}
+
+// close closes the dialog and forgets what was typed.
+func (d *pwDialog) close() {
+	d.form.Set(pwForm{})
+	d.setOpen(false)
+}
+
+func (d *resetDialog) st() *ui.Store[resetForm] { return d.form }
+
+func (d *resetDialog) busy() bool { return d.form != nil && d.form.Peek().busy }
+
+func (d *resetDialog) close() {
+	d.form.Set(resetForm{})
+	d.setOpen(false)
+}
+
+// vaultUI is the vault part of the app state.
+type vaultUI struct {
+	vs *ui.Store[vaultState]
+	// state is the lock state as of the last read, for the code that reads it
+	// when it acts (a command's Enabled): refreshVault writes it with the store.
+	state   core.VaultState
+	polling bool // a pollVault is in flight
+	// readGen numbers the reads of the cache (refreshVault); applied is the
+	// newest one applied, so an answer that a newer read overtook is dropped.
+	readGen, applied int
+	// tickStop ends the ticker of vaultPoll; nil while none runs. tickers
+	// counts the tickers started (tests).
+	tickStop context.CancelFunc
+	tickers  int
+
+	create, unlock, change, toKeychain pwDialog
+	reset                              resetDialog
+
+	// retries are the actions that failed with ErrLocked, run once the vault is open.
+	retries  map[string]func()
+	order    []string
+	lastAuto map[string]time.Time // when a key was last retried without asking
+	// lastReset is the outcome of the last ResetVault; the store shows it.
+	lastReset *core.VaultReset
+}
+
+// init makes the store and its dialog forms (idempotent; UI thread).
+func (v *vaultUI) init() {
+	if v.vs != nil {
+		return
+	}
+	v.vs = ui.NewStore(vaultState{})
+	v.create.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.create })
+	v.unlock.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.unlock })
+	v.change.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.change })
+	v.toKeychain.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.toKeychain })
+	v.reset.form = v.vs.Field(func(st *vaultState) *resetForm { return &st.reset })
+}
+
+// st is the vault store.
+func (v *vaultUI) st() *ui.Store[vaultState] {
+	v.init()
+	return v.vs
 }
 
 func (v *vaultUI) modal() bool {
@@ -119,6 +181,7 @@ func (v *vaultUI) modal() bool {
 // Of answers that cross, the newest read's wins.
 func (a *app) refreshVault(then func()) {
 	v := &a.vu
+	st := v.st()
 	v.readGen++
 	gen := v.readGen
 	a.bg(func() func() {
@@ -126,12 +189,15 @@ func (a *app) refreshVault(then func()) {
 		return func() {
 			if gen > v.applied {
 				v.applied = gen
-				changed := v.backend != backend || v.state != state
-				v.backend, v.state = backend, state
+				before := st.Peek()
+				v.state = state
+				last := v.lastReset
+				st.Update(func(vs *vaultState) {
+					vs.backend, vs.state, vs.lastReset = backend, state, last
+				})
 				a.syncVaultTicker()
-				if changed {
-					a.notifyTool()
-					a.notifyDlg()
+				if before.backend != backend || before.state != state {
+					a.notifyCmd() // "Lock vault" is enabled by the lock state
 				}
 			}
 			if then != nil {
@@ -157,7 +223,7 @@ func (a *app) pollVault() {
 	a.refreshVault(func() { v.polling = false })
 }
 
-func (a *app) vaultMode() bool   { return a.vu.backend == core.SecretBackendVault }
+func (a *app) vaultMode() bool   { return a.vu.st().Peek().backend == core.SecretBackendVault }
 func (a *app) vaultLocked() bool { return a.vaultMode() && !a.vu.state.Unlocked }
 
 // vaultPollEvery is how often vaultPoll looks at the lock without a frame.
@@ -189,7 +255,8 @@ func (a *app) vaultPoll(ctx context.Context) {
 // app has no timer of its own. UI thread.
 func (a *app) syncVaultTicker() {
 	v := &a.vu
-	want := v.backend == core.SecretBackendVault && v.state.Unlocked
+	cur := v.st().Peek()
+	want := cur.backend == core.SecretBackendVault && cur.state.Unlocked
 	switch {
 	case want && v.tickStop == nil && a.ctx != nil:
 		ctx, cancel := context.WithCancel(a.ctx)
@@ -239,9 +306,7 @@ func isDenied(err error) bool {
 // noteKeyring remembers that the system keychain is missing.
 func (a *app) noteKeyring(err error) {
 	if err != nil && errors.Is(err, core.ErrKeyringUnavailable) {
-		a.vu.keyringDown = true
-		a.notifyTool()
-		a.notifyDlg()
+		a.vu.st().Update(func(vs *vaultState) { vs.keyringDown = true })
 	}
 }
 
@@ -268,6 +333,7 @@ func (a *app) askUnlock(key string, retry func()) {
 // askUnlockNow is askUnlock with the lock state just read.
 func (a *app) askUnlockNow(key string, retry func()) {
 	u := &a.vu
+	u.init()
 	if !a.vaultLocked() { // a stale answer: the vault was opened meanwhile
 		if retry != nil && time.Since(u.lastAuto[key]) > 2*time.Second {
 			if u.lastAuto == nil {
@@ -291,8 +357,7 @@ func (a *app) askUnlockNow(key string, retry func()) {
 		u.retries[key] = retry
 	}
 	if !u.unlock.open {
-		u.unlock.set(pwDialog{open: true})
-		a.notifyDlg()
+		u.unlock.show(pwForm{})
 	}
 }
 
@@ -306,34 +371,35 @@ func (a *app) runRetries() {
 }
 
 func (a *app) closeUnlock() {
-	a.vu.unlock.set(pwDialog{})
+	a.vu.init()
+	a.vu.unlock.close()
 	a.vu.retries, a.vu.order = nil, nil
-	a.notifyDlg()
 }
 
 func (a *app) submitUnlock() {
 	d := &a.vu.unlock
-	if d.busy {
+	st := d.st()
+	f := st.Peek()
+	if f.busy {
 		return
 	}
-	if d.pw == "" {
-		d.err = locales.VaultEnterMaster()
-		a.notifyDlg()
+	if f.pw == "" {
+		st.Update(func(f *pwForm) { f.err = locales.VaultEnterMaster() })
 		return
 	}
-	pw := d.pw
-	d.busy, d.err = true, ""
-	a.notifyDlg()
+	pw := f.pw
+	st.Update(func(f *pwForm) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
 		err := a.svc.UnlockVault(pw) // Argon2id: a few tenths of a second
 		return func() {
-			d.busy = false
 			if err != nil {
-				d.setErr(err)
-				a.notifyDlg()
+				st.Update(func(f *pwForm) {
+					f.busy = false
+					f.setErr(err)
+				})
 				return
 			}
-			a.vu.unlock.set(pwDialog{})
+			d.close()
 			a.refreshVault(nil)
 			a.toast(locales.VaultUnlocked())
 			a.runRetries()
@@ -343,7 +409,7 @@ func (a *app) submitUnlock() {
 
 // setErr files a service error under the password field (wrong password) or in
 // the footer.
-func (d *pwDialog) setErr(err error) {
+func (d *pwForm) setErr(err error) {
 	if isDenied(err) {
 		d.err = locales.VaultWrongPassword()
 		return
@@ -368,12 +434,13 @@ func (a *app) lockVault() {
 
 func (a *app) askBackend(choice int) {
 	a.refreshVault(func() {
+		u := &a.vu
+		u.init()
 		if choice == 1 {
-			a.vu.create.set(pwDialog{open: true, existing: a.vu.state.Exists})
+			u.create.show(pwForm{existing: u.state.Exists})
 		} else {
-			a.vu.toKeychain.set(pwDialog{open: true, needPW: !a.vu.state.Unlocked})
+			u.toKeychain.show(pwForm{needPW: !u.state.Unlocked})
 		}
-		a.notifyDlg()
 	})
 }
 
@@ -401,7 +468,7 @@ func newPasswordProblems(pw, again string, tried bool) (pwErr, againErr string) 
 	return
 }
 
-func (d *pwDialog) createProblems() (pwErr, againErr string) {
+func (d pwForm) createProblems() (pwErr, againErr string) {
 	if d.existing {
 		if d.tried && d.pw == "" {
 			pwErr = locales.VaultEnterMaster()
@@ -417,30 +484,30 @@ func (d *pwDialog) createProblems() (pwErr, againErr string) {
 
 func (a *app) submitCreate() {
 	d := &a.vu.create
-	if d.busy {
+	st := d.st()
+	if st.Peek().busy {
 		return
 	}
-	d.tried, d.err, d.fail = true, "", ""
-	if p, q := d.createProblems(); p != "" || q != "" {
-		a.notifyDlg()
+	st.Update(func(f *pwForm) { f.tried, f.err, f.fail = true, "", "" })
+	if p, q := st.Peek().createProblems(); p != "" || q != "" {
 		return
 	}
 	a.moveSecrets(d, core.SecretBackendVault, locales.VaultNowInVault, func(clean bool) {
 		if clean {
-			a.vu.keyringDown = false
+			a.vu.st().Update(func(vs *vaultState) { vs.keyringDown = false })
 		}
 	})
 }
 
 func (a *app) submitToKeychain() {
 	d := &a.vu.toKeychain
-	if d.busy {
+	st := d.st()
+	if st.Peek().busy {
 		return
 	}
-	d.tried, d.err, d.fail = true, "", ""
-	if d.needPW && d.pw == "" {
-		d.err = locales.VaultEnterMaster()
-		a.notifyDlg()
+	st.Update(func(f *pwForm) { f.tried, f.err, f.fail = true, "", "" })
+	if f := st.Peek(); f.needPW && f.pw == "" {
+		st.Update(func(f *pwForm) { f.err = locales.VaultEnterMaster() })
 		return
 	}
 	a.moveSecrets(d, core.SecretBackendKeyring, func() string { return locales.VaultMovedTo(keychainName()) }, func(bool) {
@@ -453,9 +520,9 @@ func (a *app) submitToKeychain() {
 // it has, the dialog closes and moved runs; clean is false when a cleanup step
 // after the move failed, which the toast then reports instead of ok().
 func (a *app) moveSecrets(d *pwDialog, backend string, ok func() string, moved func(clean bool)) {
-	pw := d.pw
-	d.busy = true
-	a.notifyDlg()
+	st := d.st()
+	pw := st.Peek().pw
+	st.Update(func(f *pwForm) { f.busy = true })
 	ctx, cancel := a.timeout(2 * time.Minute)
 	a.bg(func() func() {
 		defer cancel()
@@ -463,17 +530,16 @@ func (a *app) moveSecrets(d *pwDialog, backend string, ok func() string, moved f
 		return func() {
 			a.noteKeyring(err)
 			a.refreshVault(func() {
-				d.busy = false
 				// A cleanup failure after the switch still leaves the new backend in use.
 				if err != nil && a.vaultMode() != (backend == core.SecretBackendVault) {
-					d.setErr(err)
-					a.notifyDlg()
+					st.Update(func(f *pwForm) {
+						f.busy = false
+						f.setErr(err)
+					})
 					return
 				}
-				d.set(pwDialog{})
+				d.close()
 				moved(err == nil)
-				a.notifyTool()
-				a.notifyDlg()
 				if err != nil {
 					a.toast(humanError(err))
 					return
@@ -486,28 +552,29 @@ func (a *app) moveSecrets(d *pwDialog, backend string, ok func() string, moved f
 
 func (a *app) submitChange() {
 	d := &a.vu.change
-	if d.busy {
+	st := d.st()
+	if st.Peek().busy {
 		return
 	}
-	d.tried, d.err, d.fail = true, "", ""
-	_, againErr := newPasswordProblems(d.pw, d.pw2, true)
-	if d.old == "" || pwProblem(d.pw) != "" || againErr != "" {
-		a.notifyDlg()
+	st.Update(func(f *pwForm) { f.tried, f.err, f.fail = true, "", "" })
+	f := st.Peek()
+	_, againErr := newPasswordProblems(f.pw, f.pw2, true)
+	if f.old == "" || pwProblem(f.pw) != "" || againErr != "" {
 		return
 	}
-	old, pw := d.old, d.pw
-	d.busy = true
-	a.notifyDlg()
+	old, pw := f.old, f.pw
+	st.Update(func(f *pwForm) { f.busy = true })
 	a.bg(func() func() {
 		err := a.svc.ChangeVaultPassword(old, pw)
 		return func() {
-			d.busy = false
 			if err != nil {
-				d.setErr(err)
-				a.notifyDlg()
+				st.Update(func(f *pwForm) {
+					f.busy = false
+					f.setErr(err)
+				})
 				return
 			}
-			a.vu.change.set(pwDialog{})
+			d.close()
 			a.refreshVault(nil)
 			a.toast(locales.VaultPasswordChanged())
 		}
@@ -515,15 +582,18 @@ func (a *app) submitChange() {
 }
 
 func (a *app) setAutoLock(minutes int) {
-	a.vu.state.AutoLockMinutes = minutes
-	a.notifyTool()
+	v := &a.vu
+	v.state.AutoLockMinutes = minutes
+	v.st().Update(func(vs *vaultState) { vs.state.AutoLockMinutes = minutes })
 	a.applySetting("autolock", func(st *core.Settings) { st.VaultAutoLockMinutes = minutes }, func() { a.refreshVault(nil) })
 }
 
 // openReset lists what a reset loses before asking for the word RESET.
 func (a *app) openReset() {
+	u := &a.vu
+	u.init()
 	a.refreshVault(nil)
-	r := resetState{open: true}
+	var r resetForm
 	for _, ac := range a.accounts {
 		if ac.Credentials == core.CredStatic && !ac.SecretMissing {
 			r.accounts = append(r.accounts, ac.Name)
@@ -531,29 +601,30 @@ func (a *app) openReset() {
 	}
 	r.refs = a.svc.SecretRefs()
 	r.proxy = a.svc.Settings().Proxy.HasPassword
-	a.vu.reset.set(r)
-	a.notifyDlg()
+	u.reset.form.Set(r)
+	u.reset.setOpen(true)
 }
 
 func (a *app) submitReset() {
 	r := &a.vu.reset
-	if r.busy || r.typed != resetWord {
+	st := r.st()
+	if f := st.Peek(); f.busy || f.typed != resetWord {
 		return
 	}
-	r.busy, r.err = true, ""
-	a.notifyDlg()
+	st.Update(func(f *resetForm) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
 		res, err := a.svc.ResetVault()
 		return func() {
-			r.busy = false
 			if err != nil {
-				r.err = humanError(err)
-				a.notifyDlg()
+				msg := humanError(err)
+				st.Update(func(f *resetForm) { f.busy, f.err = false, msg })
 				return
 			}
-			a.vu.reset.set(resetState{})
+			r.close()
+			a.syncSavedProxy()
 			a.closeUnlock()
 			a.vu.lastReset = &res
+			a.vu.st().Update(func(vs *vaultState) { vs.lastReset = &res })
 			a.refreshVault(nil)
 			a.accounts = a.svc.Accounts()
 			a.notifyNav()
@@ -569,7 +640,7 @@ func (a *app) submitReset() {
 
 // warnNotice is a Warning-tinted line with a triangle icon; the text keeps the
 // Text color so it reads at full contrast.
-func warnNotice(msg string) {
+func warnNotice[V ui.StringValue](msg V) {
 	ui.Row().Style(
 		s.Gap(8), s.Padding(8, 10), s.Radius(RadiusControl), s.Align(s.Start),
 		s.Background(s.Palette.Warning.Alpha(0.10)),
@@ -600,30 +671,54 @@ func autoLockChoices(cur int) []choice {
 	return out
 }
 
+// vaultSelects are the parts of the vault store the screens read.
+type vaultSelects struct {
+	mode      *ui.Memo[bool] // the vault is the backend
+	unlocked  *ui.Memo[bool]
+	autoLock  *ui.Memo[int]
+	noKeyring *ui.Memo[bool] // the keychain is missing and the vault is not in use
+	last      *ui.Memo[*core.VaultReset]
+}
+
+func (a *app) vaultSelects() vaultSelects {
+	st := a.vu.st()
+	return vaultSelects{
+		mode:     st.Select(func(v *vaultState) bool { return v.backend == core.SecretBackendVault }),
+		unlocked: st.Select(func(v *vaultState) bool { return v.state.Unlocked }),
+		autoLock: st.Select(func(v *vaultState) int { return v.state.AutoLockMinutes }),
+		noKeyring: st.Select(func(v *vaultState) bool {
+			return v.keyringDown && v.backend != core.SecretBackendVault
+		}),
+		last: st.Select(func(v *vaultState) *core.VaultReset { return v.lastReset }),
+	}
+}
+
 func (a *app) securitySection() {
-	u := &a.vu
+	vs := a.vaultSelects()
 	a.settingsGroup("security", func() {
+		ui.Show(vs.noKeyring.Get, func() {
+			warnNotice(locales.VaultNoKeychain())
+		})
 		ui.Dynamic(func() {
-			a.toolRev.Get()
-			a.navRev.Get()
-			if u.keyringDown && !a.vaultMode() {
-				warnNotice(locales.VaultNoKeychain())
-			}
-			if r := u.lastReset; r != nil {
+			if r := vs.last.Get(); r != nil {
 				a.resetNotice(r)
 			}
-			a.settingsCard(func() { a.securityRows() })
+		})
+		ui.Dynamic(func() {
+			vs.mode.Get()
+			a.settingsCard(func() { a.securityRows(vs) })
 		})
 	})
 }
 
-// securityRows are the rows of the Security card.
-func (a *app) securityRows() {
-	u := &a.vu
+// securityRows are the rows of the Security card; the card is made again when
+// the backend changes.
+func (a *app) securityRows(vs vaultSelects) {
+	vault := ui.Untrack(vs.mode.Get)
 	// The note under the label says where the secrets are now. The vault's has
 	// two lines, so the algorithm names never break at their hyphens.
 	notes := []string{locales.VaultStoredIn(keychainName())}
-	if a.vaultMode() {
+	if vault {
 		notes = []string{locales.VaultEncryptedWith(), "(Argon2id, XChaCha20-Poly1305)"}
 	}
 	a.settingsRowHelp(locales.VaultStorage(), locales.VaultStorageHelp(keychainName()), "", func() {
@@ -631,8 +726,7 @@ func (a *app) securityRows() {
 		// only opens the dialog that does the move (segmentedAction: nothing
 		// but a click, Enter or Space on it does).
 		segmentedAction(func() int {
-			a.toolRev.Get()
-			if a.vaultMode() {
+			if vs.mode.Get() {
 				return 1
 			}
 			return 0
@@ -640,33 +734,34 @@ func (a *app) securityRows() {
 			a.askBackend(sel)
 		}, locales.VaultSystemKeychain(), locales.VaultEncryptedVault())
 	}, notes...)
-	if !a.vaultMode() {
+	if !vault {
 		return
 	}
 	a.settingsRow(locales.VaultRowVault(), "", func() {
-		unlocked := u.state.Unlocked
-		icon, text := "lock", locales.VaultStateLocked()
-		if unlocked {
-			icon, text = "lock-open", locales.VaultStateUnlocked()
-		}
-		ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(88)).Children(func() {
-			ui.Icon(icons.Get(icon)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-			ui.Text(text).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
+		ui.Dynamic(func() {
+			unlocked := vs.unlocked.Get()
+			icon, text := "lock", locales.VaultStateLocked()
+			if unlocked {
+				icon, text = "lock-open", locales.VaultStateUnlocked()
+			}
+			ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MinWidth(88)).Children(func() {
+				ui.Icon(icons.Get(icon)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+				ui.Text(text).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
+			})
+			if unlocked {
+				secondaryButton(locales.VaultLockNow(), false).OnClick(func() {
+					a.lockVault()
+				})
+			} else {
+				secondaryButton(locales.VaultUnlockEllipsis(), false).OnClick(func() {
+					a.askUnlock("settings", nil)
+				})
+			}
 		})
-		if unlocked {
-			secondaryButton(locales.VaultLockNow(), false).OnClick(func() {
-				a.lockVault()
-			})
-		} else {
-			secondaryButton(locales.VaultUnlockEllipsis(), false).OnClick(func() {
-				a.askUnlock("settings", nil)
-			})
-		}
 	})
 	a.settingsRow(locales.VaultMasterPassword(), "", func() {
 		secondaryButton(locales.VaultChangePasswordEllipsis(), false).OnClick(func() {
-			a.vu.change.set(pwDialog{open: true})
-			a.notifyDlg()
+			a.vu.change.show(pwForm{})
 		})
 		dangerOutlineButton(locales.VaultResetEllipsis(), false).OnClick(func() {
 			a.openReset()
@@ -674,10 +769,13 @@ func (a *app) securityRows() {
 	})
 	a.settingsRowHelp(locales.VaultAutoLock(), locales.VaultAutoLockHelp(), "", func() {
 		a.savedMark("autolock")
-		valSig := ui.NewSignal(strconv.Itoa(u.state.AutoLockMinutes))
-		selectBox(locales.VaultAutoLock(), valSig, autoLockChoices(u.state.AutoLockMinutes), settingsSelW).OnChange(func() {
-			n, _ := strconv.Atoi(valSig.Peek())
-			a.setAutoLock(n)
+		ui.Dynamic(func() {
+			cur := vs.autoLock.Get()
+			valSig := ui.NewSignal(strconv.Itoa(cur))
+			selectBox(locales.VaultAutoLock(), valSig, autoLockChoices(cur), settingsSelW).OnChange(func() {
+				n, _ := strconv.Atoi(valSig.Peek())
+				a.setAutoLock(n)
+			})
 		})
 	})
 }
@@ -686,7 +784,7 @@ func (a *app) securityRows() {
 func (a *app) resetNotice(r *core.VaultReset) {
 	var names []string
 	for _, id := range r.Accounts {
-		for _, ac := range a.accounts {
+		for _, ac := range a.accountsSig.Get() {
 			if ac.ID == id && ac.SecretMissing {
 				names = append(names, ac.Name)
 			}
@@ -709,13 +807,10 @@ func (a *app) resetNotice(r *core.VaultReset) {
 // backend, an icon and a word (the shape changes, not only the color); a click
 // locks, or opens the unlock dialog.
 func (a *app) lockIndicator() {
-	ui.Show(func() bool {
-		a.toolRev.Get()
-		return a.vaultMode()
-	}, func() {
+	vs := a.vaultSelects()
+	ui.Show(vs.mode.Get, func() {
 		ui.Dynamic(func() {
-			a.toolRev.Get()
-			unlocked := a.vu.state.Unlocked
+			unlocked := vs.unlocked.Get()
 			icon, text, tip := "lock", locales.VaultLocked(), locales.VaultLockedTip()
 			if unlocked {
 				icon, text, tip = "lock-open", locales.VaultUnlocked(), locales.VaultUnlockedTip()
@@ -746,6 +841,7 @@ func (a *app) lockIndicator() {
 // ---- dialogs ------------------------------------------------------------------------------------------
 
 func (a *app) vaultDialogs() {
+	a.vu.init()
 	a.createVaultDialog()
 	a.toKeychainDialog()
 	a.changePasswordDialog()
@@ -774,42 +870,64 @@ func pwField[E ui.StringValue](label string, value *ui.Signal[string], err E, fo
 	return in
 }
 
+// pwOpenWatch ties a password dialog to its open signal: closing the dialog
+// forgets the form (onClose, if given, does it instead), and a dialog whose
+// move is under way cannot be closed.
+func pwOpenWatch(d *pwDialog, onClose func()) *ui.Signal[bool] {
+	openSig := d.sig()
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if !on && prev {
+			if d.busy() {
+				d.setOpen(true) // the move cannot be interrupted
+				return
+			}
+			d.open = false
+			if onClose != nil {
+				onClose()
+			} else {
+				d.form.Set(pwForm{})
+			}
+			return
+		}
+		d.open = on
+	})
+	return openSig
+}
+
+// pwFieldSig is the signal and the OnChange of one text field of a password
+// form; typing clears the error of the form (and the footer's failure, unless
+// keepFail).
+func pwFieldSig(d *pwDialog, field func(*pwForm) *string, keepFail bool) (*ui.Signal[string], func()) {
+	st := d.st()
+	sig := storeSig(st, field)
+	return sig, storeSet(st, sig, field, func(f *pwForm) {
+		f.err = ""
+		if !keepFail {
+			f.fail = ""
+		}
+	})
+}
+
 // pwFooter is the footer of the password dialogs: failure line, busy line,
 // buttons. KeepFocus prevents clicking the submit button from stealing keyboard
 // focus away from the password field when a wrong password is rejected.
 func (a *app) pwFooter(d *pwDialog, busyText, action func() string, cancel, submit func()) {
+	st := d.st()
+	fail := st.Select(func(f *pwForm) string { return f.fail })
+	busy := st.Select(func(f *pwForm) bool { return f.busy })
 	ui.Column().Style(s.Gap(8)).KeepFocus().Children(func() {
-		ui.Show(func() bool {
-			a.dlgRev.Get()
-			return d.fail != ""
-		}, func() {
-			ui.Dynamic(func() {
-				a.dlgRev.Get()
-				if d.fail != "" {
-					resultLine("circle-alert", s.Palette.Danger, d.fail)
-				}
-			})
+		ui.Show(func() bool { return fail.Get() != "" }, func() {
+			resultLineBound("circle-alert", s.Palette.Danger, fail.Get)
 		})
-		ui.Show(func() bool {
-			a.dlgRev.Get()
-			return d.busy
-		}, func() {
-			loadingLine(func() string {
-				return busyText()
-			})
+		ui.Show(busy.Get, func() {
+			loadingLine(busyText)
 		})
-		inLanguage(func() {
-			busy := func() bool {
-				a.dlgRev.Get()
-				return d.busy
-			}
-			buttonRow(func() {
-				secondaryButton(locales.CommonCancel(), false).Disabled(busy).OnClick(func() {
-					cancel()
-				})
-				primaryButton(action(), false).Disabled(busy).OnClick(func() {
-					submit()
-				})
+		buttonRow(func() {
+			secondaryButton(locales.CommonCancel(), false).Disabled(busy.Get).OnClick(func() {
+				cancel()
+			})
+			primaryButton(action(), false).Disabled(busy.Get).OnClick(func() {
+				submit()
 			})
 		})
 	})
@@ -817,228 +935,114 @@ func (a *app) pwFooter(d *pwDialog, busyText, action func() string, cancel, subm
 
 func (a *app) createVaultDialog() {
 	d := &a.vu.create
-	openSig := dlgOpenSig(d.open, &d.openSig)
-	ui.Watch(openSig.Get, func(on, prev bool) {
-		if !on && prev {
-			if d.busy {
-				d.open = true
-				openSig.Set(true) // the move cannot be interrupted
-				return
-			}
-			d.set(pwDialog{})
-			a.notifyDlg()
-			return
-		}
-		d.open = on
-	})
+	st := d.st()
+	openSig := pwOpenWatch(d, nil)
+	existing := st.Select(func(f *pwForm) bool { return f.existing })
 	dialog(openSig, func() string {
-		a.dlgRev.Get()
-		if d.existing {
+		if existing.Get() {
 			return locales.VaultExistingTitle()
 		}
 		return locales.VaultCreateTitle()
 	}, func() {
-		pwSig := ui.NewSignal(d.pw)
-		pw2Sig := ui.NewSignal(d.pw2)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			pwSig.Set(d.pw)
-			pw2Sig.Set(d.pw2)
+		pwSig, pwChange := pwFieldSig(d, func(f *pwForm) *string { return &f.pw }, false)
+		pw2Sig, pw2Change := pwFieldSig(d, func(f *pwForm) *string { return &f.pw2 }, false)
+		pe := st.Select(func(f *pwForm) string { p, _ := f.createProblems(); return p })
+		ce := st.Select(func(f *pwForm) string { _, c := f.createProblems(); return c })
+		ui.Dynamic(func() {
+			if existing.Get() {
+				mutedText(locales.VaultExistingNote())
+				pwField(locales.VaultMasterPassword(), pwSig, pe.Get, true, pwChange, a.submitCreate)
+				return
+			}
+			mutedText(locales.VaultCreateNote())
+			warnNotice(locales.VaultForgotten())
+			pwField(locales.VaultMasterPassword(), pwSig, pe.Get, true, pwChange, a.submitCreate)
+			pwField(locales.VaultConfirmPassword(), pw2Sig, ce.Get, false, pw2Change, a.submitCreate)
 		})
-		pe := func() string {
-			a.dlgRev.Get()
-			p, _ := d.createProblems()
-			return p
-		}
-		ce := func() string {
-			a.dlgRev.Get()
-			_, c := d.createProblems()
-			return c
-		}
-		if d.existing {
-			mutedText(locales.VaultExistingNote())
-			pwField(locales.VaultMasterPassword(), pwSig, pe, true, func() {
-				d.pw = pwSig.Peek()
-				d.err, d.fail = "", ""
-				a.notifyDlg()
-			}, a.submitCreate)
-			return
-		}
-		mutedText(locales.VaultCreateNote())
-		warnNotice(locales.VaultForgotten())
-		pwField(locales.VaultMasterPassword(), pwSig, pe, true, func() {
-			d.pw = pwSig.Peek()
-			d.err, d.fail = "", ""
-			a.notifyDlg()
-		}, a.submitCreate)
-		pwField(locales.VaultConfirmPassword(), pw2Sig, ce, false, func() {
-			d.pw2 = pw2Sig.Peek()
-			d.err, d.fail = "", ""
-			a.notifyDlg()
-		}, a.submitCreate)
 	}, func() {
 		a.pwFooter(d, locales.VaultEncrypting, func() string {
-			if d.existing {
+			if st.Peek().existing {
 				return locales.VaultUseAction()
 			}
 			return locales.VaultCreateAction()
 		}, func() {
-			d.set(pwDialog{})
-			a.notifyDlg()
+			d.close()
 		}, a.submitCreate)
 	})
 }
 
 func (a *app) toKeychainDialog() {
 	d := &a.vu.toKeychain
-	openSig := dlgOpenSig(d.open, &d.openSig)
-	ui.Watch(openSig.Get, func(on, prev bool) {
-		if !on && prev {
-			if d.busy {
-				d.open = true
-				openSig.Set(true)
-				return
-			}
-			d.set(pwDialog{})
-			a.notifyDlg()
-			return
-		}
-		d.open = on
-	})
+	st := d.st()
+	openSig := pwOpenWatch(d, nil)
 	dialog(openSig, func() string {
 		return locales.VaultToKeychainTitle()
 	}, func() {
-		pwSig := ui.NewSignal(d.pw)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			pwSig.Set(d.pw)
-		})
+		pwSig, pwChange := pwFieldSig(d, func(f *pwForm) *string { return &f.pw }, false)
+		errMsg := st.Select(func(f *pwForm) string { return f.err })
+		needPW := st.Select(func(f *pwForm) bool { return f.needPW })
 		mutedText(locales.VaultToKeychainNote(keychainName()))
-		if d.needPW {
-			pwField(locales.VaultMasterPassword(), pwSig, func() string {
-				a.dlgRev.Get()
-				return d.err
-			}, true, func() {
-				d.pw = pwSig.Peek()
-				d.err, d.fail = "", ""
-				a.notifyDlg()
-			}, a.submitToKeychain)
-		}
+		ui.Show(needPW.Get, func() {
+			pwField(locales.VaultMasterPassword(), pwSig, errMsg.Get, true, pwChange, a.submitToKeychain)
+		})
 	}, func() {
 		a.pwFooter(d, locales.VaultMoving, locales.VaultMoveAction, func() {
-			d.set(pwDialog{})
-			a.notifyDlg()
+			d.close()
 		}, a.submitToKeychain)
 	})
 }
 
 func (a *app) changePasswordDialog() {
 	d := &a.vu.change
-	openSig := dlgOpenSig(d.open, &d.openSig)
-	ui.Watch(openSig.Get, func(on, prev bool) {
-		if !on && prev {
-			if d.busy {
-				d.open = true
-				openSig.Set(true)
-				return
-			}
-			d.set(pwDialog{})
-			a.notifyDlg()
-			return
-		}
-		d.open = on
-	})
+	st := d.st()
+	openSig := pwOpenWatch(d, nil)
 	dialog(openSig, func() string {
 		return locales.VaultChangeTitle()
 	}, func() {
-		oldSig := ui.NewSignal(d.old)
-		pwSig := ui.NewSignal(d.pw)
-		pw2Sig := ui.NewSignal(d.pw2)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			oldSig.Set(d.old)
-			pwSig.Set(d.pw)
-			pw2Sig.Set(d.pw2)
-		})
-		oldErr := func() string {
-			a.dlgRev.Get()
-			if d.err != "" {
-				return d.err
+		oldSig, oldChange := pwFieldSig(d, func(f *pwForm) *string { return &f.old }, false)
+		pwSig, pwChange := pwFieldSig(d, func(f *pwForm) *string { return &f.pw }, false)
+		pw2Sig, pw2Change := pwFieldSig(d, func(f *pwForm) *string { return &f.pw2 }, false)
+		oldErr := st.Select(func(f *pwForm) string {
+			if f.err != "" {
+				return f.err
 			}
-			if d.tried && d.old == "" {
+			if f.tried && f.old == "" {
 				return locales.VaultEnterCurrent()
 			}
 			return ""
-		}
-		pe := func() string {
-			a.dlgRev.Get()
-			p, _ := newPasswordProblems(d.pw, d.pw2, d.tried)
-			return p
-		}
-		ce := func() string {
-			a.dlgRev.Get()
-			_, c := newPasswordProblems(d.pw, d.pw2, d.tried)
-			return c
-		}
+		})
+		pe := st.Select(func(f *pwForm) string { p, _ := newPasswordProblems(f.pw, f.pw2, f.tried); return p })
+		ce := st.Select(func(f *pwForm) string { _, c := newPasswordProblems(f.pw, f.pw2, f.tried); return c })
 		warnNotice(locales.VaultForgotten())
-		pwField(locales.VaultCurrentPassword(), oldSig, oldErr, true, func() {
-			d.old = oldSig.Peek()
-			d.err, d.fail = "", ""
-			a.notifyDlg()
-		}, a.submitChange)
-		pwField(locales.VaultNewPassword(), pwSig, pe, false, func() {
-			d.pw = pwSig.Peek()
-			d.err, d.fail = "", ""
-			a.notifyDlg()
-		}, a.submitChange)
-		pwField(locales.VaultConfirmNewPassword(), pw2Sig, ce, false, func() {
-			d.pw2 = pw2Sig.Peek()
-			d.err, d.fail = "", ""
-			a.notifyDlg()
-		}, a.submitChange)
+		pwField(locales.VaultCurrentPassword(), oldSig, oldErr.Get, true, oldChange, a.submitChange)
+		pwField(locales.VaultNewPassword(), pwSig, pe.Get, false, pwChange, a.submitChange)
+		pwField(locales.VaultConfirmNewPassword(), pw2Sig, ce.Get, false, pw2Change, a.submitChange)
 	}, func() {
 		a.pwFooter(d, locales.VaultReencrypting, locales.VaultChangeAction, func() {
-			d.set(pwDialog{})
-			a.notifyDlg()
+			d.close()
 		}, a.submitChange)
 	})
 }
 
 func (a *app) unlockDialog() {
 	d := &a.vu.unlock
-	openSig := dlgOpenSig(d.open, &d.openSig)
-	ui.Watch(openSig.Get, func(on, prev bool) {
-		if !on && prev {
-			if d.busy {
-				d.open = true
-				openSig.Set(true)
-				return
-			}
-			a.closeUnlock()
-			return
-		}
-		d.open = on
-	})
+	st := d.st()
+	openSig := pwOpenWatch(d, a.closeUnlock)
 	dialog(openSig, func() string {
 		return locales.VaultUnlockTitle()
 	}, func() {
-		pwSig := ui.NewSignal(d.pw)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			pwSig.Set(d.pw)
-		})
+		// Typing clears the wrong-password line, and nothing else.
+		pwSig, pwChange := pwFieldSig(d, func(f *pwForm) *string { return &f.pw }, true)
+		errMsg := st.Select(func(f *pwForm) string { return f.err })
 		mutedText(locales.VaultUnlockNote())
-		pwIn := pwField(locales.VaultMasterPassword(), pwSig, func() string {
-			a.dlgRev.Get()
-			return d.err
-		}, true, func() {
-			d.pw = pwSig.Peek()
-			d.err = ""
-			a.notifyDlg()
-		}, a.submitUnlock)
-		ui.Watch(func() string {
-			a.dlgRev.Get()
-			if d.busy {
+		pwIn := pwField(locales.VaultMasterPassword(), pwSig, errMsg.Get, true, pwChange, a.submitUnlock)
+		shown := st.Select(func(f *pwForm) string {
+			if f.busy {
 				return ""
 			}
-			return d.err
-		}, func(errText, prev string) {
+			return f.err
+		})
+		ui.Watch(shown.Get, func(errText, prev string) {
 			if errText != "" && prev == "" && pwIn != nil {
 				pwIn.Focus()
 			}
@@ -1062,18 +1066,24 @@ func nameList(names []string) {
 	})
 }
 
+// resetLost is what the reset dialog lists.
+type resetLost struct {
+	accounts, refs []string
+	proxy          bool
+}
+
 func (a *app) resetDialog() {
 	r := &a.vu.reset
-	openSig := dlgOpenSig(r.open, &r.openSig)
+	st := r.st()
+	openSig := r.sig()
 	ui.Watch(openSig.Get, func(on, prev bool) {
 		if !on && prev {
-			if r.busy {
-				r.open = true
-				openSig.Set(true)
+			if r.busy() {
+				r.setOpen(true)
 				return
 			}
-			r.set(resetState{})
-			a.notifyDlg()
+			r.open = false
+			st.Set(resetForm{})
 			return
 		}
 		r.open = on
@@ -1081,29 +1091,35 @@ func (a *app) resetDialog() {
 	dialog(openSig, func() string {
 		return locales.VaultResetTitle()
 	}, func() {
-		typedSig := ui.NewSignal(r.typed)
-		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-			typedSig.Set(r.typed)
+		typedSig, typedChange := func() (*ui.Signal[string], func()) {
+			field := func(f *resetForm) *string { return &f.typed }
+			sig := storeSig(st, field)
+			return sig, storeSet(st, sig, field, func(f *resetForm) { f.err = "" })
+		}()
+		lost := st.SelectFunc(func(f *resetForm) resetLost {
+			return resetLost{f.accounts, f.refs, f.proxy}
+		}, func(x, y resetLost) bool {
+			return x.proxy == y.proxy && slices.Equal(x.accounts, y.accounts) && slices.Equal(x.refs, y.refs)
 		})
 		ui.Dynamic(func() {
-			a.dlgRev.Get()
+			l := lost.Get()
 			ui.Column().Style(s.Gap(4)).Children(func() {
 				ui.Text(locales.VaultResetLine1()).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				mutedText(locales.VaultResetLine2())
 			})
-			if len(r.accounts) > 0 {
+			if len(l.accounts) > 0 {
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					fieldLabel(locales.VaultResetAccounts())
-					nameList(r.accounts)
+					nameList(l.accounts)
 				})
 			}
-			if len(r.refs) > 0 {
+			if len(l.refs) > 0 {
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					fieldLabel(locales.VaultResetRefs())
-					nameList(r.refs)
+					nameList(l.refs)
 				})
 			}
-			if r.proxy {
+			if l.proxy {
 				ui.Column().Style(s.Gap(6)).Children(func() {
 					fieldLabel(locales.VaultResetSettings())
 					nameList([]string{locales.SettingsProxyPasswordName()})
@@ -1112,29 +1128,24 @@ func (a *app) resetDialog() {
 		})
 		formField(locales.VaultTypeToConfirm(resetWord), "", func() {
 			in := inputBox(typedSig, locales.VaultConfirmation(), resetWord, inputOpts{mono: true, focus: true})
-			in.OnChange(func() {
-				r.typed = typedSig.Peek()
-				r.err = ""
-				a.notifyDlg()
-			})
+			in.OnChange(typedChange)
 			in.OnSubmit(func() {
 				a.submitReset()
 			})
 		})
 	}, func() {
-		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			if r.err != "" {
-				resultLine("circle-alert", s.Palette.Danger, r.err)
-			}
-			buttonRow(func() {
-				secondaryButton(locales.CommonCancel(), r.busy).OnClick(func() {
-					r.set(resetState{})
-					a.notifyDlg()
-				})
-				dangerButton(locales.VaultResetAction(), r.busy || r.typed != resetWord).OnClick(func() {
-					a.submitReset()
-				})
+		errMsg := st.Select(func(f *resetForm) string { return f.err })
+		busy := st.Select(func(f *resetForm) bool { return f.busy })
+		off := st.Select(func(f *resetForm) bool { return f.busy || f.typed != resetWord })
+		ui.Show(func() bool { return errMsg.Get() != "" }, func() {
+			resultLineBound("circle-alert", s.Palette.Danger, errMsg.Get)
+		})
+		buttonRow(func() {
+			secondaryButton(locales.CommonCancel(), false).Disabled(busy.Get).OnClick(func() {
+				r.close()
+			})
+			dangerButton(locales.VaultResetAction(), false).Disabled(off.Get).OnClick(func() {
+				a.submitReset()
 			})
 		})
 	})

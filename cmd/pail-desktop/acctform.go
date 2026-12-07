@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,9 +17,33 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// acctForm is the add/edit account dialog.
+// acctForm is the add/edit account dialog. open is the flag that A's
+// setAfOpen and the shell keep in step with the dialog's signal; the form
+// itself is the store, one acctState per opening.
 type acctForm struct {
-	open    bool
+	open bool
+	form *ui.Store[acctState]
+}
+
+// st is the dialog's form store (made on first use).
+func (f *acctForm) st() *ui.Store[acctState] {
+	if f.form == nil {
+		f.form = ui.NewStore(acctState{})
+	}
+	return f.form
+}
+
+// now is the form as it stands; update edits it. Both are for handlers and
+// background answers: a view reads the store through Select.
+func (f *acctForm) now() acctState             { return f.st().Peek() }
+func (f *acctForm) update(fn func(*acctState)) { f.st().Update(fn) }
+
+// busy reports whether a save or a test is running.
+func (f *acctForm) busy() bool { return f.now().busy() }
+
+// acctState is one opening of the account dialog.
+type acctState struct {
+	id      int    // which opening: an answer that carries another is not for this form
 	editing string // account ID, "" when adding
 	hasSec  bool   // the edited account already has a stored secret
 	missing bool   // the edited account lost its secret (vault reset): enter it again
@@ -41,14 +68,13 @@ type acctForm struct {
 	session    string
 	profile    string
 	// local holds the profiles of the local AWS config/credentials files and
-	// the AWS environment, read when the dialog opens; profilePick tracks the
-	// select box (profile name or customProfile). regionEdited tracks whether
-	// the user edited Region so switching to an AWS profile can clear the
-	// untouched default us-east-1.
+	// the AWS environment, read while the dialog is open; profilePick tracks
+	// the select box (profile name or customProfile). regionEdited tracks
+	// whether the user edited Region so switching to an AWS profile can clear
+	// the untouched default us-east-1.
 	local        core.AWSLocal
 	profilePick  string
 	regionEdited bool
-	openGen      int
 
 	advanced   bool
 	roleARN    string
@@ -66,9 +92,31 @@ type acctForm struct {
 
 	test    int // testIdle, testRunning, testOK, testFailed
 	testMsg string
-	testGen int
-	testSig string // the settings the shown result is about (sig)
+	testSig string       // the settings the shown result is about (sig)
+	req     *testRequest // the test being run or last run; nil: none (a save cancels it)
 }
+
+// testRequest is one press of Test connection: what to connect with. The
+// dialog's test read is keyed on its address, so each press is a new read and
+// a save (req nil) cancels the one running.
+type testRequest struct {
+	ac  core.Account
+	sec *core.Secrets
+}
+
+// testAnswer is what a test read lands: the request it answers and how it went.
+type testAnswer struct {
+	req *testRequest
+	err error
+}
+
+// localAnswer is what the profile read lands: the form it was read for.
+type localAnswer struct {
+	id    int
+	local core.AWSLocal
+}
+
+func (f acctState) busy() bool { return f.saving || f.test == testRunning }
 
 const (
 	testIdle = iota
@@ -79,9 +127,7 @@ const (
 
 const customProfile = "__custom__"
 
-func (f *acctForm) busy() bool { return f.saving || f.test == testRunning }
-
-func (f *acctForm) hasProfile(name string) bool {
+func (f acctState) hasProfile(name string) bool {
 	for _, p := range f.local.Profiles {
 		if p.Name == name {
 			return true
@@ -90,7 +136,7 @@ func (f *acctForm) hasProfile(name string) bool {
 	return false
 }
 
-func (f *acctForm) syncProfilePick() {
+func (f *acctState) syncProfilePick() {
 	if len(f.local.Profiles) == 0 {
 		f.profilePick = ""
 		return
@@ -113,7 +159,7 @@ func (f *acctForm) syncProfilePick() {
 // the default chain and no region of its own would use: AWS_REGION when set,
 // else the profile's (for the default chain, AWS_PROFILE's or "default"); ""
 // when neither sets one.
-func (f *acctForm) selectedProfileRegion() string {
+func (f acctState) selectedProfileRegion() string {
 	switch f.creds {
 	case core.CredProfile:
 		return f.local.Region(strings.TrimSpace(f.profile))
@@ -142,7 +188,7 @@ func profileAuthLabel(auth string) string {
 	}
 }
 
-func (f *acctForm) profileChoices() []choiceDetail {
+func (f acctState) profileChoices() []choiceDetail {
 	opts := make([]choiceDetail, 0, len(f.local.Profiles)+1)
 	for _, p := range f.local.Profiles {
 		var parts []string
@@ -180,14 +226,11 @@ func checksumChoices() []choice {
 }
 
 // openAccountForm opens the dialog to add an account, or to edit the current
-// one.
+// one. The profiles of the local AWS files are read by the open dialog itself.
 func (a *app) openAccountForm(edit bool) {
-	f := &a.af
-	gen := f.testGen + 1
-	openGen := f.openGen + 1
 	// Path-style addressing is what most S3-compatible services need, so a
 	// new account starts with it on.
-	*f = acctForm{open: true, creds: core.CredStatic, region: "us-east-1", checksum: "auto", path: true, testGen: gen, openGen: openGen}
+	f := acctState{id: nextFormID(), creds: core.CredStatic, region: "us-east-1", checksum: "auto", path: true}
 	if edit {
 		ac := a.account()
 		if ac.ID == "" {
@@ -215,20 +258,8 @@ func (a *app) openAccountForm(edit bool) {
 		f.reqPays, f.proxyMode, f.proxyURL = ac.RequesterPays, ac.ProxyMode, ac.ProxyURL
 		f.advanced = f.roleARN != "" || f.skipTLS || f.checksum != "auto" || f.reqPays || f.proxyMode != core.ProxyGlobal
 	}
+	a.af.st().Set(f)
 	a.setAfOpen(true)
-	if localAWS := a.localAWS; localAWS != nil {
-		a.bg(func() func() {
-			local, _ := localAWS()
-			return func() {
-				if !a.af.open || a.af.openGen != openGen {
-					return
-				}
-				a.af.local = local
-				a.af.syncProfilePick()
-				a.notifyDlg()
-			}
-		})
-	}
 }
 
 // proxyModeChoices are the proxy choices of an account.
@@ -241,7 +272,7 @@ func proxyModeChoices() []choice {
 }
 
 // fieldErrors validates the form the way the service will, field by field.
-func (f *acctForm) fieldErrors() map[string]string {
+func (f acctState) fieldErrors() map[string]string {
 	e := map[string]string{}
 	if strings.TrimSpace(f.name) == "" {
 		e["name"] = locales.AcctErrName()
@@ -316,7 +347,7 @@ func cdnErrText(err error) string {
 
 // build turns the form into an account and, for access keys with a new
 // secret, its secrets (nil keeps the stored ones).
-func (f *acctForm) build() (core.Account, *core.Secrets) {
+func (f acctState) build() (core.Account, *core.Secrets) {
 	ac := core.Account{
 		ID: f.editing, Name: strings.TrimSpace(f.name), Provider: core.ProviderAWS,
 		Region: strings.TrimSpace(f.region), Credentials: f.creds,
@@ -370,7 +401,7 @@ func bucketsText(bs []core.AccountBucket) string {
 
 // sig is what the form would connect with, for telling whether a test result
 // is still about it.
-func (f *acctForm) sig() string {
+func (f acctState) sig() string {
 	ac, sec := f.build()
 	var s core.Secrets
 	if sec != nil {
@@ -379,88 +410,94 @@ func (f *acctForm) sig() string {
 	return fmt.Sprintf("%+v|%+v", ac, s)
 }
 
-// testAccount checks the form's connection in the background.
+// testAccount checks the form's connection: the open dialog runs the read
+// (accountBody) once the form holds a request, and acctTested applies it.
 func (a *app) testAccount() {
-	f := &a.af
+	st := a.af.st()
+	f := st.Peek()
 	if f.test == testRunning || f.saving {
 		return
 	}
-	if errs := f.fieldErrors(); len(errs) > 0 {
-		f.tried = true
-		a.notifyDlg()
+	if len(f.fieldErrors()) > 0 {
+		st.Update(func(s *acctState) { s.tried = true })
 		return
 	}
 	ac, sec := f.build()
-	f.testGen++
-	gen := f.testGen
-	f.test, f.testMsg, f.testSig = testRunning, "", f.sig()
-	f.saveErr, f.noKeychain = "", false // the line under the form is the test's now
-	a.notifyDlg()
-	ctx, cancel := a.timeout(20 * time.Second)
-	a.bg(func() func() {
-		defer cancel()
-		err := a.svc.TestAccount(ctx, ac, sec)
-		return func() {
-			if gen != a.af.testGen || !a.af.open {
-				return
-			}
-			if err != nil {
-				a.af.test, a.af.testMsg = testFailed, a.noteErr(err, "acct-test", func() {
-					if a.af.open {
-						a.testAccount()
-					}
-				})
-				if cannotListBuckets(err) && strings.TrimSpace(a.af.buckets) == "" {
-					a.af.testMsg += " " + locales.AcctTestDeniedHint()
-				}
-				a.notifyDlg()
-				return
-			}
-			a.af.test, a.af.testMsg = testOK, ""
-			a.notifyDlg()
-		}
+	req := &testRequest{ac: ac, sec: sec}
+	sig := f.sig()
+	st.Update(func(s *acctState) {
+		s.req = req
+		s.test, s.testMsg, s.testSig = testRunning, "", sig
+		s.saveErr, s.noKeychain = "", false // the line under the form is the test's now
 	})
+}
+
+// acctTested applies a test read's answer to the form it was started for. One
+// for a request the form has since dropped (a save, another press, a change of
+// the provider) is ignored.
+func (a *app) acctTested(ans *testAnswer) {
+	st := a.af.st()
+	if ans == nil || !a.af.open {
+		return
+	}
+	if cur := st.Peek(); cur.req != ans.req || cur.test != testRunning {
+		return
+	}
+	if ans.err != nil {
+		buckets := st.Peek().buckets
+		msg := a.noteErr(ans.err, "acct-test", func() {
+			if a.af.open {
+				a.testAccount()
+			}
+		})
+		if cannotListBuckets(ans.err) && strings.TrimSpace(buckets) == "" {
+			msg += " " + locales.AcctTestDeniedHint()
+		}
+		st.Update(func(s *acctState) { s.test, s.testMsg = testFailed, msg })
+		return
+	}
+	st.Update(func(s *acctState) { s.test, s.testMsg = testOK, "" })
 }
 
 // saveAccount stores the form's account.
 func (a *app) saveAccount() {
-	f := &a.af
+	st := a.af.st()
+	f := st.Peek()
 	if f.saving {
 		return
 	}
-	f.tried = true
+	st.Update(func(s *acctState) { s.tried = true })
 	if len(f.fieldErrors()) > 0 {
-		a.notifyDlg()
 		return
 	}
 	ac, sec := f.build()
-	editing := f.editing
-	f.saving, f.saveErr = true, ""
-	f.testGen++ // a running test no longer matters
-	gen := f.testGen
-	if f.test == testRunning {
-		f.test = testIdle
-	}
-	a.notifyDlg()
+	editing, id := f.editing, f.id
+	st.Update(func(s *acctState) {
+		s.saving, s.saveErr = true, ""
+		s.req = nil // a running test no longer matters
+		if s.test == testRunning {
+			s.test = testIdle
+		}
+	})
 	a.bg(func() func() {
 		saved, err := a.svc.SaveAccount(ac, sec)
 		return func() {
-			current := a.af.open && a.af.testGen == gen
+			current := a.af.open && st.Peek().id == id
 			if current {
-				a.af.saving = false
+				st.Update(func(s *acctState) { s.saving = false })
 			}
 			if saved.ID == "" && err != nil {
 				if !current {
 					a.toast(humanError(err))
 					return
 				}
-				a.af.saveErr = a.noteErr(err, "acct-save", func() {
+				msg := a.noteErr(err, "acct-save", func() {
 					if a.af.open {
 						a.saveAccount()
 					}
 				})
-				a.af.noKeychain = errors.Is(err, core.ErrKeyringUnavailable)
-				a.notifyDlg()
+				keychain := errors.Is(err, core.ErrKeyringUnavailable)
+				st.Update(func(s *acctState) { s.saveErr, s.noKeychain = msg, keychain })
 				return
 			}
 			if current {
@@ -483,9 +520,9 @@ func (a *app) saveAccount() {
 				return
 			}
 			// The current account changed: its client was rebuilt, reload.
-			id := a.accountID
+			cur := a.accountID
 			a.accountID = ""
-			a.selectAccount(id)
+			a.selectAccount(cur)
 		}
 	})
 }
@@ -529,292 +566,247 @@ func (a *app) askRemoveAccount() {
 const acctDialogW = 480
 
 func (a *app) accountDialog() {
-	f := &a.af
-	ui.Watch(a.afOpenSig.Get, func(on, _ bool) {
-		if !on && f.test == testRunning {
-			f.testGen++
-			f.test = testIdle
-		}
-	})
+	st := a.af.st()
+	editing := st.Select(func(f *acctState) string { return f.editing })
+	fromLink := st.Select(func(f *acctState) bool { return f.fromLink })
 	// A new account can start from a setup link instead: the entry sits at
 	// the right of the title row, so it costs the form no height (at 960×600
 	// the form already scrolls). The paste dialog opens over this one and, on
 	// Continue, fills it in.
 	extra := func() {
-		ui.Show(func() bool {
-			a.dlgRev.Get()
-			return f.editing == "" && !f.fromLink
-		}, func() {
+		ui.Show(func() bool { return editing.Get() == "" && !fromLink.Get() }, func() {
 			ui.Spacer()
 			headerAction(icons.Get("link"), locales.AcctFromLinkButton()).OnClick(a.openPasteLink)
 		})
 	}
 	dialogWHead(a.afOpenSig, func() string {
-		a.dlgRev.Get()
-		if f.editing != "" {
+		if editing.Get() != "" {
 			return locales.AcctTitleEdit()
 		}
 		return locales.AcctTitleAdd()
 	}, extra, acctDialogW, func() {
+		a.accountReads(st)
 		ui.Column().Style(style.Gap(8)).Children(func() {
-			a.accountFields()
+			a.accountFields(st)
 		})
-	}, func() { a.accountFooter() })
+	}, func() { a.accountFooter(st) })
 }
 
-func (a *app) accountFields() {
-	f := &a.af
-	providerSig := ui.NewSignal(f.provider)
-	nameSig := ui.NewSignal(f.name)
-	endpointSig := ui.NewSignal(f.endpoint)
-	regionSig := ui.NewSignal(f.region)
-	pathSig := ui.NewSignal(f.path)
-	bucketsSig := ui.NewSignal(f.buckets)
-	cdnURLSig := ui.NewSignal(f.cdnURL)
-	cdnBucketsSig := ui.NewSignal(f.cdnBuckets)
-	credsSig := ui.NewSignal(f.creds)
-	accessSig := ui.NewSignal(f.access)
-	secretSig := ui.NewSignal(f.secret)
-	sessionSig := ui.NewSignal(f.session)
-	profileSig := ui.NewSignal(f.profile)
-	profilePickSig := ui.NewSignal(f.profilePick)
-	advancedSig := ui.NewSignal(f.advanced)
-	roleARNSig := ui.NewSignal(f.roleARN)
-	externalIDSig := ui.NewSignal(f.externalID)
-	roleNameSig := ui.NewSignal(f.roleName)
-	checksumSig := ui.NewSignal(f.checksum)
-	skipTLSSig := ui.NewSignal(f.skipTLS)
-	reqPaysSig := ui.NewSignal(f.reqPays)
-	proxyModeSig := ui.NewSignal(f.proxyMode)
-	proxyURLSig := ui.NewSignal(f.proxyURL)
-
-	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-		providerSig.Set(f.provider)
-		nameSig.Set(f.name)
-		endpointSig.Set(f.endpoint)
-		regionSig.Set(f.region)
-		pathSig.Set(f.path)
-		bucketsSig.Set(f.buckets)
-		cdnURLSig.Set(f.cdnURL)
-		cdnBucketsSig.Set(f.cdnBuckets)
-		credsSig.Set(f.creds)
-		accessSig.Set(f.access)
-		secretSig.Set(f.secret)
-		sessionSig.Set(f.session)
-		profileSig.Set(f.profile)
-		profilePickSig.Set(f.profilePick)
-		advancedSig.Set(f.advanced)
-		roleARNSig.Set(f.roleARN)
-		externalIDSig.Set(f.externalID)
-		roleNameSig.Set(f.roleName)
-		checksumSig.Set(f.checksum)
-		skipTLSSig.Set(f.skipTLS)
-		reqPaysSig.Set(f.reqPays)
-		proxyModeSig.Set(f.proxyMode)
-		proxyURLSig.Set(f.proxyURL)
+// accountReads are the two reads the open dialog owns: the profiles of the
+// local AWS files (one per opening of the form) and the connection test (one
+// per press of Test connection). Both end when the dialog closes, and a test
+// the form drops is canceled.
+func (a *app) accountReads(st *ui.Store[acctState]) {
+	if localAWS := a.localAWS; localAWS != nil {
+		id := st.Select(func(f *acctState) int { return f.id })
+		read := viewAsync(a, time.Minute, id.Get, func(_ context.Context, id int) (*localAnswer, error) {
+			local, _ := localAWS()
+			return &localAnswer{id: id, local: local}, nil
+		})
+		ui.Watch(func() *localAnswer {
+			v, _ := read.value()
+			return v
+		}, func(ans, _ *localAnswer) {
+			if ans == nil || st.Peek().id != ans.id {
+				return
+			}
+			st.Update(func(f *acctState) {
+				f.local = ans.local
+				f.syncProfilePick()
+			})
+		})
+	}
+	req := st.Select(func(f *acctState) *testRequest { return f.req })
+	test := viewAsync(a, 20*time.Second, req.Get, func(ctx context.Context, r *testRequest) (*testAnswer, error) {
+		if r == nil {
+			return nil, nil
+		}
+		return &testAnswer{req: r, err: a.svc.TestAccount(ctx, r.ac, r.sec)}, nil
 	})
+	ui.Watch(func() *testAnswer {
+		v, err := test.value()
+		if v == nil && err != nil { // the read itself failed: the form hears of it
+			return &testAnswer{req: req.Peek(), err: err}
+		}
+		return v
+	}, func(ans, _ *testAnswer) { a.acctTested(ans) })
+}
 
-	errsMemo := ui.NewMemoFunc(func() map[string]string {
-		a.dlgRev.Get()
+func (a *app) accountFields(st *ui.Store[acctState]) {
+	providerSig := storeSig(st, func(f *acctState) *int { return &f.provider })
+	nameSig := storeSig(st, func(f *acctState) *string { return &f.name })
+	endpointSig := storeSig(st, func(f *acctState) *string { return &f.endpoint })
+	regionSig := storeSig(st, func(f *acctState) *string { return &f.region })
+	pathSig := storeSig(st, func(f *acctState) *bool { return &f.path })
+	bucketsSig := storeSig(st, func(f *acctState) *string { return &f.buckets })
+	cdnURLSig := storeSig(st, func(f *acctState) *string { return &f.cdnURL })
+	cdnBucketsSig := storeSig(st, func(f *acctState) *string { return &f.cdnBuckets })
+	credsSig := storeSig(st, func(f *acctState) *string { return &f.creds })
+	accessSig := storeSig(st, func(f *acctState) *string { return &f.access })
+	secretSig := storeSig(st, func(f *acctState) *string { return &f.secret })
+	sessionSig := storeSig(st, func(f *acctState) *string { return &f.session })
+	profileSig := storeSig(st, func(f *acctState) *string { return &f.profile })
+	profilePickSig := storeSig(st, func(f *acctState) *string { return &f.profilePick })
+	advancedSig := storeSig(st, func(f *acctState) *bool { return &f.advanced })
+	roleARNSig := storeSig(st, func(f *acctState) *string { return &f.roleARN })
+	externalIDSig := storeSig(st, func(f *acctState) *string { return &f.externalID })
+	roleNameSig := storeSig(st, func(f *acctState) *string { return &f.roleName })
+	checksumSig := storeSig(st, func(f *acctState) *string { return &f.checksum })
+	skipTLSSig := storeSig(st, func(f *acctState) *bool { return &f.skipTLS })
+	reqPaysSig := storeSig(st, func(f *acctState) *bool { return &f.reqPays })
+	proxyModeSig := storeSig(st, func(f *acctState) *string { return &f.proxyMode })
+	proxyURLSig := storeSig(st, func(f *acctState) *string { return &f.proxyURL })
+
+	errsMemo := st.SelectFunc(func(f *acctState) map[string]string {
 		if !f.tried {
 			return nil
 		}
 		return f.fieldErrors()
-	}, nil)
+	}, maps.Equal)
 	errOf := func(key string) func() string {
 		return func() string { return errsMemo.Get()[key] }
 	}
 	hasErr := func(key string) func() bool {
 		return func() bool { return errsMemo.Get()[key] != "" }
 	}
-
-	ui.Show(func() bool {
-		a.dlgRev.Get()
-		return f.missing && credsSig.Get() == core.CredStatic
-	}, func() {
-		warnNotice(locales.AcctSecretMissing())
-	})
-	ui.Show(func() bool {
-		a.dlgRev.Get()
-		return f.fromLink
-	}, func() {
-		ui.Dynamic(func() {
-			a.dlgRev.Get()
-			a.linkNotice()
-		})
-	})
-
-	formFieldHelp(locales.AcctProvider(), locales.AcctProviderHelp(), "", func() {
-		segmented(providerSig, locales.AcctProvider(), "AWS", locales.AcctS3Compatible()).OnChange(func() {
-			f.provider = providerSig.Peek()
-			f.test = testIdle
-			a.notifyDlg()
-		})
-	})
-	formField(locales.CommonName(), errOf("name"), func() {
-		inputBox(nameSig, locales.CommonName(), locales.AcctNamePlaceholder(), inputOpts{
-			invalidFn: hasErr("name"),
-			focus:     !f.missing,
-		}).OnChange(func() {
-			f.name = nameSig.Peek()
-			a.notifyDlg()
-		})
-	})
-	ui.Show(func() bool { return providerSig.Get() == 1 }, func() {
-		formFieldHelp(locales.AcctEndpoint(), locales.AcctEndpointHelp(), errOf("endpoint"), func() {
-			inputBox(endpointSig, locales.AcctEndpoint(), "https://s3.example.com", inputOpts{
-				invalidFn: hasErr("endpoint"),
-				mono:      true,
-			}).OnChange(func() {
-				f.endpoint = endpointSig.Peek()
-				a.notifyDlg()
-			})
-		})
-	})
-	regionPh := func() string {
-		a.dlgRev.Get()
-		if credsSig.Get() == core.CredProfile || credsSig.Get() == core.CredDefault {
+	missing := st.Select(func(f *acctState) bool { return f.missing })
+	fromLink := st.Select(func(f *acctState) bool { return f.fromLink })
+	keepSecret := st.Select(func(f *acctState) bool { return f.editing != "" && f.hasSec })
+	hasProfiles := st.Select(func(f *acctState) bool { return len(f.local.Profiles) > 0 })
+	profileChoices := st.SelectFunc(func(f *acctState) []choiceDetail { return f.profileChoices() }, slices.Equal[[]choiceDetail])
+	notice := st.Select(func(f *acctState) string { return linkNoticeText(*f) })
+	regionPh := st.Select(func(f *acctState) string {
+		if f.creds == core.CredProfile || f.creds == core.CredDefault {
 			if r := f.selectedProfileRegion(); r != "" {
 				return locales.AcctRegionFromProfile(r)
 			}
 			return locales.AcctRegionDefault()
 		}
 		return "us-east-1"
-	}
-	formFieldHelp(locales.CommonRegion(), locales.AcctRegionHelp(), "", func() {
-		in := inputBox(regionSig, locales.CommonRegion(), "", inputOpts{})
-		in.Placeholder(regionPh)
-		in.OnChange(func() {
-			f.region = regionSig.Peek()
-			f.regionEdited = true
-			a.notifyDlg()
-		})
+	})
+	first := st.Peek() // what takes the keyboard when the dialog opens
+
+	ui.Show(func() bool { return missing.Get() && credsSig.Get() == core.CredStatic }, func() {
+		warnNotice(locales.AcctSecretMissing())
+	})
+	ui.Show(fromLink, func() {
+		warnNotice(notice)
+	})
+
+	formFieldHelp(locales.AcctProvider(), locales.AcctProviderHelp(), "", func() {
+		segmented(providerSig, locales.AcctProvider(), "AWS", locales.AcctS3Compatible()).OnChange(
+			storeSet(st, providerSig, func(f *acctState) *int { return &f.provider }, func(f *acctState) { f.test = testIdle }))
+	})
+	formField(locales.CommonName(), errOf("name"), func() {
+		inputBox(nameSig, locales.CommonName(), locales.AcctNamePlaceholder(), inputOpts{
+			invalidFn: hasErr("name"),
+			focus:     !first.missing,
+		}).OnChange(storeSet(st, nameSig, func(f *acctState) *string { return &f.name }, nil))
 	})
 	ui.Show(func() bool { return providerSig.Get() == 1 }, func() {
-		switchRowHelp(locales.AcctPathStyle(), locales.AcctPathStyleHelp(), pathSig).OnChange(func() {
-			f.path = pathSig.Peek()
-			a.notifyDlg()
+		formFieldHelp(locales.AcctEndpoint(), locales.AcctEndpointHelp(), errOf("endpoint"), func() {
+			inputBox(endpointSig, locales.AcctEndpoint(), "https://s3.example.com", inputOpts{
+				invalidFn: hasErr("endpoint"),
+				mono:      true,
+			}).OnChange(storeSet(st, endpointSig, func(f *acctState) *string { return &f.endpoint }, nil))
 		})
+	})
+	formFieldHelp(locales.CommonRegion(), locales.AcctRegionHelp(), "", func() {
+		in := inputBox(regionSig, locales.CommonRegion(), "", inputOpts{})
+		in.Placeholder(regionPh.Get)
+		in.OnChange(storeSet(st, regionSig, func(f *acctState) *string { return &f.region }, func(f *acctState) { f.regionEdited = true }))
+	})
+	ui.Show(func() bool { return providerSig.Get() == 1 }, func() {
+		switchRowHelp(locales.AcctPathStyle(), locales.AcctPathStyleHelp(), pathSig).OnChange(
+			storeSet(st, pathSig, func(f *acctState) *bool { return &f.path }, nil))
 	})
 	formFieldHelp(locales.AcctBuckets(), locales.AcctBucketsHelp(), errOf("buckets"), func() {
 		inputBox(bucketsSig, locales.AcctBuckets(), locales.AcctBucketsAll(), inputOpts{
 			invalidFn: hasErr("buckets"),
 			mono:      true,
-		}).OnChange(func() {
-			f.buckets = bucketsSig.Peek()
-			a.notifyDlg()
-		})
+		}).OnChange(storeSet(st, bucketsSig, func(f *acctState) *string { return &f.buckets }, nil))
 	})
 	formFieldHelp(locales.AcctCDNURL(), locales.AcctCDNURLHelp(), errOf("cdn"), func() {
 		inputBox(cdnURLSig, locales.AcctCDNURL(), "https://cdn.example.com", inputOpts{
 			invalidFn: hasErr("cdn"),
 			mono:      true,
-		}).OnChange(func() {
-			f.cdnURL = cdnURLSig.Peek()
-			a.notifyDlg()
-		})
+		}).OnChange(storeSet(st, cdnURLSig, func(f *acctState) *string { return &f.cdnURL }, nil))
 	})
 	formFieldHelp(locales.AcctCDNBuckets(), locales.AcctCDNBucketsHelp(), errOf("cdnBuckets"), func() {
 		inputBox(cdnBucketsSig, locales.AcctCDNBuckets(), locales.AcctAllBuckets(), inputOpts{
 			invalidFn: hasErr("cdnBuckets"),
 			mono:      true,
-		}).OnChange(func() {
-			f.cdnBuckets = cdnBucketsSig.Peek()
-			a.notifyDlg()
-		})
+		}).OnChange(storeSet(st, cdnBucketsSig, func(f *acctState) *string { return &f.cdnBuckets }, nil))
 	})
 	formFieldHelp(locales.AcctCredentials(), locales.AcctCredentialsHelp(), "", func() {
-		selectBox(locales.AcctCredentials(), credsSig, credChoices(), 0).OnChange(func() {
-			f.creds = credsSig.Peek()
-			if !f.regionEdited {
+		selectBox(locales.AcctCredentials(), credsSig, credChoices(), 0).OnChange(
+			storeSet(st, credsSig, func(f *acctState) *string { return &f.creds }, func(f *acctState) {
+				if f.regionEdited {
+					return
+				}
 				switch f.creds {
 				case core.CredProfile, core.CredDefault:
 					if f.region == "us-east-1" {
 						f.region = ""
-						regionSig.Set("")
 					}
 				default:
 					if f.region == "" {
 						f.region = "us-east-1"
-						regionSig.Set("us-east-1")
 					}
 				}
-			}
-			a.notifyDlg()
-		})
+			}))
 	})
 	ui.Show(func() bool { return credsSig.Get() == core.CredStatic }, func() {
 		formField(locales.AcctAccessKeyID(), errOf("access"), func() {
 			inputBox(accessSig, locales.AcctAccessKeyID(), "AKIA…", inputOpts{
 				invalidFn: hasErr("access"),
 				mono:      true,
-			}).OnChange(func() {
-				f.access = accessSig.Peek()
-				a.notifyDlg()
-			})
+			}).OnChange(storeSet(st, accessSig, func(f *acctState) *string { return &f.access }, nil))
 		})
-		ph := ""
-		if f.editing != "" && f.hasSec {
-			ph = locales.AcctKeepSecret()
-		}
 		formField(locales.AcctSecretKey(), errOf("secret"), func() {
-			inputBox(secretSig, locales.AcctSecretKey(), ph, inputOpts{
+			in := inputBox(secretSig, locales.AcctSecretKey(), "", inputOpts{
 				invalidFn: hasErr("secret"),
 				password:  true,
-				focus:     f.missing,
-			}).OnChange(func() {
-				f.secret = secretSig.Peek()
-				a.notifyDlg()
+				focus:     first.missing,
 			})
+			in.Placeholder(func() string {
+				if keepSecret.Get() {
+					return locales.AcctKeepSecret()
+				}
+				return ""
+			})
+			in.OnChange(storeSet(st, secretSig, func(f *acctState) *string { return &f.secret }, nil))
 		})
 		formFieldHelp(locales.AcctSessionToken(), locales.AcctSessionTokenHelp(), errOf("session"), func() {
 			inputBox(sessionSig, locales.AcctSessionTokenLabel(), "", inputOpts{
 				invalidFn: hasErr("session"),
 				mono:      true,
-			}).OnChange(func() {
-				f.session = sessionSig.Peek()
-				a.notifyDlg()
-			})
+			}).OnChange(storeSet(st, sessionSig, func(f *acctState) *string { return &f.session }, nil))
 		})
 	})
 	ui.Show(func() bool { return credsSig.Get() == core.CredProfile }, func() {
 		formFieldHelp(locales.AcctProfile(), locales.AcctProfileHelp(), errOf("profile"), func() {
-			ui.Show(func() bool {
-				a.dlgRev.Get()
-				return len(f.local.Profiles) > 0
-			}, func() {
-				selectBoxDetailFn(locales.AcctProfile(), profilePickSig, func() []choiceDetail {
-					a.dlgRev.Get()
-					return f.profileChoices()
-				}, locales.CommonChoose(), 0).OnChange(func() {
-					f.profilePick = profilePickSig.Peek()
-					if f.profilePick == customProfile {
-						if f.hasProfile(f.profile) {
-							f.profile = ""
-							profileSig.Set("")
+			ui.Show(hasProfiles, func() {
+				selectBoxDetailFn(locales.AcctProfile(), profilePickSig, profileChoices.Get, locales.CommonChoose(), 0).OnChange(
+					storeSet(st, profilePickSig, func(f *acctState) *string { return &f.profilePick }, func(f *acctState) {
+						if f.profilePick == customProfile {
+							if f.hasProfile(f.profile) {
+								f.profile = ""
+							}
+						} else {
+							f.profile = f.profilePick
 						}
-					} else {
-						f.profile = f.profilePick
-						profileSig.Set(f.profile)
-					}
-					a.notifyDlg()
-				})
+					}))
 				ui.Show(func() bool { return profilePickSig.Get() == customProfile }, func() {
 					inputBox(profileSig, locales.AcctProfileCustom(), "default", inputOpts{
 						invalidFn: hasErr("profile"),
 						focus:     true,
-					}).OnChange(func() {
-						f.profile = profileSig.Peek()
-						a.notifyDlg()
-					})
+					}).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
 				})
 			}, func() {
 				inputBox(profileSig, locales.AcctProfile(), "default", inputOpts{
 					invalidFn: hasErr("profile"),
-				}).OnChange(func() {
-					f.profile = profileSig.Peek()
-					a.notifyDlg()
-				})
+				}).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
 			})
 		})
 	})
@@ -833,113 +825,123 @@ func (a *app) accountFields() {
 		ui.Text(locales.AcctAdvanced()).Style(style.FontSize(sizeSecondary), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
 	})
 	toggle.OnClick(func() {
-		f.advanced = !f.advanced
-		advancedSig.Set(f.advanced)
-		a.notifyDlg()
+		st.Update(func(f *acctState) { f.advanced = !f.advanced })
 	})
 	ui.Show(advancedSig, func() {
 		formFieldHelp(locales.AcctRoleARN(), locales.AcctRoleARNHelp(), errOf("role"), func() {
 			inputBox(roleARNSig, locales.AcctRoleARN(), "arn:aws:iam::123456789012:role/…", inputOpts{
 				invalidFn: hasErr("role"),
 				mono:      true,
-			}).OnChange(func() {
-				f.roleARN = roleARNSig.Peek()
-				a.notifyDlg()
-			})
+			}).OnChange(storeSet(st, roleARNSig, func(f *acctState) *string { return &f.roleARN }, nil))
 		})
 		formFieldHelp(locales.AcctExternalID(), locales.AcctExternalIDHelp(), "", func() {
-			inputBox(externalIDSig, locales.AcctExternalID(), "", inputOpts{mono: true}).OnChange(func() {
-				f.externalID = externalIDSig.Peek()
-				a.notifyDlg()
-			})
+			inputBox(externalIDSig, locales.AcctExternalID(), "", inputOpts{mono: true}).OnChange(
+				storeSet(st, externalIDSig, func(f *acctState) *string { return &f.externalID }, nil))
 		})
 		formFieldHelp(locales.AcctSessionName(), locales.AcctSessionNameHelp(), "", func() {
-			inputBox(roleNameSig, locales.AcctSessionName(), "Pail", inputOpts{}).OnChange(func() {
-				f.roleName = roleNameSig.Peek()
-				a.notifyDlg()
-			})
+			inputBox(roleNameSig, locales.AcctSessionName(), "Pail", inputOpts{}).OnChange(
+				storeSet(st, roleNameSig, func(f *acctState) *string { return &f.roleName }, nil))
 		})
 		formFieldHelp(locales.AcctChecksumMode(), locales.AcctChecksumModeHelp(), "", func() {
-			selectBox(locales.AcctChecksumMode(), checksumSig, checksumChoices(), 0).OnChange(func() {
-				f.checksum = checksumSig.Peek()
-				a.notifyDlg()
-			})
+			selectBox(locales.AcctChecksumMode(), checksumSig, checksumChoices(), 0).OnChange(
+				storeSet(st, checksumSig, func(f *acctState) *string { return &f.checksum }, nil))
 		})
-		switchRowHelp(locales.AcctSkipTLS(), locales.AcctSkipTLSHelp(), skipTLSSig).OnChange(func() {
-			f.skipTLS = skipTLSSig.Peek()
-			a.notifyDlg()
-		})
-		switchRowHelp(locales.AcctRequesterPays(), locales.AcctRequesterPaysHelp(), reqPaysSig).OnChange(func() {
-			f.reqPays = reqPaysSig.Peek()
-			a.notifyDlg()
-		})
+		switchRowHelp(locales.AcctSkipTLS(), locales.AcctSkipTLSHelp(), skipTLSSig).OnChange(
+			storeSet(st, skipTLSSig, func(f *acctState) *bool { return &f.skipTLS }, nil))
+		switchRowHelp(locales.AcctRequesterPays(), locales.AcctRequesterPaysHelp(), reqPaysSig).OnChange(
+			storeSet(st, reqPaysSig, func(f *acctState) *bool { return &f.reqPays }, nil))
 		formFieldHelp(locales.AcctProxy(), locales.AcctProxyHelp(), errOf("proxy"), func() {
-			selectBox(locales.AcctProxy(), proxyModeSig, proxyModeChoices(), 0).OnChange(func() {
-				f.proxyMode = proxyModeSig.Peek()
-				a.notifyDlg()
-			})
+			selectBox(locales.AcctProxy(), proxyModeSig, proxyModeChoices(), 0).OnChange(
+				storeSet(st, proxyModeSig, func(f *acctState) *string { return &f.proxyMode }, nil))
 			ui.Show(func() bool { return proxyModeSig.Get() == core.ProxyCustom }, func() {
 				inputBox(proxyURLSig, locales.AcctProxyAddress(), "socks5://127.0.0.1:1080", inputOpts{
 					invalidFn: hasErr("proxy"),
 					mono:      true,
-				}).OnChange(func() {
-					f.proxyURL = proxyURLSig.Peek()
-					a.notifyDlg()
-				})
+				}).OnChange(storeSet(st, proxyURLSig, func(f *acctState) *string { return &f.proxyURL }, nil))
 			})
 		})
 	})
 }
 
-func (a *app) accountFooter() {
-	f := &a.af
-	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-		if (f.test == testOK || f.test == testFailed) && f.sig() != f.testSig {
-			f.test, f.testMsg = testIdle, "" // the fields changed: the result was about other settings
+// acctLine is what the line above the buttons shows: a save error, or the
+// outcome of the test (a result that is about other settings than the form's
+// now is not shown).
+type acctLine int
+
+const (
+	lineNone acctLine = iota
+	lineSaveErr
+	lineTesting
+	lineConnected
+	lineTestFailed
+)
+
+func (f acctState) line() acctLine {
+	test := f.test
+	if (test == testOK || test == testFailed) && f.sig() != f.testSig {
+		test = testIdle
+	}
+	switch {
+	case f.saveErr != "":
+		return lineSaveErr
+	case test == testRunning:
+		return lineTesting
+	case test == testOK:
+		return lineConnected
+	case test == testFailed:
+		return lineTestFailed
+	}
+	return lineNone
+}
+
+func (a *app) accountFooter(st *ui.Store[acctState]) {
+	line := st.Select(func(f *acctState) acctLine { return f.line() })
+	saveErr := st.Select(func(f *acctState) string { return f.saveErr })
+	testMsg := st.Select(func(f *acctState) string { return f.testMsg })
+	noKeychain := st.Select(func(f *acctState) bool { return f.noKeychain && f.saveErr != "" })
+	busy := st.Select(func(f *acctState) bool { return f.busy() })
+	// Result line: the test outcome, or a save error.
+	ui.Dynamic(func() {
+		switch line.Get() {
+		case lineSaveErr:
+			resultLineBound("circle-alert", style.Palette.Danger, saveErr.Get)
+		case lineTesting:
+			loadingLine(locales.AcctTesting())
+		case lineConnected:
+			resultLine("check", style.Palette.Success, locales.AcctConnected())
+		case lineTestFailed:
+			resultLineBound("circle-alert", style.Palette.Danger, testMsg.Get)
 		}
 	})
-	ui.Dynamic(func() {
-		a.dlgRev.Get()
-		testState := f.test
-		if (testState == testOK || testState == testFailed) && f.sig() != f.testSig {
-			testState = testIdle
-		}
-		// Result line: the test outcome, or a save error.
-		switch {
-		case f.saveErr != "":
-			resultLine("circle-alert", style.Palette.Danger, f.saveErr)
-		case testState == testRunning:
-			loadingLine(locales.AcctTesting())
-		case testState == testOK:
-			resultLine("check", style.Palette.Success, locales.AcctConnected())
-		case testState == testFailed:
-			resultLine("circle-alert", style.Palette.Danger, f.testMsg)
-		}
-		if f.noKeychain && f.saveErr != "" {
-			ghostButton(icons.Get("lock"), locales.AcctSetupVault(), locales.AcctSetupVaultTip(), false).
-				Style(style.AlignSelf(style.Start), style.Margin(0, 0, 0, -8)).OnClick(func() {
-				a.setAfOpen(false)
-				a.openTool("settings")
-				a.askBackend(1)
-			})
-		}
-		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			secondaryButton(locales.AcctTestConnection(), f.busy()).OnClick(func() {
-				a.testAccount()
-			})
-			ui.Spacer()
-			secondaryButton(locales.CommonCancel(), false).OnClick(func() {
-				a.setAfOpen(false)
-			})
-			primaryButton(locales.CommonSave(), f.busy()).OnClick(func() {
-				a.saveAccount()
-			})
+	ui.Show(noKeychain, func() {
+		ghostButton(icons.Get("lock"), locales.AcctSetupVault(), locales.AcctSetupVaultTip(), false).
+			Style(style.AlignSelf(style.Start), style.Margin(0, 0, 0, -8)).OnClick(func() {
+			a.setAfOpen(false)
+			a.openTool("settings")
+			a.askBackend(1)
+		})
+	})
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		secondaryButton(locales.AcctTestConnection(), false).Disabled(busy.Get).OnClick(func() {
+			a.testAccount()
+		})
+		ui.Spacer()
+		secondaryButton(locales.CommonCancel(), false).OnClick(func() {
+			a.setAfOpen(false)
+		})
+		primaryButton(locales.CommonSave(), false).Disabled(busy.Get).OnClick(func() {
+			a.saveAccount()
 		})
 	})
 }
 
 // resultLine is an icon with a wrapping 12px message.
 func resultLine(icon string, col style.Color, msg string) {
+	resultLineBound(icon, col, func() string { return msg })
+}
+
+// resultLineBound is resultLine whose message is bound.
+func resultLineBound(icon string, col style.Color, msg func() string) {
 	ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
 		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(col), style.NoShrink(true), style.Margin(1, 0, 1, 0))
 		ui.Text(msg).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))

@@ -3,7 +3,6 @@ package main
 import (
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
@@ -85,10 +84,10 @@ func proxyProblemText(p core.ProxyProblem) string {
 // applyProxy saves the fields. A problem shows under its field and nothing is
 // written; a failed save is explained under the button and the fields stay.
 func (a *app) applyProxy() {
-	f := &a.sf.proxy
-	f.tried, f.err = true, ""
+	st := a.sf.st()
+	st.Update(func(s *settingsState) { s.proxy.tried, s.proxy.err = true, "" })
+	f := st.Peek().proxy
 	if f.busy || f.problem() != core.ProxyOK {
-		a.notifyTool()
 		return
 	}
 	p := f.settings()
@@ -97,24 +96,21 @@ func (a *app) applyProxy() {
 		v := f.pass
 		pw = &v
 	}
-	f.busy = true
-	a.notifyTool()
+	st.Update(func(s *settingsState) { s.proxy.busy = true })
 	a.bg(func() func() {
 		err := a.svc.SaveProxy(p, pw)
 		return func() {
-			f := &a.sf.proxy
-			f.busy = false
 			if err != nil {
-				f.err = locales.SettingsErrSave(humanError(err))
-				a.notifyTool()
+				msg := locales.SettingsErrSave(humanError(err))
+				st.Update(func(s *settingsState) { s.proxy.busy, s.proxy.err = false, msg })
 				return
 			}
-			*f = proxyFormOf(a.svc.Settings().Proxy) // the cleaned form that was saved
-			if a.sf.saved == nil {
-				a.sf.saved = map[string]time.Time{}
-			}
-			a.sf.saved["proxy"] = time.Now()
-			a.notifyTool()
+			saved := a.svc.Settings().Proxy
+			st.Update(func(s *settingsState) {
+				s.proxy = proxyFormOf(saved) // the cleaned form that was saved
+				s.savedProxy = saved
+				s.markSaved("proxy")
+			})
 		}
 	})
 }
@@ -122,19 +118,15 @@ func (a *app) applyProxy() {
 // networkSection is the Network section: protocol, host and port, and the
 // optional user name and password.
 func (a *app) networkSection() {
-	http2Sig := ensureSig(&a.sf.http2Sig, a.sf.http2)
+	st := a.sf.st()
+	http2Sig := storeSig(st, func(s *settingsState) *bool { return &s.http2 })
 	a.settingsGroup("network", func() {
 		a.settingsCard(func() { a.proxyRows() })
 		a.settingsCard(func() {
-			a.settingsRowHelp(locales.SettingsHttp2(), locales.SettingsHttp2Help(), func() string {
-				a.toolRev.Get()
-				return a.sf.errs["http2"]
-			}, func() {
+			a.settingsRowHelp(locales.SettingsHttp2(), locales.SettingsHttp2Help(), a.sfErr("http2"), func() {
 				a.savedMark("http2")
 				switchControl(http2Sig, locales.SettingsHttp2()).OnChange(func() {
-					on := http2Sig.Peek()
-					a.sf.http2 = on
-					a.setHTTP2(on)
+					a.setHTTP2(http2Sig.Peek())
 				})
 			})
 		})
@@ -143,37 +135,29 @@ func (a *app) networkSection() {
 
 // proxyRows are the rows of the Network card.
 func (a *app) proxyRows() {
-	init := a.sf.proxy
-	schemeSig := ui.NewSignal(init.scheme)
-	hostSig := ui.NewSignal(init.host)
-	portSig := ui.NewSignal(init.port)
-	userSig := ui.NewSignal(init.user)
-	passSig := ui.NewSignal(init.pass)
-	proxyRev := revSig()
+	st := a.sf.st()
+	scheme := func(s *settingsState) *string { return &s.proxy.scheme }
+	host := func(s *settingsState) *string { return &s.proxy.host }
+	port := func(s *settingsState) *string { return &s.proxy.port }
+	user := func(s *settingsState) *string { return &s.proxy.user }
+	pass := func(s *settingsState) *string { return &s.proxy.pass }
+	schemeSig, hostSig, portSig := storeSig(st, scheme), storeSig(st, host), storeSig(st, port)
+	userSig, passSig := storeSig(st, user), storeSig(st, pass)
 
-	ui.Watch(a.toolRev.Get, func(_, _ uint64) {
-		f := &a.sf.proxy
-		schemeSig.Set(f.scheme)
-		hostSig.Set(f.host)
-		portSig.Set(f.port)
-		userSig.Set(f.user)
-		passSig.Set(f.pass)
-		bumpRev(proxyRev)
-	})
-
-	problemMemo := ui.NewMemo(func() core.ProxyProblem {
-		proxyRev.Get()
-		a.toolRev.Get()
-		if !a.sf.proxy.tried {
+	problemMemo := st.Select(func(s *settingsState) core.ProxyProblem {
+		if !s.proxy.tried {
 			return core.ProxyOK
 		}
-		return a.sf.proxy.problem()
+		return s.proxy.problem()
 	})
-	differsMemo := ui.NewMemo(func() bool {
-		proxyRev.Get()
-		a.toolRev.Get()
-		return a.sf.proxy.differs(a.svc.Settings().Proxy)
+	differsMemo := st.Select(func(s *settingsState) bool { return s.proxy.differs(s.savedProxy) })
+	// The placeholder says a password is saved while the user name is the one it
+	// was saved for and none is typed.
+	savedPass := st.Select(func(s *settingsState) bool {
+		return s.savedProxy.HasPassword && s.proxy.pass == "" && strings.TrimSpace(s.proxy.user) == s.savedProxy.Username
 	})
+	busy := st.Select(func(s *settingsState) bool { return s.proxy.busy })
+	applyErr := st.Select(func(s *settingsState) string { return s.proxy.err })
 	addrErrFn := func() string {
 		pr := problemMemo.Get()
 		switch pr {
@@ -193,11 +177,8 @@ func (a *app) proxyRows() {
 
 	a.settingsRowHelp(locales.SettingsProxy(), locales.SettingsProxyHelp(), "", func() {
 		a.savedMark("proxy")
-		selectBox(locales.SettingsProxyProtocol(), schemeSig, proxyChoices(), settingsSelW).OnChange(func() {
-			a.sf.proxy.scheme = schemeSig.Peek()
-			a.sf.proxy.tried, a.sf.proxy.err = false, ""
-			bumpRev(proxyRev)
-		})
+		selectBox(locales.SettingsProxyProtocol(), schemeSig, proxyChoices(), settingsSelW).OnChange(
+			storeSet(st, schemeSig, scheme, func(s *settingsState) { s.proxy.tried, s.proxy.err = false, "" }))
 	})
 
 	ui.Show(func() bool { return schemeSig.Get() != "" }, func() {
@@ -209,10 +190,7 @@ func (a *app) proxyRows() {
 						return pr == core.ProxyHostMissing || pr == core.ProxyHostInvalid
 					},
 				})
-				in.OnChange(func() {
-					a.sf.proxy.host = hostSig.Peek()
-					bumpRev(proxyRev)
-				})
+				in.OnChange(storeSet(st, hostSig, host, nil))
 				in.OnSubmit(func() { a.applyProxy() })
 				in.Style(s.When(func() bool { return hostSig.Get() != "" }, s.Font("monospace")))
 			})
@@ -222,10 +200,7 @@ func (a *app) proxyRows() {
 					return problemMemo.Get() == core.ProxyPortInvalid
 				},
 			})
-			in.OnChange(func() {
-				a.sf.proxy.port = portSig.Peek()
-				bumpRev(proxyRev)
-			})
+			in.OnChange(storeSet(st, portSig, port, nil))
 			in.OnSubmit(func() { a.applyProxy() })
 			in.Style(s.When(func() bool { return portSig.Get() != "" }, s.Font("monospace")))
 		})
@@ -236,10 +211,7 @@ func (a *app) proxyRows() {
 					return problemMemo.Get() == core.ProxyUserInvalid
 				},
 			})
-			in.OnChange(func() {
-				a.sf.proxy.user = userSig.Peek()
-				bumpRev(proxyRev)
-			})
+			in.OnChange(storeSet(st, userSig, user, nil))
 			in.OnSubmit(func() { a.applyProxy() })
 		})
 		a.settingsRow(locales.SettingsProxyPassword(), "", func() {
@@ -251,17 +223,12 @@ func (a *app) proxyRows() {
 				},
 			})
 			in.Placeholder(func() string {
-				a.toolRev.Get()
-				saved := a.svc.Settings().Proxy
-				if saved.HasPassword && passSig.Get() == "" && strings.TrimSpace(userSig.Get()) == saved.Username {
+				if savedPass.Get() {
 					return locales.SettingsProxyPasswordSaved()
 				}
 				return ""
 			})
-			in.OnChange(func() {
-				a.sf.proxy.pass = passSig.Peek()
-				bumpRev(proxyRev)
-			})
+			in.OnChange(storeSet(st, passSig, pass, nil))
 			in.OnSubmit(func() { a.applyProxy() })
 		})
 	})
@@ -269,21 +236,12 @@ func (a *app) proxyRows() {
 	ui.Show(differsMemo, func() {
 		a.settingsActions("proxy-apply", func() {
 			primaryButton(locales.SettingsProxyApply(), false).
-				Disabled(func() bool {
-					a.toolRev.Get()
-					return a.sf.proxy.busy
-				}).
+				Disabled(busy.Get).
 				OnClick(func() {
 					a.applyProxy()
 				})
-			ui.Show(func() bool {
-				a.toolRev.Get()
-				return a.sf.proxy.err != ""
-			}, func() {
-				ui.Text(func() string {
-					a.toolRev.Get()
-					return a.sf.proxy.err
-				}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+			ui.Show(func() bool { return applyErr.Get() != "" }, func() {
+				ui.Text(applyErr.Get).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
 			})
 		})
 	})
