@@ -22,15 +22,15 @@ func (h *harness) toVault() {
 	if err := h.a.svc.SetSecretBackend(context.Background(), core.SecretBackendVault, vaultPW); err != nil {
 		h.t.Fatal(err)
 	}
-	h.a.refreshVault()
-	h.tt.Frame()
+	h.a.refreshVault(nil)
+	h.settle()
 }
 
 // lockNow locks the vault the way the Service does after an idle time.
 func (h *harness) lockNow() {
 	h.t.Helper()
 	h.a.svc.LockVault()
-	h.a.refreshVault()
+	h.a.refreshVault(nil)
 	h.settle()
 }
 
@@ -155,6 +155,7 @@ func TestVaultLockNowShowsTheIndicator(t *testing.T) {
 	h.waitFor("locked again", func() bool { return !h.vaultState().Unlocked })
 	// The menu command does the same from a locked state through the dialog.
 	h.a.run("vault.unlock", "test")
+	h.settle() // the lock state is read off the UI thread first
 	if !h.a.vu.unlock.open {
 		t.Fatal("Unlock Vault… did not open the dialog")
 	}
@@ -518,7 +519,8 @@ func vaultCases() []auditCase {
 			if _, err := h.a.svc.ResetVault(); err != nil {
 				h.t.Fatal(err)
 			}
-			h.a.refreshVault()
+			h.a.refreshVault(nil)
+			h.settle()
 			h.a.accounts = h.a.svc.Accounts()
 			h.a.notifyNav()
 			h.a.loadBuckets(true)
@@ -531,7 +533,8 @@ func vaultCases() []auditCase {
 			if _, err := h.a.svc.ResetVault(); err != nil {
 				h.t.Fatal(err)
 			}
-			h.a.refreshVault()
+			h.a.refreshVault(nil)
+			h.settle()
 			h.a.accounts = h.a.svc.Accounts()
 			h.a.notifyNav()
 			h.a.loadBuckets(true)
@@ -581,7 +584,8 @@ func TestVaultTickerRunsOnlyWhileTheVaultIsOpen(t *testing.T) {
 	if v.tickStop == nil || v.tickers != 1 {
 		t.Fatalf("an open vault has no ticker (%d started)", v.tickers)
 	}
-	h.a.refreshVault()
+	h.a.refreshVault(nil)
+	h.settle()
 	if v.tickers != 1 {
 		t.Fatalf("a read of an open vault started a second ticker (%d)", v.tickers)
 	}
@@ -592,7 +596,8 @@ func TestVaultTickerRunsOnlyWhileTheVaultIsOpen(t *testing.T) {
 	if err := h.a.svc.UnlockVault(vaultPW); err != nil {
 		t.Fatal(err)
 	}
-	h.a.refreshVault()
+	h.a.refreshVault(nil)
+	h.settle()
 	if v.tickStop == nil || v.tickers != 2 {
 		t.Fatalf("unlocking did not start the ticker again (%d started)", v.tickers)
 	}

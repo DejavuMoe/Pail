@@ -131,7 +131,7 @@ func (h *harness) settle() {
 	h.t.Helper()
 	for i := 0; i < 8000; i++ { // a refused connection is retried for a few seconds
 		h.turn()
-		if h.a.idle() && len(h.a.pending) == 0 {
+		if h.a.idle() && h.a.queue.len() == 0 {
 			h.playOut()
 			h.turn()
 			return
@@ -564,13 +564,13 @@ func (v *vaultUI) busyNow() bool {
 // Take a real UI completion out of the queue so the test chooses its order.
 func nextCompletion(t *testing.T, a *app) func() {
 	t.Helper()
-	select {
-	case f := <-a.pending:
-		return f
-	case <-time.After(10 * time.Second):
-		t.Fatal("missing UI completion")
-		return nil
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if f, ok := a.queue.pop(); ok {
+			return f
+		}
 	}
+	t.Fatal("missing UI completion")
+	return nil
 }
 
 // hasExactText reports whether an element shows exactly s; HasText also matches

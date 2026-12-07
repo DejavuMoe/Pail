@@ -413,7 +413,7 @@ func benchTable(b *testing.B, n int) (*app, *ui.Tester) {
 	a.localAWS = nil
 	tt := ui.NewTester(a.view, testW, testH)
 	a.openBucket("acme-assets")
-	for i := 0; !a.idle() || len(a.pending) > 0; i++ {
+	for i := 0; !a.idle() || a.queue.len() > 0; i++ {
 		if i > 5000 {
 			b.Fatal("the demo bucket never loaded")
 		}

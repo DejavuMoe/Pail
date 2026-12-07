@@ -41,6 +41,8 @@ type memPolicy struct {
 	due      time.Time   // when it is
 	last     time.Time   // when the last release ran
 	releases int         // how many ran (tests)
+	freeing  bool        // a release runs now: one due meanwhile is not stacked on it
+	stopped  bool        // Pail is quitting: no release is scheduled any more
 
 	// The system's, which the tests replace.
 	now   func() time.Time
@@ -81,6 +83,9 @@ func (m *memPolicy) release() {
 
 // schedule has a release run after wait, unless one is due sooner.
 func (m *memPolicy) schedule(wait time.Duration) {
+	if m.stopped {
+		return
+	}
 	due := m.now().Add(wait)
 	if m.timer != nil {
 		if !due.Before(m.due) {
@@ -97,15 +102,52 @@ func (m *memPolicy) schedule(wait time.Duration) {
 // run is the release that timer gen brought about, unless another took its place.
 func (m *memPolicy) run(gen int) {
 	m.mu.Lock()
-	if m.timer == nil || m.gen != gen {
+	if m.timer == nil || m.gen != gen || m.freeing {
 		m.mu.Unlock()
 		return
 	}
 	m.timer, m.pending, m.last = nil, 0, m.now()
 	m.releases++
+	m.freeing = true
 	free := m.free
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.freeing = false
+		m.mu.Unlock()
+	}()
 	free()
+}
+
+// cancel drops the release that is due, if any: the window came back before
+// it ran, and what it would have handed back is in use again.
+func (m *memPolicy) cancel() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.disarm()
+}
+
+// stop cancels the release that is due and every later one: Pail is quitting.
+func (m *memPolicy) stop() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.disarm()
+	m.stopped = true
+}
+
+// disarm stops the timer that is set; m.mu is held.
+func (m *memPolicy) disarm() {
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	m.gen++
 }
 
 // liveHeap is the heap the last collection found live, 0 before the first.

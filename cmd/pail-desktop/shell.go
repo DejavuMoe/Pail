@@ -32,6 +32,11 @@ func (a *app) view() {
 	if a.opts.still {
 		c.DisableAnimations()
 	}
+	// A quiet post drains in the view's turn and asks for a frame only when
+	// what it wrote shows; a window wakes loudly through Window.Update
+	// (main.go), a test's tester through the same Post.
+	quiet := func() { c.Post(a.uiTurn) }
+	a.quietWake.Store(&quiet)
 	if a.wake.Load() == nil {
 		wake := func() { c.Post(a.uiTurn) }
 		a.wake.Store(&wake)
@@ -39,6 +44,7 @@ func (a *app) view() {
 			a.wake.CompareAndSwap(&wake, nil)
 		})
 	}
+	ui.OnCleanup(func() { a.quietWake.CompareAndSwap(&quiet, nil) })
 
 	a.syncTheme()
 	c.Post(a.uiTurn)

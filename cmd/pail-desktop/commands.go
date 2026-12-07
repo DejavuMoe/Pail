@@ -471,7 +471,7 @@ func (a *app) openTool(id string) {
 	if id == "settings" && prev != "settings" {
 		a.sf = settingsForm{}
 		a.vu.lastReset = nil
-		a.refreshVault()
+		a.refreshVault(nil)
 	}
 	a.toolSync()
 	a.notifyTool()
