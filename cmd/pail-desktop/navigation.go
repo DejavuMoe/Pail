@@ -122,7 +122,7 @@ func (a *app) clearListing() {
 	a.rawGen++
 	a.byKey = nil // what setRows compares against: the empty rows are installed anew
 	a.setRows(nil, nil)
-	put(a.rawNSig, 0)
+	put(a.rawSig, rawShown{gen: a.rawGen})
 	a.setLoading(false)
 	a.setListErr("")
 	a.rowsDirty = false

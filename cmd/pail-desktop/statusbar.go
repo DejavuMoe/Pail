@@ -143,7 +143,7 @@ func (a *app) statusBrowse(dot func()) {
 			n := len(a.rowsSig.Get())
 			items := locales.CommonItems(n)
 			if a.searchSig.Get() != "" {
-				items = locales.StatusbarItemsOf(n, groupInt(a.rawNSig.Get()))
+				items = locales.StatusbarItemsOf(n, groupInt(a.rawSig.Get().n))
 			}
 			if a.loadingSig.Get() {
 				items = locales.StatusbarLoading(items)

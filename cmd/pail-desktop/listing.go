@@ -216,6 +216,13 @@ func (a *app) rowsDue() bool {
 	return false
 }
 
+// rawShown is which listing the rows were last rebuilt from: its generation
+// (rawGen) and how many entries it holds.
+type rawShown struct {
+	gen uint64
+	n   int
+}
+
 // sortedCache is the whole listing in sort order with its names in lower case:
 // a filter keystroke only picks from it, and a sort, a listing or a folder
 // size that arrives is what makes it again.
@@ -233,7 +240,6 @@ type sortedCache struct {
 
 // rebuildRows filters and sorts raw into rows: folders always first.
 func (a *app) rebuildRows() {
-	a.selSum.ok = false // which chosen rows show depends on the rows
 	order := a.activeSort()
 	sc := &a.srt
 	var sizes uint64
@@ -272,7 +278,7 @@ func (a *app) rebuildRows() {
 	a.sortSeen = a.sort
 	a.sortBySeen = slices.Clone(order)
 	a.rebuiltAt = time.Now()
-	put(a.rawNSig, len(a.raw))
+	put(a.rawSig, rawShown{gen: a.rawGen, n: len(a.raw)})
 	put(a.searchSig, a.search) // the filter the rows went through, also when a.search was written directly
 	// The cached entries and index are read-only once installed.
 	a.setRows(rows, byKey)

@@ -353,14 +353,16 @@ type appListing struct {
 	rawSettled bool
 	rows       []Entry // filtered and sorted, what the table shows
 	rowsSig    *ui.Signal[[]Entry]
-	rawNSig    *ui.Signal[int] // len(raw) as of the last rebuild of the rows
+	rawSig     *ui.Signal[rawShown] // which listing the rows were last rebuilt from
 	byKey      map[string]int
 	rowsDirty  bool
 	sizeDirty  bool // a folder size arrived while the rows are sorted by size
 	// rawGen and rowsGen move when raw (the listing) and rows (what is shown of
 	// it) are replaced: what is derived from them (viewcache.go) is kept until then.
 	rawGen, rowsGen uint64
-	vc              viewCache
+	vc              viewCache   // build counters, and edit_props.go's selection signature (selection.go)
+	clipIdx         clipIndex   // the clipboard's keys as a set (inClip)
+	texts           rowTexts    // the cell texts of the rows made (objects.go)
 	rebuiltAt       time.Time   // when the rows were last rebuilt
 	rebuildWake     bool        // a timer is set to bring the next rebuild about
 	rebuildTimer    *time.Timer // that timer, stopped by close
@@ -405,8 +407,8 @@ type appOpsLog struct {
 // (selection.go, marquee.go).
 type appSelection struct {
 	selSet    *ui.Set[string]
-	selSum    selSummary // selectedCount and selectedInfo, kept until rows/selection move
-	cursor    int        // row last chosen, -1 for none
+	sel       selMemos // the choice and the rows, as their readers ask (selection.go)
+	cursor    int      // row last chosen, -1 for none
 	hoverKey  string
 	rowRects  map[string]ui.Rect
 	rowTops   map[string]float32 // top of each row built, in the window, by key (marquee.go)
@@ -572,7 +574,7 @@ func newApp(svc *core.Service, opts options) *app {
 		},
 		appListing: appListing{
 			rowsSig:        ui.NewSignalFunc([]Entry(nil), sameEntries),
-			rawNSig:        sigOf(0),
+			rawSig:         sigOf(rawShown{}),
 			loadingSig:     sigOf(false),
 			flatSig:        sigOf(false),
 			deletedModeSig: sigOf(false),
@@ -632,7 +634,7 @@ func newApp(svc *core.Service, opts options) *app {
 		a.trLists[i] = ui.NewSignalFunc([]trRow(nil), slices.Equal)
 	}
 	a.menuSig = sigOf(menuShown{})
-	a.ensureSelVer() // before the command state reads it, so that no memo owns it
+	a.watchSelection() // before the command state reads it
 	a.watchCommands()
 	a.tray.on = !st.HideTrayIcon
 	a.tray.quitIdle = st.QuitWhenIdle
