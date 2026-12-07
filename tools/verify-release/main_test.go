@@ -14,15 +14,18 @@ import (
 	"github.com/DejavuMoe/Pail/internal/buildstamp"
 )
 
-// The entry tools/release writes since 0.7.3 hands the app a pail:// link
-// with %u; the older form without it is still the right executable.
+// The entry tools/release writes hands the app a pail:// link with %u and
+// declares the pail scheme handler; an entry missing either is rejected.
 func TestDesktopEntryRunsApp(t *testing.T) {
 	for entry, want := range map[string]bool{
-		"[Desktop Entry]\nExec=pail-desktop %u\nMimeType=x-scheme-handler/pail;\n": true,
-		"[Desktop Entry]\nExec=pail-desktop\nIcon=pail\n":                          true,
-		"[Desktop Entry]\nExec=pail %u\n":                                          false,
-		"[Desktop Entry]\nExec=pail-desktop --demo\n":                              false,
-		"[Desktop Entry]\nExec=/tmp/pail-desktop %u\n":                             false,
+		"[Desktop Entry]\nExec=pail-desktop %u\nMimeType=x-scheme-handler/pail;\n":      true,
+		"[Desktop Entry]\nExec=pail-desktop\nMimeType=x-scheme-handler/pail;\n":         false,
+		"[Desktop Entry]\nExec=pail-desktop\nIcon=pail\n":                               false,
+		"[Desktop Entry]\nExec=pail-desktop %u\nIcon=pail\n":                            false,
+		"[Desktop Entry]\nExec=pail-desktop %u\nMimeType=text/plain;\n":                 false,
+		"[Desktop Entry]\nExec=pail %u\nMimeType=x-scheme-handler/pail;\n":              false,
+		"[Desktop Entry]\nExec=pail-desktop --demo\nMimeType=x-scheme-handler/pail;\n":  false,
+		"[Desktop Entry]\nExec=/tmp/pail-desktop %u\nMimeType=x-scheme-handler/pail;\n": false,
 	} {
 		if got := desktopEntryRunsApp(entry, "pail-desktop"); got != want {
 			t.Errorf("%q: %v, want %v", entry, got, want)

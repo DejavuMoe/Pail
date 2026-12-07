@@ -63,7 +63,10 @@ func TestDrawMacIconGrid(t *testing.T) {
 
 func TestContainers(t *testing.T) {
 	pngs := map[int][]byte{}
-	for _, s := range pngSizes {
+	for _, s := range icoSizes {
+		pngs[s] = []byte{1, 2, 3}
+	}
+	for _, s := range []int{32, 64, 128, 256, 512, 1024} {
 		pngs[s] = []byte{1, 2, 3}
 	}
 	ico := buildICO(pngs, icoSizes)
@@ -139,16 +142,19 @@ func TestCommittedIconsMatchGenerator(t *testing.T) {
 	if err != nil {
 		t.Skipf("not run from repository: %v", err)
 	}
-	pngs := make(map[int][]byte, len(pngSizes))
-	for _, s := range pngSizes {
+	pngs := make(map[int][]byte, len(icoSizes))
+	for _, s := range icoSizes {
 		pngs[s] = encodePNG(drawIcon(s))
-		path := filepath.Join(root, "assets", "brand", "generated", "pail-"+strconv.Itoa(s)+".png")
-		got, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(got, pngs[s]) {
-			t.Errorf("%s differs from generator; run `go run ./tools/genicons`", path)
+	}
+	path := filepath.Join(root, "assets", "brand", "generated", "pail-256.png")
+	if got, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	} else if !bytes.Equal(got, pngs[256]) {
+		t.Errorf("%s differs from generator; run `go run ./tools/genicons`", path)
+	}
+	for _, s := range []int{16, 24, 32, 48, 64, 128, 512, 1024} {
+		if _, err := os.Stat(filepath.Join(root, "assets", "brand", "generated", "pail-"+strconv.Itoa(s)+".png")); err == nil {
+			t.Errorf("loose pail-%d.png is no longer generated; delete it", s)
 		}
 	}
 	if ico, err := os.ReadFile(filepath.Join(root, "assets", "brand", "generated", "pail.ico")); err != nil {

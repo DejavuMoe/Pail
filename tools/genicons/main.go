@@ -27,7 +27,6 @@ import (
 	"github.com/tc-hib/winres/version"
 )
 
-var pngSizes = []int{16, 24, 32, 48, 64, 128, 256, 512, 1024}
 var icoSizes = []int{16, 24, 32, 48, 64, 128, 256}
 
 type shape struct {
@@ -304,7 +303,7 @@ func parseVersion(s string) ([4]uint16, error) {
 }
 
 func main() {
-	out := flag.String("out", "", "output directory for PNG, ICO and ICNS files (default <repo>/assets/brand/generated)")
+	out := flag.String("out", "", "output directory for the 256px PNG, ICO and ICNS files (default <repo>/assets/brand/generated)")
 	sysoDir := flag.String("syso", "", "directory for rsrc_windows_*.syso (default <repo>/cmd/pail-desktop; empty: skip)")
 	versionFlag := flag.String("version", "0.0.0", "SemVer recorded in the Windows version resource")
 	flag.Parse()
@@ -332,11 +331,13 @@ func main() {
 		}
 	}
 	pngs := map[int][]byte{}
-	for _, s := range pngSizes {
+	for _, s := range icoSizes {
 		pngs[s] = encodePNG(drawIcon(s))
-		if err := write(filepath.Join(*out, fmt.Sprintf("pail-%d.png", s)), pngs[s]); err != nil {
-			fatal(err)
-		}
+	}
+	// The site and the Linux packages take the 256px PNG; the other sizes only
+	// live inside the ICO.
+	if err := write(filepath.Join(*out, "pail-256.png"), pngs[256]); err != nil {
+		fatal(err)
 	}
 	if err := write(filepath.Join(*out, "pail.ico"), buildICO(pngs, icoSizes)); err != nil {
 		fatal(err)

@@ -32,7 +32,7 @@ func buildTestDeb(t *testing.T, control string, desktop []byte) []byte {
 		_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: "./control", Mode: 0o644, Size: int64(len(control))})
 		_, _ = tw.Write([]byte(control))
 	})
-	desktopEntry := "[Desktop Entry]\nExec=/opt/pail/pail-desktop %u\n"
+	desktopEntry := "[Desktop Entry]\nExec=/opt/pail/pail-desktop %u\nMimeType=x-scheme-handler/pail;\n"
 	data := makeTarGz(func(tw *tar.Writer) {
 		for _, f := range []struct {
 			name string

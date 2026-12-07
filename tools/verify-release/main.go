@@ -137,10 +137,11 @@ func verify(dir, version string, targets []string, requireInstallers, requireDmg
 }
 
 // desktopEntryRunsApp reports whether a Linux desktop entry starts the
-// desktop app: its Exec line is the executable, alone (0.7.2 and earlier) or
-// followed by the %u that hands it a pail:// link (0.7.3 on).
+// desktop app and registers it for pail:// links: its Exec line is the
+// executable followed by the %u that hands it the link, and it declares the
+// pail scheme handler.
 func desktopEntryRunsApp(entry, desktop string) bool {
-	return strings.Contains(entry, "\nExec="+desktop+"\n") || strings.Contains(entry, "\nExec="+desktop+" %u\n")
+	return strings.Contains(entry, "\nExec="+desktop+" %u\n") && strings.Contains(entry, "\nMimeType=x-scheme-handler/pail;\n")
 }
 
 // checkBuildInfo verifies the build information embedded in a release binary.
