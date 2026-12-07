@@ -14,6 +14,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,22 +44,25 @@ type propsForm struct {
 	saveID  int // the save last sent from this form (app.propsSaves); 0 once rebuilt
 }
 
-func (p *propsForm) reset(sig string) { *p = propsForm{sig: sig, load: p.load + 1} }
+func (p *propsForm) reset(sig string) {
+	edit := p.edit.reset()
+	*p = propsForm{sig: sig, load: p.load + 1, edit: edit}
+}
 
 // selectionSig identifies the current selection for the forms.
 func (a *app) selectionSig() string {
-	a.sel.sync()
+	selGen := a.selGen()
 	c := &a.vc
-	if c.sig != "" && c.sigSel == a.sel.gen && c.sigRows == a.rowsGen && c.sigScope == a.scope {
+	if c.sig != "" && c.sigSel == selGen && c.sigRows == a.rowsGen && c.sigScope == a.scope {
 		return c.sig
 	}
 	head := a.scope.AccountID + "|" + a.scope.Bucket + "|" + a.scope.Prefix + "|"
 	var sig string
 	if n := a.selectedCount(); n > sigExactMax {
 		// A big selection is told apart by its size and an order-independent
-		// 128-bit hash of its keys, instead of by all of them, sorted, every frame.
+		// 128-bit hash of its keys, instead of by all of them, sorted.
 		var sum, mix uint64
-		for k := range a.sel.All() {
+		for _, k := range a.selSet.PeekKeys() {
 			if _, ok := a.byKey[k]; ok {
 				h := maphash.String(sigSeed, k)
 				sum += h
@@ -71,7 +75,7 @@ func (a *app) selectionSig() string {
 		slices.Sort(keys) // display order must not move a draft to a new selection
 		sig = head + strings.Join(keys, "\x00")
 	}
-	c.sig, c.sigSel, c.sigRows, c.sigScope = sig, a.sel.gen, a.rowsGen, a.scope
+	c.sig, c.sigSel, c.sigRows, c.sigScope = sig, selGen, a.rowsGen, a.scope
 	return sig
 }
 
@@ -363,6 +367,7 @@ func remapEdit(e *inlineEdit, prefix string, moved []int) {
 		return
 	}
 	e.id = prefix + strconv.Itoa(moved[i]) + suffix
+	setSig(&e.idSig, e.id)
 }
 
 // ---- loading ---------------------------------------------------------------------------
@@ -387,6 +392,7 @@ func (a *app) ensureProps() {
 		p.reset(sig)
 		p.gen = a.headGen
 		p.build([]core.ObjectInfo{a.head}, false, 0)
+		a.notifyHead()
 		return
 	}
 	if p.sig == sig && (p.ready || p.loading) {
@@ -394,6 +400,7 @@ func (a *app) ensureProps() {
 	}
 	p.reset(sig)
 	p.loading = true
+	a.notifyHead()
 	keys := a.selectedKeys()
 	var files []string
 	folders := 0
@@ -421,6 +428,7 @@ func (a *app) ensureProps() {
 			p.build(infos, unknown || !ok, 0)
 			p.count = total
 			p.multi = true
+			a.notifyHead()
 		}
 	})
 }
@@ -458,54 +466,120 @@ func (a *app) headAll(ctx context.Context, loc Scope, keys []string) ([]core.Obj
 
 // ---- view ------------------------------------------------------------------------------
 
-// headersTab is the Headers tab of a single object.
-func (a *app) headersTab(c *ui.Context) {
-	a.ensureProps()
-	a.propsBody(c)
-}
-
-// multiHeaders is the Headers tab of several selected items.
-func (a *app) multiHeaders(c *ui.Context) {
-	_, _, bytes := a.selectedInfo()
-	a.header(c, "layers", locales.CommonItems(a.sel.Len())+" · "+humanBytes(bytes), locales.InspectorMultiple())
-	a.ensureProps()
-	a.propsBody(c)
-}
-
-// propsBody draws the headers and metadata sections.
-func (a *app) propsBody(c *ui.Context) {
-	p := &a.mg.props
-	if !p.ready {
-		loadingLine(c, locales.EditPropsLoading())
-		return
+func (a *app) watchProps() {
+	type propsReq struct {
+		scope   Scope
+		selLen  int
+		headRev uint64
+		listRev uint64
+		delOn   bool
 	}
-	editable := p.readOnly == ""
-	ui.Column(c).Gap(16).Children(func() {
-		ui.Column(c).Gap(8).Children(func() {
-			help := locales.EditPropsHeadersHelp()
-			if p.multi || p.count > 1 {
-				help = locales.EditPropsHeadersMultiHelp()
-			}
-			labelHelp(c, help, func() ui.Element { return sectionTitle(c, locales.EditPropsHeaders()).FontSize(sizeBody) })
-			for i := range stdHeaders {
-				a.headerRow(c, i, editable)
-			}
-		})
-		ui.Column(c).Gap(8).Children(func() {
-			labelHelp(c, locales.EditPropsMetadataHelp(), func() ui.Element {
-				return sectionTitle(c, locales.EditPropsMetadata()).FontSize(sizeBody)
-			})
-			kvList(c, &p.edit, &p.meta, kvOpts{prefix: "m", editable: editable, keyHint: locales.EditPropsKeyHint(), addLabel: locales.EditPropsAdd()})
-		})
-		if !editable {
-			ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-				mutedText(c, locales.EditPropsReadOnly(p.readOnly)).Grow(1).MinWidth(0)
-			})
+	ui.Watch(func() propsReq {
+		return propsReq{
+			scope:   a.scopeSig.Get(),
+			selLen:  a.selSet.Len(),
+			headRev: a.headRev.Get(),
+			listRev: a.listingRev.Get(),
+			delOn:   a.deletedModeSig.Get(),
 		}
+	}, func(_, _ propsReq) {
+		a.ensureProps()
 	})
 }
 
-func (a *app) headerRow(c *ui.Context, i int, editable bool) {
+// headersTab is the Headers tab of a single object.
+func (a *app) headersTab() {
+	a.watchProps()
+	a.propsBody()
+}
+
+// multiHeaders is the Headers tab of several selected items.
+func (a *app) multiHeaders() {
+	ui.Dynamic(func() {
+		a.selSet.Len()
+		a.listingRev.Get()
+		a.langRev.Get()
+		_, _, bytes := a.selectedInfo()
+		a.header("layers", locales.CommonItems(a.selectedCount())+" · "+humanBytes(bytes), locales.InspectorMultiple())
+	})
+	a.watchProps()
+	a.propsBody()
+}
+
+// propsBody draws the headers and metadata sections.
+func (a *app) propsBody() {
+	p := &a.mg.props
+	ui.Show(func() bool {
+		a.headRev.Get()
+		return p.ready
+	}, func() {
+		ui.Column().Style(style.Gap(16)).Children(func() {
+			ui.Column().Style(style.Gap(8)).Children(func() {
+				ui.Dynamic(func() {
+					a.headRev.Get()
+					a.langRev.Get()
+					help := locales.EditPropsHeadersHelp()
+					if p.multi || p.count > 1 {
+						help = locales.EditPropsHeadersMultiHelp()
+					}
+					labelHelp(help, func() ui.Element { return sectionTitle(locales.EditPropsHeaders()).Style(style.FontSize(sizeBody)) })
+				})
+				for i := range stdHeaders {
+					idx := i
+					ui.Dynamic(func() {
+						a.headRev.Get()
+						a.langRev.Get()
+						a.headerRow(idx, p.readOnly == "")
+					})
+				}
+			})
+			ui.Column().Style(style.Gap(8)).Children(func() {
+				ui.Dynamic(func() {
+					a.langRev.Get()
+					labelHelp(locales.EditPropsMetadataHelp(), func() ui.Element {
+						return sectionTitle(locales.EditPropsMetadata()).Style(style.FontSize(sizeBody))
+					})
+				})
+				type kvKey struct {
+					editable bool
+					langRev  uint64
+				}
+				ui.DynamicOn(func() kvKey {
+					a.headRev.Get()
+					return kvKey{editable: p.readOnly == "", langRev: a.langRev.Get()}
+				}, func(k kvKey) {
+					kvList(&p.edit, &p.meta, kvOpts{
+						prefix:   "m",
+						editable: k.editable,
+						keyHint:  locales.EditPropsKeyHint(),
+						addLabel: locales.EditPropsAdd(),
+						rev:      a.headRev,
+						onChange: func() { a.notifyHead() },
+					})
+				})
+			})
+			ui.Show(func() bool {
+				a.headRev.Get()
+				return p.readOnly != ""
+			}, func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
+					mutedText(func() string {
+						a.headRev.Get()
+						a.langRev.Get()
+						return locales.EditPropsReadOnly(p.readOnly)
+					}).Style(style.Grow(1), style.MinWidth(0))
+				})
+			})
+		})
+	}, func() {
+		loadingLine(func() string {
+			a.langRev.Get()
+			return locales.EditPropsLoading()
+		})
+	})
+}
+
+func (a *app) headerRow(i int, editable bool) {
 	p := &a.mg.props
 	base := p.hdrBase[i]
 	id := "h" + strconv.Itoa(i)
@@ -519,24 +593,39 @@ func (a *app) headerRow(c *ui.Context, i int, editable bool) {
 	}
 	var acts []rowAction
 	if editable && base.mixed && !p.hdrSet[i] {
-		acts = append(acts, rowAction{"x", locales.EditPropsClear(stdHeaders[i]), func() { p.hdrSet[i], p.hdrVal[i] = true, "" }})
+		acts = append(acts, rowAction{"x", locales.EditPropsClear(stdHeaders[i]), func() {
+			p.hdrSet[i], p.hdrVal[i] = true, ""
+			a.notifyHead()
+		}})
 	}
 	if editable && p.hdrSet[i] {
-		acts = append(acts, rowAction{"undo-2", locales.EditPropsUndo(stdHeaders[i]), func() { p.hdrSet[i], p.hdrVal[i] = false, "" }})
+		acts = append(acts, rowAction{"undo-2", locales.EditPropsUndo(stdHeaders[i]), func() {
+			p.hdrSet[i], p.hdrVal[i] = false, ""
+			a.notifyHead()
+		}})
 	}
-	nv, ok := editRow(c, &p.edit, editSpec{key: id, label: stdHeaders[i], help: headerHelp(i), value: val, placeholder: placeholder, changed: p.hdrSet[i],
-		editable: editable, draft: draft, actions: acts})
-	if !ok {
-		return
-	}
-	nv = strings.TrimSpace(nv)
-	switch {
-	case base.mixed && !p.hdrSet[i] && nv == "":
-	case !base.mixed && nv == base.baseVal:
-		p.hdrSet[i], p.hdrVal[i] = false, ""
-	default:
-		p.hdrSet[i], p.hdrVal[i] = true, nv
-	}
+	editRow(&p.edit, editSpec{
+		key:         id,
+		label:       stdHeaders[i],
+		help:        headerHelp(i),
+		value:       val,
+		placeholder: placeholder,
+		changed:     p.hdrSet[i],
+		editable:    editable,
+		draft:       draft,
+		actions:     acts,
+		onCommit: func(nv string) {
+			nv = strings.TrimSpace(nv)
+			switch {
+			case base.mixed && !p.hdrSet[i] && nv == "":
+			case !base.mixed && nv == base.baseVal:
+				p.hdrSet[i], p.hdrVal[i] = false, ""
+			default:
+				p.hdrSet[i], p.hdrVal[i] = true, nv
+			}
+			a.notifyHead()
+		},
+	})
 }
 
 // headerHelp is the "?" text of the i-th standard header.
@@ -572,6 +661,7 @@ func (a *app) saveProps() {
 	pt, msg := p.patch()
 	if msg != "" {
 		p.err = msg
+		a.notifyHead()
 		return
 	}
 	if !p.dirty() {
@@ -651,12 +741,14 @@ func (a *app) submitProps(loc Scope, keys []string, pt core.PropertiesPatch) {
 	save := a.propsSaves
 	p.saveID = save
 	p.saving, p.err = true, ""
+	a.notifyHead()
 	a.bg(func() func() {
 		id, err := a.svc.SetProperties(core.Selection{Location: loc, Keys: keys}, pt)
 		return func() {
 			if err != nil {
 				if p.saveID == save {
 					p.saving, p.err = false, humanError(err)
+					a.notifyHead()
 				} else {
 					a.toast(locales.EditPropsSaveFailed(humanError(err)))
 				}
@@ -675,6 +767,7 @@ func (a *app) submitProps(loc Scope, keys []string, pt core.PropertiesPatch) {
 					}
 					if own {
 						p.err = msg
+						a.notifyHead()
 					}
 					a.toast(locales.EditPropsSaveFailed(msg))
 					a.reloadSame(loc)
@@ -701,6 +794,7 @@ func (a *app) propsSaved(pt core.PropertiesPatch) {
 	if !p.dirty() && p.edit.id == "" {
 		p.sig, p.ready = "", false
 	}
+	a.notifyHead()
 }
 
 // reloadSame refreshes the listing when it still shows loc's bucket.
@@ -712,52 +806,66 @@ func (a *app) reloadSame(loc Scope) {
 
 // inspectorFooter is the slim bar with Revert and Save that appears while the
 // open tab has unsaved edits.
-func (a *app) inspectorFooter(c *ui.Context) {
-	k := tk(c)
-	var dirty bool
-	var saving bool
-	var errText string
-	var revert, save func()
-	saveLabel := locales.CommonSave()
-	versionNote := false
-	switch a.inspTab {
-	case 1:
-		p := &a.mg.props
-		dirty, saving, errText = p.ready && p.dirty(), p.saving, p.err
-		revert, save = func() { p.revert() }, a.saveProps
-		saveLabel = a.propsSaveLabel()
-		versionNote = a.versioningOn()
-	case 2:
-		t := &a.mg.tags
-		dirty, saving, errText = t.ready && t.dirty(), t.saving, t.err
-		if t.fix {
-			errText = locales.EditTagsFix()
-		}
-		revert, save = func() { t.revert() }, a.saveTags
-	default:
-		return
-	}
-	if !dirty && !saving && errText == "" {
-		return
-	}
-	ui.Column(c.Key("insp-footer")).Padding(8, 16, 8, 16).Gap(6).Background(k.Background).BorderWidth(1, 0, 0, 0).BorderColor(k.Border).Children(func() {
-		if errText != "" {
-			errorLine(c, errText)
-		}
-		ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(func() {
-			if saving {
-				ui.Spinner(c).Size(14, 14)
+func (a *app) inspectorFooter() {
+	ui.Dynamic(func() {
+		tab := a.inspTabSig.Get()
+		a.headRev.Get()
+		a.langRev.Get()
+		var dirty bool
+		var saving bool
+		var errText string
+		var revert, save func()
+		saveLabel := locales.CommonSave()
+		versionNote := false
+		switch tab {
+		case 1:
+			p := &a.mg.props
+			dirty, saving, errText = p.ready && p.dirty(), p.saving, p.err
+			revert, save = func() {
+				p.revert()
+				a.notifyHead()
+			}, a.saveProps
+			saveLabel = a.propsSaveLabel()
+			versionNote = a.versioningOn()
+		case 2:
+			t := &a.mg.tags
+			dirty, saving, errText = t.ready && t.dirty(), t.saving, t.err
+			if t.fix {
+				errText = locales.EditTagsFix()
 			}
-			if ghostButton(c, nil, locales.CommonRevert(), locales.EditPropsRevertTip(), saving).Clicked() {
-				revert()
+			revert, save = func() {
+				t.revert()
+				a.notifyHead()
+			}, a.saveTags
+		default:
+			return
+		}
+		if !dirty && !saving && errText == "" {
+			return
+		}
+		ui.Column().Key("insp-footer").Style(
+			style.Padding(8, 16, 8, 16), style.Gap(6),
+			style.Background(style.Palette.Background),
+			style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
+		).Children(func() {
+			if errText != "" {
+				errorLine(errText)
 			}
-			if primaryButton(c, saveLabel, saving || !dirty).Clicked() {
-				save()
+			ui.Row().Style(style.Gap(8), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+				if saving {
+					ui.Spinner().Style(style.Width(14), style.Height(14))
+				}
+				ghostButton(nil, locales.CommonRevert(), locales.EditPropsRevertTip(), saving).OnClick(func() {
+					revert()
+				})
+				primaryButton(saveLabel, saving || !dirty).OnClick(func() {
+					save()
+				})
+			})
+			if versionNote && tab == 1 {
+				noteLine(locales.EditPropsNewVersion())
 			}
 		})
-		if versionNote && a.inspTab == 1 {
-			noteLine(c, locales.EditPropsNewVersion())
-		}
 	})
 }
 

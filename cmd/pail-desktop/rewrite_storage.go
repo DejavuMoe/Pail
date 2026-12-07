@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,10 +39,11 @@ func (s rewriteScope) describe() string {
 }
 
 type rewriteForm struct {
-	open  bool
-	enc   bool // false: storage class, true: encryption
-	scope rewriteScope
-	est   estState
+	open    bool
+	openSig *ui.Signal[bool]
+	enc     bool // false: storage class, true: encryption
+	scope   rewriteScope
+	est     estState
 
 	class  string // a name of rewriteClassChoices, or customClass
 	custom string // the free-text class
@@ -116,10 +118,12 @@ func (a *app) rewriteValid() bool {
 func (a *app) openRewrite(enc bool, scope rewriteScope) {
 	f := &a.objOps.rw
 	f.est.stop()
-	*f = rewriteForm{open: true, enc: enc, scope: scope, class: "STANDARD", mode: 1}
+	sig := ensureSig(&f.openSig, false)
+	*f = rewriteForm{open: true, openSig: sig, enc: enc, scope: scope, class: "STANDARD", mode: 1}
 	if refs := a.svc.SecretRefs(); len(refs) > 0 {
 		f.keyRef = refs[0]
 	}
+	sig.Set(true)
 	var known *core.Estimate
 	if !scope.all {
 		known = a.selectionEstimate(scope.keys)
@@ -139,7 +143,9 @@ func (a *app) openRewriteSelection(enc bool) {
 func (a *app) closeRewrite() {
 	f := &a.objOps.rw
 	f.open = false
+	dlgSyncOpen(false, &f.openSig)
 	f.est.stop()
+	a.notifyDlg()
 }
 
 // submitRewrite queues the task and follows it to its end.
@@ -158,6 +164,7 @@ func (a *app) submitRewrite() {
 		e.KeyRef = f.keyRef
 	}
 	f.busy, f.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		var id string
 		var err error
@@ -170,10 +177,12 @@ func (a *app) submitRewrite() {
 			f.busy = false
 			if err != nil {
 				f.err = humanError(err)
+				a.notifyDlg()
 				return
 			}
 			a.closeRewrite()
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			value := class
 			if enc {
 				value = encLabels()[max(0, slices.Index(encModes, e.Mode))]
@@ -217,96 +226,149 @@ func rewriteResult(enc bool, t Task, sum bulkSummary, value string) string {
 }
 
 // rewriteDialog draws whichever rewrite dialog is open.
-func (a *app) rewriteDialog(c *ui.Context) {
+func (a *app) rewriteDialog() {
 	f := &a.objOps.rw
-	was := f.open
-	title, action := locales.RewriteClassTitle(), locales.CommonApply()
-	if f.enc {
-		title = locales.RewriteEncTitle()
-	}
-	dialogW(c, &f.open, title, 440, func() {
-		ui.Column(c).Gap(8).Children(func() {
-			fieldRow(c, locales.CommonAccount(), a.account().Name, false)
-			fieldRow(c, locales.CommonBucket(), f.scope.loc.Bucket, false)
-			fieldRow(c, locales.RewriteScope(), f.scope.describe(), f.scope.loc.Prefix != "" && f.scope.all)
-		})
-		if len(f.scope.keys) > 1 { // one key is already the Scope row
-			keyListBlock(c, f.scope.keys)
-		}
-		if f.enc {
-			a.encryptionControls(c)
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if !on && prev && f.open {
+			a.closeRewrite()
 		} else {
-			a.classControls(c)
+			f.open = on
 		}
-		ui.Column(c).Gap(2).Children(func() {
-			countRow(c, &f.est)
-			if f.est.state == delFailed {
-				mutedText(c, f.est.err)
+	})
+	dialogW(openSig, func() string {
+		a.dlgRev.Get()
+		a.langRev.Get()
+		if f.enc {
+			return locales.RewriteEncTitle()
+		}
+		return locales.RewriteClassTitle()
+	}, 440, func() {
+		classSig := ui.NewSignal(f.class)
+		customSig := ui.NewSignal(f.custom)
+		modeSig := ui.NewSignal(f.mode)
+		kmsSig := ui.NewSignal(f.kms)
+		keyRefSig := ui.NewSignal(f.keyRef)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			classSig.Set(f.class)
+			customSig.Set(f.custom)
+			modeSig.Set(f.mode)
+			kmsSig.Set(f.kms)
+			keyRefSig.Set(f.keyRef)
+		})
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			ui.Column().Style(style.Gap(8)).Children(func() {
+				fieldRow(locales.CommonAccount(), a.account().Name, false)
+				fieldRow(locales.CommonBucket(), f.scope.loc.Bucket, false)
+				fieldRow(locales.RewriteScope(), f.scope.describe(), f.scope.loc.Prefix != "" && f.scope.all)
+			})
+			if len(f.scope.keys) > 1 { // one key is already the Scope row
+				keyListBlock(f.scope.keys)
 			}
-			mutedText(c, locales.RewriteNote())
+		})
+		ui.Show(func() bool {
+			a.dlgRev.Get()
+			return f.enc
+		}, func() {
+			a.encryptionControls(modeSig, kmsSig, keyRefSig)
+		}, func() {
+			a.classControls(classSig, customSig)
+		})
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			ui.Column().Style(style.Gap(2)).Children(func() {
+				countRow(&f.est)
+				if f.est.state == delFailed {
+					mutedText(f.est.err)
+				}
+				mutedText(locales.RewriteNote())
+			})
 		})
 	}, func() {
-		if f.err != "" {
-			errorLine(c, f.err)
-		}
-		confirmButtons(c, primaryButton, action, f.busy || !a.rewriteValid(), func() { f.open = false }, a.submitRewrite)
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if f.err != "" {
+				errorLine(f.err)
+			}
+			confirmButtons(primaryButton, locales.CommonApply(), f.busy || !a.rewriteValid(), a.closeRewrite, a.submitRewrite)
+		})
 	})
-	if was && !f.open {
-		a.closeRewrite()
-	}
 }
 
-func (a *app) classControls(c *ui.Context) {
+func (a *app) classControls(classSig, customSig *ui.Signal[string]) {
 	f := &a.objOps.rw
-	formFieldHelp(c, locales.RewriteClassLabel(), locales.RewriteClassHelp(), f.classError(), func() {
-		if selectBox(c, locales.RewriteClassLabel(), &f.class, rewriteClassChoices(), 0) {
+	classErr := func() string {
+		a.dlgRev.Get()
+		a.langRev.Get()
+		return f.classError()
+	}
+	formFieldHelp(locales.RewriteClassLabel(), locales.RewriteClassHelp(), classErr, func() {
+		selectBox(locales.RewriteClassLabel(), classSig, rewriteClassChoices(), 0).OnChange(func() {
+			f.class = classSig.Peek()
 			f.err = ""
-		}
-		if f.class == customClass {
-			in := inputBox(c, &f.custom, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{focus: true, mono: true, invalid: f.classError() != ""})
-			if in.Changed() {
+			a.notifyDlg()
+		})
+		ui.Show(func() bool { return classSig.Get() == customClass }, func() {
+			in := inputBox(customSig, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{
+				focus:     true,
+				mono:      true,
+				invalidFn: func() bool { return classErr() != "" },
+			})
+			in.OnChange(func() {
+				f.custom = customSig.Peek()
 				f.err = ""
-			}
-			if in.Submitted() {
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
 				a.submitRewrite()
-			}
-		}
+			})
+		})
 	})
 }
 
-func (a *app) encryptionControls(c *ui.Context) {
+func (a *app) encryptionControls(modeSig *ui.Signal[int], kmsSig, keyRefSig *ui.Signal[string]) {
 	f := &a.objOps.rw
 	reason := a.ssecReason()
-	formFieldHelp(c, locales.RewriteEncLabel(), locales.RewriteEncHelp(), "", func() {
+	formFieldHelp(locales.RewriteEncLabel(), locales.RewriteEncHelp(), "", func() {
 		off := []bool{false, false, false, reason != ""}
-		if segmentedOff(c, &f.mode, locales.RewriteEncLabel(), off, encLabels()...) {
+		segmentedOff(modeSig, locales.RewriteEncLabel(), off, encLabels()...).OnChange(func() {
+			f.mode = modeSig.Peek()
 			f.err = ""
-		}
+			a.notifyDlg()
+		})
 		if reason != "" {
-			mutedText(c, reason)
+			mutedText(reason)
 		}
 	})
-	switch f.mode {
-	case 2:
-		formFieldHelp(c, locales.RewriteKmsKey(), locales.RewriteKmsKeyHelp(), "", func() {
-			in := inputBox(c, &f.kms, locales.RewriteKmsKeyInput(), locales.RewriteKmsPlaceholder(), inputOpts{focus: true, mono: true})
-			if in.Changed() {
+	ui.Show(func() bool { return modeSig.Get() == 2 }, func() {
+		formFieldHelp(locales.RewriteKmsKey(), locales.RewriteKmsKeyHelp(), "", func() {
+			in := inputBox(kmsSig, locales.RewriteKmsKeyInput(), locales.RewriteKmsPlaceholder(), inputOpts{focus: true, mono: true})
+			in.OnChange(func() {
+				f.kms = kmsSig.Peek()
 				f.err = ""
-			}
-			if in.Submitted() {
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
 				a.submitRewrite()
-			}
+			})
 		})
-	case encSSEC:
+	})
+	ui.Show(func() bool { return modeSig.Get() == encSSEC }, func() {
 		refs := a.svc.SecretRefs()
-		formFieldHelp(c, locales.RewriteSsecKey(), locales.RewriteSsecKeyHelp(), "", func() {
+		formFieldHelp(locales.RewriteSsecKey(), locales.RewriteSsecKeyHelp(), "", func() {
 			if len(refs) == 0 {
-				mutedText(c, locales.RewriteNoSecrets())
+				mutedText(locales.RewriteNoSecrets())
 				return
 			}
-			if selectBox(c, locales.RewriteSecretRef(), &f.keyRef, plainChoices(refs, ""), 0) {
+			selectBox(locales.RewriteSecretRef(), keyRefSig, plainChoices(refs, ""), 0).OnChange(func() {
+				f.keyRef = keyRefSig.Peek()
 				f.err = ""
-			}
+				a.notifyDlg()
+			})
 		})
-	}
+	})
 }

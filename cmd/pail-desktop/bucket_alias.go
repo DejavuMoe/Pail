@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -45,6 +46,7 @@ type aliasState struct {
 
 func (a *app) openAliasDialog(bucket string) {
 	a.alias = aliasState{open: true, bucket: bucket, text: a.account().BucketAliases[bucket]}
+	a.setAliasOpen(true)
 }
 
 // aliasError explains why text cannot be saved as the alias of the dialog's
@@ -75,15 +77,17 @@ func (a *app) saveAlias() {
 	}
 	acct, bucket := a.accountID, d.bucket
 	d.busy, d.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		err := a.svc.SetBucketAlias(acct, bucket, text)
 		return func() {
 			d.busy = false
 			if err != nil {
 				d.err = locales.BucketAliasSaveFailed(humanError(err))
+				a.notifyDlg()
 				return
 			}
-			d.open = false
+			a.setAliasOpen(false)
 			a.refreshAccounts()
 			if text == "" || text == bucket {
 				a.toast(locales.BucketAliasRemoved(bucket))
@@ -95,28 +99,55 @@ func (a *app) saveAlias() {
 }
 
 // aliasDialog edits the alias of one bucket.
-func (a *app) aliasDialog(c *ui.Context) {
+func (a *app) aliasDialog() {
 	d := &a.alias
-	dialog(c, &d.open, locales.BucketAliasTitle(), func() {
-		// Both fields are a small label over their value, so that they line up.
-		formField(c, locales.CommonBucket(), "", func() {
-			mono(ui.Text(c, d.bucket).FontSize(sizeBody).TextColor(tk(c).Text).SingleLine())
-		})
-		errText := a.aliasError(d.text)
-		if errText == "" {
-			errText = d.err
-		}
-		formField(c, locales.BucketAliasLabel(), errText, func() {
-			in := inputBox(c, &d.text, locales.BucketAliasLabel(), locales.BucketAliasPlaceholder(), inputOpts{invalid: errText != "", focus: true})
-			if in.Changed() {
-				d.err = ""
-			}
-			if in.Submitted() {
-				a.saveAlias()
-			}
-		})
-		mutedText(c, locales.BucketAliasHelp())
+	dialog(a.aliasOpenSig, func() string {
+		a.langRev.Get()
+		return locales.BucketAliasTitle()
 	}, func() {
-		confirmButtons(c, primaryButton, locales.CommonSave(), a.aliasError(d.text) != "" || d.busy, func() { d.open = false }, a.saveAlias)
+		textSig := ui.NewSignal(d.text)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			textSig.Set(d.text)
+		})
+		// Both fields are a small label over their value, so that they line up.
+		formField(locales.CommonBucket(), "", func() {
+			mono(ui.Text(func() string {
+				a.dlgRev.Get()
+				return d.bucket
+			}).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true)))
+		})
+		errText := func() string {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if e := a.aliasError(textSig.Get()); e != "" {
+				return e
+			}
+			return d.err
+		}
+		formField(locales.BucketAliasLabel(), errText, func() {
+			in := inputBox(textSig, locales.BucketAliasLabel(), locales.BucketAliasPlaceholder(), inputOpts{
+				invalidFn: func() bool { return errText() != "" },
+				focus:     true,
+			})
+			in.OnChange(func() {
+				d.text = textSig.Peek()
+				d.err = ""
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
+				a.saveAlias()
+			})
+		})
+		mutedText(func() string {
+			a.langRev.Get()
+			return locales.BucketAliasHelp()
+		})
+	}, func() {
+		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			confirmButtons(primaryButton, locales.CommonSave(), func() bool {
+				a.dlgRev.Get()
+				return a.aliasError(d.text) != "" || d.busy
+			}, func() { a.setAliasOpen(false) }, a.saveAlias)
+		})
 	})
 }

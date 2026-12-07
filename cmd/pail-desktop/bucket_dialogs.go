@@ -10,27 +10,29 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // bucketDialogs draws the bucket dialogs.
-func (a *app) bucketDialogs(c *ui.Context) {
-	a.newBucketDialog(c)
-	a.deleteBucketDialog(c)
-	a.emptyBucketDialog(c)
-	a.bucketSettingsDialog(c)
+func (a *app) bucketDialogs() {
+	a.newBucketDialog()
+	a.deleteBucketDialog()
+	a.emptyBucketDialog()
+	a.bucketSettingsDialog()
 }
 
 // ---- create ------------------------------------------------------------------------------
 
 type newBucketForm struct {
-	open   bool
-	gen    int
-	name   string
-	region string
-	lock   bool
-	err    string
-	busy   bool
+	open    bool
+	openSig *ui.Signal[bool]
+	gen     int
+	name    string
+	region  string
+	lock    bool
+	err     string
+	busy    bool
 }
 
 var commonRegions = []string{
@@ -80,7 +82,10 @@ func (a *app) openNewBucket() {
 	if region == "" {
 		region = "us-east-1"
 	}
-	a.mg.nb = newBucketForm{open: true, region: region, gen: a.mg.nb.gen + 1}
+	sig := ensureSig(&a.mg.nb.openSig, false)
+	a.mg.nb = newBucketForm{open: true, openSig: sig, region: region, gen: a.mg.nb.gen + 1}
+	sig.Set(true)
+	a.notifyDlg()
 }
 
 func (a *app) createBucket() {
@@ -92,6 +97,7 @@ func (a *app) createBucket() {
 	region, lock, acct := strings.TrimSpace(f.region), f.lock, a.accountID
 	gen := f.gen
 	f.busy, f.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
@@ -110,6 +116,7 @@ func (a *app) createBucket() {
 			if err != nil {
 				if current {
 					f.err = humanError(err)
+					a.notifyDlg()
 				} else {
 					a.toast(humanError(err))
 				}
@@ -117,13 +124,16 @@ func (a *app) createBucket() {
 			}
 			if current {
 				f.open = false
+				dlgSyncOpen(false, &f.openSig)
 			}
+			a.notifyDlg()
 			a.toast(locales.BucketDialogsCreated(name))
 			if acct != a.accountID {
 				return
 			}
 			if berr == nil {
 				a.buckets = bs
+				a.notifyNav()
 			} else {
 				a.loadBuckets(false)
 			}
@@ -134,44 +144,98 @@ func (a *app) createBucket() {
 	})
 }
 
-func (a *app) newBucketDialog(c *ui.Context) {
+func (a *app) newBucketDialog() {
 	f := &a.mg.nb
-	dialogW(c, &f.open, locales.BucketDialogsNewTitle(), 480, func() {
-		nameErr := ""
-		if strings.TrimSpace(f.name) != "" {
-			nameErr = bucketNameError(strings.TrimSpace(f.name))
-		}
-		formField(c, locales.CommonName(), nameErr, func() {
-			in := inputBox(c, &f.name, locales.BucketDialogsNameInput(), "my-bucket", inputOpts{focus: true, mono: true, invalid: nameErr != ""})
-			if in.Changed() {
-				f.err = ""
-			}
-			if in.Submitted() {
-				a.createBucket()
-			}
-			if nameErr == "" {
-				// A name rule line, not a "?": a focusable icon before this auto-focused input would take the focus back.
-				mutedText(c, locales.BucketDialogsNameHint())
-			}
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
+	dialogW(openSig, func() string {
+		a.langRev.Get()
+		return locales.BucketDialogsNewTitle()
+	}, 480, func() {
+		nameSig := ui.NewSignal(f.name)
+		regionSig := ui.NewSignal(f.region)
+		lockSig := ui.NewSignal(f.lock)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			nameSig.Set(f.name)
+			regionSig.Set(f.region)
+			lockSig.Set(f.lock)
 		})
-		formFieldHelp(c, locales.CommonRegion(), locales.BucketDialogsRegionHelp(), "", func() {
+		nameErr := func() string {
+			a.langRev.Get()
+			if n := strings.TrimSpace(nameSig.Get()); n != "" {
+				return bucketNameError(n)
+			}
+			return ""
+		}
+		formField(locales.CommonName(), nameErr, func() {
+			in := inputBox(nameSig, locales.BucketDialogsNameInput(), "my-bucket", inputOpts{
+				focus:     true,
+				mono:      true,
+				invalidFn: func() bool { return nameErr() != "" },
+			})
+			in.OnChange(func() {
+				f.name = nameSig.Peek()
+				f.err = ""
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
+				a.createBucket()
+			})
+			ui.Show(func() bool { return nameErr() == "" }, func() {
+				// A name rule line, not a "?": a focusable icon before this auto-focused input would take the focus back.
+				mutedText(func() string {
+					a.langRev.Get()
+					return locales.BucketDialogsNameHint()
+				})
+			})
+		})
+		formFieldHelp(locales.CommonRegion(), locales.BucketDialogsRegionHelp(), "", func() {
 			if a.account().Provider == core.ProviderAWS {
 				// A region outside the list stays, at the top.
 				opts := plainChoices(commonRegions, "")
 				if f.region != "" && !slices.Contains(commonRegions, f.region) {
 					opts = append([]choice{{f.region, f.region}}, opts...)
 				}
-				selectBox(c, locales.CommonRegion(), &f.region, opts, 0)
+				selectBox(locales.CommonRegion(), regionSig, opts, 0).OnChange(func() {
+					f.region = regionSig.Peek()
+					a.notifyDlg()
+				})
 				return
 			}
-			inputBox(c, &f.region, locales.CommonRegion(), "us-east-1", inputOpts{})
+			inputBox(regionSig, locales.CommonRegion(), "us-east-1", inputOpts{}).OnChange(func() {
+				f.region = regionSig.Peek()
+				a.notifyDlg()
+			})
 		})
-		switchRowHelp(c, locales.BucketDialogsObjectLock(), locales.BucketDialogsObjectLockHelp(), &f.lock)
+		switchRowHelp(locales.BucketDialogsObjectLock(), locales.BucketDialogsObjectLockHelp(), lockSig).OnChange(func() {
+			f.lock = lockSig.Peek()
+			a.notifyDlg()
+		})
 	}, func() {
-		if f.err != "" {
-			errorLine(c, f.err)
-		}
-		confirmButtons(c, primaryButton, locales.CommonCreate(), bucketNameError(strings.TrimSpace(f.name)) != "" || f.busy, func() { f.open = false }, a.createBucket)
+		ui.Column().Style(s.Gap(8)).KeepFocus().Children(func() {
+			ui.Show(func() bool {
+				a.dlgRev.Get()
+				return f.err != ""
+			}, func() {
+				ui.Dynamic(func() {
+					a.dlgRev.Get()
+					a.langRev.Get()
+					if f.err != "" {
+						errorLine(f.err)
+					}
+				})
+			})
+			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+				confirmButtons(primaryButton, locales.CommonCreate(), func() bool {
+					a.dlgRev.Get()
+					return bucketNameError(strings.TrimSpace(f.name)) != "" || f.busy
+				}, func() {
+					f.open = false
+					openSig.Set(false)
+					a.notifyDlg()
+				}, a.createBucket)
+			})
+		})
 	})
 }
 
@@ -179,6 +243,7 @@ func (a *app) newBucketDialog(c *ui.Context) {
 
 type deleteBucketForm struct {
 	open     bool
+	openSig  *ui.Signal[bool]
 	bucket   string
 	typed    string
 	err      string
@@ -187,7 +252,10 @@ type deleteBucketForm struct {
 }
 
 func (a *app) openDeleteBucket(name string) {
-	a.mg.db = deleteBucketForm{open: true, bucket: name}
+	sig := ensureSig(&a.mg.db.openSig, false)
+	a.mg.db = deleteBucketForm{open: true, openSig: sig, bucket: name}
+	sig.Set(true)
+	a.notifyDlg()
 }
 
 func isBucketNotEmpty(err error) bool {
@@ -202,6 +270,7 @@ func (a *app) deleteBucket() {
 	}
 	name, acct := f.bucket, a.accountID
 	f.busy, f.err, f.notEmpty = true, "", false
+	a.notifyDlg()
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
@@ -212,9 +281,12 @@ func (a *app) deleteBucket() {
 			if err != nil {
 				f.err = humanError(err)
 				f.notEmpty = isBucketNotEmpty(err)
+				a.notifyDlg()
 				return
 			}
 			f.open = false
+			dlgSyncOpen(false, &f.openSig)
+			a.notifyDlg()
 			a.invalidateVersioning(acct, name)
 			a.toast(locales.BucketDialogsDeleted(name))
 			if acct != a.accountID {
@@ -223,6 +295,7 @@ func (a *app) deleteBucket() {
 			if a.scope.Bucket == name {
 				a.scope = Scope{AccountID: acct}
 				a.navSel, a.tool = "", ""
+				a.notifyNav()
 				a.clearListing()
 			}
 			a.loadBuckets(true)
@@ -230,49 +303,80 @@ func (a *app) deleteBucket() {
 	})
 }
 
-func (a *app) deleteBucketDialog(c *ui.Context) {
+func (a *app) deleteBucketDialog() {
 	f := &a.mg.db
-	dialogW(c, &f.open, locales.BucketDialogsDeleteTitle(), 440, func() {
-		a.remoteNotice(c, locales.BucketDialogsDeleteWarning(f.bucket), f.bucket)
-		fieldRow(c, locales.CommonBucket(), f.bucket, true)
-		formField(c, locales.BucketDialogsTypeName(), "", func() {
-			in := inputBox(c, &f.typed, locales.BucketDialogsNameInput(), f.bucket, inputOpts{focus: true, mono: true})
-			if in.Changed() {
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
+	dialogW(openSig, func() string {
+		a.langRev.Get()
+		return locales.BucketDialogsDeleteTitle()
+	}, 440, func() {
+		typedSig := ui.NewSignal(f.typed)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			typedSig.Set(f.typed)
+		})
+		ui.Dynamic(func() {
+			a.langRev.Get()
+			a.remoteNotice(locales.BucketDialogsDeleteWarning(f.bucket), f.bucket)
+			fieldRow(locales.CommonBucket(), f.bucket, true)
+		})
+		formField(locales.BucketDialogsTypeName(), "", func() {
+			in := inputBox(typedSig, locales.BucketDialogsNameInput(), f.bucket, inputOpts{focus: true, mono: true})
+			in.OnChange(func() {
+				f.typed = typedSig.Peek()
 				f.err, f.notEmpty = "", false
-			}
-			if in.Submitted() {
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
 				a.deleteBucket()
+			})
+		})
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if f.err != "" {
+				ui.Column().Style(s.Gap(4)).Children(func() {
+					errorLine(f.err)
+					if f.notEmpty {
+						ghostButton(nil, locales.BucketDialogsEmptyButton(), locales.BucketDialogsEmptyFirst(), false).Style(s.AlignSelf(s.Start)).OnClick(func() {
+							name := f.bucket
+							f.open = false
+							openSig.Set(false)
+							a.openEmptyBucket(name)
+						})
+					}
+				})
 			}
 		})
-		if f.err != "" {
-			ui.Column(c).Gap(4).Children(func() {
-				errorLine(c, f.err)
-				if f.notEmpty {
-					ghostButton(c, nil, locales.BucketDialogsEmptyButton(), locales.BucketDialogsEmptyFirst(), false).AlignSelf(ui.Start).OnClick(func() {
-						name := f.bucket
-						f.open = false
-						a.openEmptyBucket(name)
-					})
-				}
-			})
-		}
 	}, func() {
-		confirmButtons(c, dangerButton, locales.BucketDialogsDeleteButton(), f.typed != f.bucket || f.busy, func() { f.open = false }, a.deleteBucket)
+		ui.Column().KeepFocus().Children(func() {
+			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+				confirmButtons(dangerButton, locales.BucketDialogsDeleteButton(), func() bool {
+					a.dlgRev.Get()
+					return f.typed != f.bucket || f.busy
+				}, func() {
+					f.open = false
+					openSig.Set(false)
+					a.notifyDlg()
+				}, a.deleteBucket)
+			})
+		})
 	})
 }
 
 // ---- empty -------------------------------------------------------------------------------
 
 type emptyBucketForm struct {
-	open   bool
-	bucket string
-	est    core.Estimate
-	state  int // delCounting, delReady, delFailed
-	gen    int
-	all    bool
-	err    string
-	busy   bool
-	cancel context.CancelFunc
+	open    bool
+	openSig *ui.Signal[bool]
+	bucket  string
+	est     core.Estimate
+	state   int // delCounting, delReady, delFailed
+	gen     int
+	all     bool
+	err     string
+	busy    bool
+	cancel  context.CancelFunc
 }
 
 func (a *app) openEmptyBucket(name string) {
@@ -280,7 +384,10 @@ func (a *app) openEmptyBucket(name string) {
 	if f.cancel != nil {
 		f.cancel()
 	}
-	*f = emptyBucketForm{open: true, bucket: name, state: delCounting, gen: f.gen + 1}
+	sig := ensureSig(&f.openSig, false)
+	*f = emptyBucketForm{open: true, openSig: sig, bucket: name, state: delCounting, gen: f.gen + 1}
+	sig.Set(true)
+	a.notifyDlg()
 	a.ensureVersioning(a.accountID, name)
 	gen, acct := f.gen, a.accountID
 	ctx, cancel := a.timeout(2 * time.Minute)
@@ -296,9 +403,11 @@ func (a *app) openEmptyBucket(name string) {
 			}
 			if err != nil {
 				f.state, f.err = delFailed, humanError(err)
+				a.notifyDlg()
 				return
 			}
 			f.est, f.state = est, delReady
+			a.notifyDlg()
 		}
 	})
 }
@@ -325,6 +434,7 @@ func (a *app) emptyBucket() {
 	name, acct, all := f.bucket, a.accountID, f.all && a.versioned(a.accountID, f.bucket)
 	gen := f.gen
 	f.busy = true
+	a.notifyDlg()
 	a.bg(func() func() {
 		id, err := a.svc.EmptyBucket(acct, name, all)
 		return func() {
@@ -336,6 +446,7 @@ func (a *app) emptyBucket() {
 			if err != nil {
 				if current {
 					f.err = humanError(err)
+					a.notifyDlg()
 				} else {
 					a.toast(locales.BucketDialogsEmptyFailed(name, humanError(err)))
 				}
@@ -343,8 +454,11 @@ func (a *app) emptyBucket() {
 			}
 			if current {
 				f.open = false
+				dlgSyncOpen(false, &f.openSig)
 			}
-			a.transfersOpen, a.transTab = true, 0
+			a.notifyDlg()
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.follow(id, func(t Task) {
 				sum := a.bulkSummary(t)
 				switch {
@@ -367,26 +481,55 @@ func (a *app) emptyBucket() {
 	})
 }
 
-func (a *app) emptyBucketDialog(c *ui.Context) {
+func (a *app) emptyBucketDialog() {
 	f := &a.mg.eb
-	was := f.open
-	dialogW(c, &f.open, locales.BucketDialogsEmptyTitle(), 440, func() {
-		a.remoteNotice(c, locales.BucketDialogsEmptyWarning(f.bucket), f.bucket)
-		ui.Column(c).Gap(8).Children(func() {
-			fieldRow(c, locales.CommonBucket(), f.bucket, true)
-			countLine(c, f.state == delCounting, f.summary())
-		})
-		if a.versioned(a.accountID, f.bucket) {
-			checkboxRowHelp(c, &f.all, locales.BucketDialogsAllVersions(), locales.BucketDialogsAllVersionsHelp())
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		f.open = on
+		if !on && prev && f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
 		}
-	}, func() {
-		if f.err != "" {
-			errorLine(c, f.err)
-		}
-		confirmButtons(c, dangerButton, locales.BucketDialogsEmptyAction(), f.state == delCounting || f.busy, func() { f.open = false }, a.emptyBucket)
 	})
-	if was && !f.open && f.cancel != nil {
-		f.cancel()
-		f.cancel = nil
-	}
+	dialogW(openSig, func() string {
+		a.langRev.Get()
+		return locales.BucketDialogsEmptyTitle()
+	}, 440, func() {
+		allSig := ui.NewSignal(f.all)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			allSig.Set(f.all)
+		})
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			a.remoteNotice(locales.BucketDialogsEmptyWarning(f.bucket), f.bucket)
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				fieldRow(locales.CommonBucket(), f.bucket, true)
+				countLine(f.state == delCounting, f.summary())
+			})
+		})
+		ui.Show(func() bool {
+			a.dlgRev.Get()
+			a.headRev.Get()
+			return a.versioned(a.accountID, f.bucket)
+		}, func() {
+			checkboxRowHelp(allSig, locales.BucketDialogsAllVersions(), locales.BucketDialogsAllVersionsHelp()).OnChange(func() {
+				f.all = allSig.Peek()
+				a.notifyDlg()
+			})
+		})
+	}, func() {
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if f.err != "" {
+				errorLine(f.err)
+			}
+			confirmButtons(dangerButton, locales.BucketDialogsEmptyAction(), f.state == delCounting || f.busy, func() {
+				f.open = false
+				openSig.Set(false)
+				a.notifyDlg()
+			}, a.emptyBucket)
+		})
+	})
 }
