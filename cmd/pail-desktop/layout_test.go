@@ -193,7 +193,7 @@ func TestObjectColumnsFitTheirTier(t *testing.T) {
 func TestObjectTableKeepsItsLastColumnClearAtTheMinimumWindow(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = true
+	h.a.setInspectorOpen(true)
 	h.resize(960, 600)
 	if h.a.lay.colTier != 2 {
 		t.Fatalf("column tier at 960 = %d, want 2", h.a.lay.colTier)
@@ -229,7 +229,7 @@ func TestObjectTableKeepsItsLastColumnClearAtTheMinimumWindow(t *testing.T) {
 func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = true
+	h.a.setInspectorOpen(true)
 	h.resize(960, 600)
 	if !h.a.lay.compact {
 		t.Fatalf("the path bar is not compact at 960 (centre %v)", h.a.lay.centerW)
@@ -336,7 +336,7 @@ func TestLayoutUsesTheCurrentFrameSize(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	for _, w := range []int{1440, 1300, 1180, 1100, 1010, 960, 1200, 1440} {
-		h.tt.SetSize(w, 700)
+		h.tt.Resize(float32(w), 700)
 		h.tt.Frame()
 		bar, ok := h.tt.Find(locales.PathbarPath())
 		if !ok {
@@ -358,7 +358,7 @@ func TestInspectorHeaderLabelsKeepTheirWidth(t *testing.T) {
 	h.mustClick("Headers")
 
 	measure := func(w float32) map[string]float32 {
-		h.a.inspW = w
+		h.a.inspWSig.Set(w)
 		h.settle()
 		got := map[string]float32{}
 		for _, name := range stdHeaders {
@@ -393,34 +393,42 @@ func TestSplitDividersAvoidTheAccent(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.mustClick("manifest.json")
-	h.a.transfersOpen = true // its divider exists only while the panel is open
+	h.a.setTransfersOpen(true) // its divider exists only while the panel is open
 	h.settle()
 	k := tokensFor(false)
-	for name, fx := range map[string]*splitFx{"sidebar": &h.a.fxSide, "inspector": &h.a.fxInsp, "transfers": &h.a.fxTrans} {
-		if fx.th.Accent == k.Accent {
-			t.Errorf("%s divider is painted with the accent colour", name)
+	dividers := map[string]ui.Point{
+		"sidebar":   {X: h.a.sidebarW + 0.5, Y: 400},
+		"inspector": {X: float32(testW) - h.a.inspW - 0.5, Y: 400},
+		"transfers": {X: 700, Y: float32(testH-statusBarH) - h.a.transH - 0.5},
+	}
+	for name, p := range dividers {
+		h.tt.MoveTo(p)
+		h.tt.Frame()
+		got := px(h.tt.Image(), p.X, p.Y)
+		if near(got, k.Accent, 4) {
+			t.Errorf("%s divider is painted with the accent colour (%v)", name, got)
 		}
-		if fx.th.Accent != k.BorderStrong {
-			t.Errorf("%s divider at rest: %v, want BorderStrong", name, fx.th.Accent)
+		if !near(got, k.BorderStrong, 4) {
+			t.Errorf("%s divider on hover: %v, want BorderStrong %v", name, got, k.BorderStrong)
 		}
 	}
 	// Dragging the sidebar divider turns it TextSubtle, and it falls back to
 	// BorderStrong once it has been still for a moment.
 	x, y := h.a.sidebarW+0.5, float32(400)
-	h.tt.Move(x, y)
-	h.tt.Press(x, y)
-	h.tt.Move(x+30, y)
+	h.tt.MoveTo(ui.Point{X: x, Y: y})
+	h.tt.Press(ui.Point{X: x, Y: y}, 0)
+	h.tt.MoveTo(ui.Point{X: x + 30, Y: y})
 	h.tt.Frame()
 	if h.a.sidebarW < 270 {
 		t.Fatalf("the drag did not move the sidebar divider: %v", h.a.sidebarW)
 	}
-	if got := h.a.fxSide.th.Accent; got != k.TextSubtle {
+	if got := px(h.tt.Image(), h.a.sidebarW+0.5, y); !near(got, k.TextSubtle, 4) {
 		t.Errorf("a dragged divider is %v, want TextSubtle %v", got, k.TextSubtle)
 	}
-	h.tt.Release(x+30, y)
+	h.tt.Release(ui.Point{X: x + 30, Y: y})
 	h.tt.Advance(time.Second)
 	h.tt.Frame()
-	if got := h.a.fxSide.th.Accent; got == k.Accent || got == k.TextSubtle {
+	if got := px(h.tt.Image(), h.a.sidebarW+0.5, y); near(got, k.Accent, 4) || near(got, k.TextSubtle, 4) {
 		t.Errorf("a divider at rest is %v", got)
 	}
 }

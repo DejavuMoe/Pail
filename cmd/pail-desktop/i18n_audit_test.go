@@ -114,8 +114,9 @@ func i18nScenarios(loc string) []struct {
 				core.GroupProgress{ID: "g3", Kind: core.KindDownload, Created: base, Files: 1, FilesRunning: 1, BytesTotal: 800 << 20, BytesDone: 800 << 20})
 			h.setView(ts, gs)
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
-			h.a.transfersOpen = true
-			h.a.transTab = 0
+			h.a.setTransfersOpen(true)
+			h.a.setTransTab(0)
+			h.a.notifyTasks()
 		}},
 		{"transfers-scan", func(h *harness) {
 			// A download whose scan goes on (the total grows), with one file running and
@@ -129,8 +130,9 @@ func i18nScenarios(loc string) []struct {
 				{ID: "g4", Kind: core.KindUpload, Title: "Upload 2 items", Detail: "→ s3://acme-assets/", Roots: 2, Created: base.Add(time.Second), Files: 40, FilesPaused: 40, BytesTotal: 1 << 30, Paused: true, Pausable: false},
 			})
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
-			h.a.transfersOpen = true
-			h.a.transTab = 0
+			h.a.setTransfersOpen(true)
+			h.a.setTransTab(0)
+			h.a.notifyTasks()
 		}},
 		{"transfers-failed", func(h *harness) {
 			now := time.Now()
@@ -139,8 +141,9 @@ func i18nScenarios(loc string) []struct {
 				{ID: "c2", Kind: core.KindUpload, Title: "Upload photos/img002.jpg", Status: core.StatusFailed, Err: "Access denied (AccessDenied)", Created: now, Finished: now},
 			}, nil)
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
-			h.a.transfersOpen = true
-			h.a.transTab = 2
+			h.a.setTransfersOpen(true)
+			h.a.setTransTab(2)
+			h.a.notifyTasks()
 		}},
 		{"account-help-tooltip", func(h *harness) {
 			h.openAdvancedAccountForm()
@@ -158,7 +161,11 @@ func i18nScenarios(loc string) []struct {
 		}},
 		{"delete-confirm", func(h *harness) {
 			h.mustClick("README.txt")
-			h.tt.ClickWith(ui.Shift, "manifest.json")
+			h.tt.HoldModifiers(ui.Shift)
+			if err := h.tt.Click("manifest.json"); err != nil {
+				h.t.Fatal(err)
+			}
+			h.tt.HoldModifiers(0)
 			h.settle()
 			h.a.askDelete()
 			h.settle()
@@ -192,8 +199,14 @@ func i18nScenarios(loc string) []struct {
 			rs.form.name, rs.form.bucket, rs.form.key = "Images", "acme-*", "*.png"
 			rs.form.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
 			rs.form.class, rs.form.enc = "STANDARD_IA", "aws:kms"
+			rs.syncFormSigs()
+			bumpRev(rs.headersGen)
+			rs.bump()
 			h.tt.Frame()
 			rs.testBucket, rs.testKey = "acme-assets", "hero.png"
+			setSig(&rs.testBucketSig, rs.testBucket)
+			setSig(&rs.testKeySig, rs.testKey)
+			rs.bump()
 			h.tt.Frame()
 		}},
 	}

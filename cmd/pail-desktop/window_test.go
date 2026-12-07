@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // fakeWin is a window of the system for appWindow.
@@ -194,5 +196,134 @@ func TestMemoryIsReleasedAfterLargeDrops(t *testing.T) {
 	small.dropped(1)
 	if len(ft2.calls) != 1 {
 		t.Fatal("minDrop dropped brought no release about")
+	}
+}
+
+// Closing a window to the tray destroys the view tree and runs its cleanups,
+// and reopening mounts a fresh view tree on the same app. The second mount
+// must update uiCtx, flush queued toasts, avoid leaked watches from the first
+// mount (no duplicate settings writes or locale bumps), stay reactivity-clean,
+// and switch locales cleanly.
+func TestViewRemountsCleanlyOnSameApp(t *testing.T) {
+	ui.TakeTurn(t)
+	env, err := newDemoEnv(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+
+	a := newApp(env.Svc, options{theme: "light", width: testW, height: testH, demo: true, still: true})
+	t.Cleanup(a.close)
+	t.Cleanup(func() { testLocale.Store("en") })
+	a.localAWS = nil
+
+	// First mount.
+	mounted1 := ui.NewSignal(true)
+	tt1 := ui.NewTester(func() { ui.Show(mounted1, a.view) }, testW, testH)
+	h1 := &harness{t: t, a: a, env: env, tt: tt1}
+	h1.settle()
+	a.openBucket("acme-assets")
+	h1.settle()
+
+	ctx1 := a.uiCtx
+	if ctx1 == nil || a.uiCtxAtomic.Load() != ctx1 {
+		t.Fatalf("first mount uiCtx=%v atomic=%v", ctx1, a.uiCtxAtomic.Load())
+	}
+	a.toast("first mount toast")
+	h1.turn()
+	if !tt1.HasText("first mount toast") {
+		t.Fatalf("first mount toast missing; texts=%q", tt1.Texts())
+	}
+	h1.checkReactivity()
+
+	// Unmount first view (simulating window destruction to tray).
+	mounted1.Set(false)
+	tt1.Frame()
+	if a.uiCtx != nil || a.uiCtxAtomic.Load() != nil {
+		t.Fatalf("unmounted uiCtx=%v atomic=%v, want nil", a.uiCtx, a.uiCtxAtomic.Load())
+	}
+
+	// Queue a toast while unmounted (no tray notifier attached).
+	a.toast("queued between mounts")
+	if len(a.toasts) != 1 {
+		t.Fatalf("queued toasts = %d, want 1", len(a.toasts))
+	}
+
+	// Second mount on the same app.
+	mounted2 := ui.NewSignal(true)
+	tt2 := ui.NewTester(func() { ui.Show(mounted2, a.view) }, testW, testH)
+	h2 := &harness{t: t, a: a, env: env, tt: tt2}
+	h2.settle()
+
+	ctx2 := a.uiCtx
+	if ctx2 == nil || ctx2 == ctx1 || a.uiCtxAtomic.Load() != ctx2 {
+		t.Fatalf("second mount uiCtx=%v (first=%v) atomic=%v", ctx2, ctx1, a.uiCtxAtomic.Load())
+	}
+	if len(a.toasts) != 0 || !tt2.HasText("queued between mounts") {
+		t.Fatalf("queued toast did not flush on second mount: pending=%d texts=%q", len(a.toasts), tt2.Texts())
+	}
+	a.toast("second mount toast")
+	h2.turn()
+	if !tt2.HasText("second mount toast") {
+		t.Fatalf("second mount toast missing; texts=%q", tt2.Texts())
+	}
+
+	// Changing tableLayoutSig on the second mount must trigger exactly one
+	// settings write (no leaked WatchFunc from the first mount).
+	a.settingsMu.Lock()
+	a.tableLayoutSig.Set(ui.TableLayout{
+		Order:  []string{"name", "size"},
+		Widths: map[string]float32{"name": 320},
+	})
+	tt2.Frame()
+	if got := a.busyOps.Load(); got != 1 {
+		a.settingsMu.Unlock()
+		t.Fatalf("tableColumns write count = %d, want 1 (leaked watch from first mount?)", got)
+	}
+	a.settingsMu.Unlock()
+	h2.settle()
+	if w := a.svc.Settings().TableColumns.Widths["name"]; w != 320 {
+		t.Fatalf("saved table column width = %v, want 320", w)
+	}
+
+	// Locale switch on the second mount remounts cleanly and renders Chinese text.
+	testLocale.Store("zh-Hans")
+	tt2.SetLocale("zh-Hans")
+	h2.settle()
+	if a.uiCtx == nil || a.uiCtxAtomic.Load() != a.uiCtx {
+		t.Fatalf("after SetLocale uiCtx=%v atomic=%v", a.uiCtx, a.uiCtxAtomic.Load())
+	}
+	if !tt2.HasText("上传") || tt2.HasText("Upload") {
+		t.Fatalf("Chinese text missing after SetLocale on second mount; texts=%q", tt2.Texts())
+	}
+	a.toast("after locale remount")
+	h2.turn()
+	if !tt2.HasText("after locale remount") {
+		t.Fatalf("toast after locale remount missing; texts=%q", tt2.Texts())
+	}
+	// Verify locale remount did not leak the previous tableLayoutSig watch.
+	a.settingsMu.Lock()
+	a.tableLayoutSig.Set(ui.TableLayout{
+		Order:  []string{"name", "size"},
+		Widths: map[string]float32{"name": 340},
+	})
+	tt2.Frame()
+	if got := a.busyOps.Load(); got != 1 {
+		a.settingsMu.Unlock()
+		t.Fatalf("tableColumns write count after locale remount = %d, want 1", got)
+	}
+	a.settingsMu.Unlock()
+	h2.settle()
+	if w := a.svc.Settings().TableColumns.Widths["name"]; w != 340 {
+		t.Fatalf("saved table column width after locale remount = %v, want 340", w)
+	}
+
+	h2.checkReactivity()
+
+	// Clean teardown of second mount.
+	mounted2.Set(false)
+	tt2.Frame()
+	if a.uiCtx != nil || a.uiCtxAtomic.Load() != nil {
+		t.Fatalf("after second unmount uiCtx=%v atomic=%v, want nil", a.uiCtx, a.uiCtxAtomic.Load())
 	}
 }

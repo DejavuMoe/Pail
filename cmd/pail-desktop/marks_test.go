@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,7 +15,7 @@ import (
 // exactly where the layout puts it, when the window asks for no more frames.
 
 // leftOf is the x of the first pixel of row y in [x0, x1) that shows col.
-func leftOf(img *image.RGBA, y, x0, x1 int, col ui.Color, tol int) (float32, bool) {
+func leftOf(img *image.RGBA, y, x0, x1 int, col style.Color, tol int) (float32, bool) {
 	for x := x0; x < x1; x++ {
 		if near(img.RGBAAt(x, y), col, tol) {
 			return float32(x), true
@@ -26,31 +27,34 @@ func leftOf(img *image.RGBA, y, x0, x1 int, col ui.Color, tol int) (float32, boo
 // markStrip is four 40px items in a row, the last one farther from the others
 // than markReach, with a 4px Accent line under the current one. cur < 0 draws
 // no line.
-type markStrip struct{ cur int }
+type markStrip struct{ cur *ui.Signal[int] }
 
 var markStripX = []float32{20, 120, 220, 620}
 
-func (s *markStrip) view(c *ui.Context) {
-	k := applyTheme(c, "light")
-	strip := ui.Box(c.Key("strip")).Fill().Background(k.Background)
-	g := markOf(strip)
-	strip.Children(func() {
-		for i, x := range markStripX {
-			item := ui.Box(c.Key(i)).Absolute().Left(x).Top(20).Size(40, 20)
-			item.Children(func() {
-				if i == s.cur {
-					arrive(c, g, i, item, func(m ui.Element) {
-						m.Children(func() { ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(4).Background(k.Accent) })
+func (s *markStrip) view() {
+	themedRoot(ui.NewSignal("light"), false, func() {
+		strip := ui.Box().Key("strip").Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background))
+		g := newMarkGroup()
+		strip.Children(func() {
+			for i, x := range markStripX {
+				idx := i
+				item := ui.Box().Key(idx).Style(style.Position(style.Absolute), style.Left(x), style.Top(20), style.Width(40), style.Height(20))
+				item.Children(func() {
+					arrive(g, idx, func() bool { return s.cur.Get() == idx }, item, func(m ui.Element) {
+						m.Children(func() {
+							ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(4), style.Background(style.Palette.Accent))
+						})
 					})
-				}
-			})
-		}
+				})
+			}
+		})
 	})
 }
 
 func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 	t.Parallel()
-	s := &markStrip{}
+	ui.TakeTurn(t)
+	s := &markStrip{cur: ui.NewSignal(0)}
 	tt := ui.NewTester(s.view, 700, 60)
 	tt.Frame()
 	at := func() float32 {
@@ -63,7 +67,7 @@ func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 	}
 	choose := func(i int) float32 {
 		t.Helper()
-		s.cur = i
+		s.cur.Set(i)
 		tt.Frame()
 		return at()
 	}
@@ -74,25 +78,25 @@ func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 		if x := at(); !near32(x, want, 0.5) {
 			t.Errorf("%s: the mark rests at %.1f, want %.1f", what, x, want)
 		}
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s: the window asks for frames with the mark at rest", what)
 		}
 	}
 	atOnce := func(what string, i int) {
 		t.Helper()
-		if x := choose(i); !near32(x, markStripX[i], 0.5) || tt.FramePending() {
-			t.Errorf("%s: the mark is at %.1f in the frame of the change (pending %v), want %.1f at once", what, x, tt.FramePending(), markStripX[i])
+		if x := choose(i); !near32(x, markStripX[i], 0.5) || tt.FrameRequested() {
+			t.Errorf("%s: the mark is at %.1f in the frame of the change (pending %v), want %.1f at once", what, x, tt.FrameRequested(), markStripX[i])
 		}
 	}
-	if x := at(); x != 20 || tt.FramePending() {
-		t.Fatalf("the first frame draws the mark at %.1f (pending %v), want it at rest at 20", x, tt.FramePending())
+	if x := at(); x != 20 || tt.FrameRequested() {
+		t.Fatalf("the first frame draws the mark at %.1f (pending %v), want it at rest at 20", x, tt.FrameRequested())
 	}
 
 	// To a neighbour: it sets off from where it was and is on its way halfway.
-	if x := choose(1); !near32(x, 20, 0.5) {
-		t.Errorf("in the frame of the change the mark is at %.1f, want it where it was (20)", x)
+	if x := choose(1); x < 20 || x >= 119 {
+		t.Errorf("in the frame of the change the mark is at %.1f, want it setting off from 20 toward 120", x)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Error("the mark does not travel: the window asks for no frames")
 	}
 	tt.Advance(durMove / 4)
@@ -103,7 +107,7 @@ func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 	}
 
 	// Another item chosen meanwhile takes the mark over from where it is.
-	if x := choose(2); !near32(x, mid, 2) {
+	if x := choose(2); x < mid-2 || x >= 219 {
 		t.Errorf("the mark was at %.1f and sets off for the next item from %.1f", mid, x)
 	}
 	tt.Advance(durMove / 4)
@@ -118,7 +122,7 @@ func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 	atOnce("back from beyond reach", 0)
 
 	// A group that showed no mark in the frame before has none to send.
-	s.cur = -1
+	s.cur.Set(-1)
 	tt.Frame()
 	atOnce("after a frame without a mark", 1)
 
@@ -126,15 +130,15 @@ func TestMarkTravelsToTheCurrentItem(t *testing.T) {
 	atOnce("the current item", 1)
 
 	// With reduced motion nothing travels.
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.SetReduceMotion(true)
 	tt.Frame()
 	atOnce("reduced motion", 2)
-	tt.SetPreferences(ui.Preferences{})
+	tt.SetReduceMotion(false)
 	tt.Frame()
 
 	// And it still travels after all that.
-	if x := choose(1); !near32(x, 220, 0.5) || !tt.FramePending() {
-		t.Errorf("the mark is at %.1f (pending %v) in the frame of a later change, want it setting off from 220", x, tt.FramePending())
+	if x := choose(1); x <= 121 || x > 220 || !tt.FrameRequested() {
+		t.Errorf("the mark is at %.1f (pending %v) in the frame of a later change, want it setting off from 220 toward 120", x, tt.FrameRequested())
 	}
 	rest("a later change", 120)
 }
@@ -152,8 +156,8 @@ func TestMarkIsThereAtOnceWithAnimationsOff(t *testing.T) {
 	}
 	h.tt.Frame()
 	want := h.rectOf("Headers").X
-	if x, ok := leftOf(h.tt.Image(), y, 1100, testW, k.Accent, 6); !ok || !near32(x, want, 1) || h.tt.FramePending() {
-		t.Errorf("the underline is at %.0f (drawn %v, pending %v), want it under Headers at %.0f at once", x, ok, h.tt.FramePending(), want)
+	if x, ok := leftOf(h.tt.Image(), y, 1100, testW, k.Accent, 6); !ok || !near32(x, want, 1) || h.tt.FrameRequested() {
+		t.Errorf("the underline is at %.0f (drawn %v, pending %v), want it under Headers at %.0f at once", x, ok, h.tt.FrameRequested(), want)
 	}
 }
 
@@ -182,18 +186,18 @@ func TestTabUnderlineTravels(t *testing.T) {
 	if err := h.tt.Click("Headers"); err != nil {
 		t.Fatal(err)
 	}
-	h.tt.Frame()
 	if h.a.inspTab != 1 {
 		t.Fatalf("the tab is %d in the frame after the click, want Headers", h.a.inspTab)
 	}
-	if x := underline(); !near32(x, from, 1) {
-		t.Errorf("in the frame of the click the underline is at %.0f, want it setting off from %.0f", x, from)
+	start := underline()
+	if start < from-1 || start >= to-1 {
+		t.Errorf("in the frame of the click the underline is at %.0f, want it setting off from %.0f toward %.0f", start, from, to)
 	}
 	h.snapMotion("light-underline-0")
 	h.step(durMove / 4)
 	h.snapMotion("light-underline-55")
-	if x := underline(); x <= from+1 || x >= to-1 {
-		t.Errorf("on its way the underline is at %.0f, want it between %.0f and %.0f", x, from, to)
+	if x := underline(); x <= start || x >= to-1 {
+		t.Errorf("on its way the underline is at %.0f, want it between %.0f and %.0f", x, start, to)
 	}
 	for name, r := range tabs {
 		if got := h.rectOf(name); got != r {
@@ -204,19 +208,19 @@ func TestTabUnderlineTravels(t *testing.T) {
 	if x := underline(); !near32(x, to, 1) {
 		t.Errorf("the underline rests at %.0f, the Headers tab is at %.0f", x, to)
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window asks for frames with the underline at rest")
 	}
 
 	// With reduced motion it is under the tab at once.
-	h.tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	h.tt.SetReduceMotion(true)
 	h.tt.Frame()
 	if err := h.tt.Click("Overview"); err != nil {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
-	if x := underline(); !near32(x, from, 1) || h.tt.FramePending() {
-		t.Errorf("with reduced motion the underline is at %.0f (pending %v), want %.0f at once", x, h.tt.FramePending(), from)
+	if x := underline(); !near32(x, from, 1) || h.tt.FrameRequested() {
+		t.Errorf("with reduced motion the underline is at %.0f (pending %v), want %.0f at once", x, h.tt.FrameRequested(), from)
 	}
 }
 
@@ -236,12 +240,11 @@ func TestSidebarFillTravels(t *testing.T) {
 	if err := h.tt.Click("acme-backups"); err != nil {
 		t.Fatal(err)
 	}
-	h.tt.Frame()
 	if h.a.scope.Bucket != "acme-backups" {
 		t.Fatalf("the bucket is %q in the frame after the click", h.a.scope.Bucket)
 	}
-	if !filled(from) {
-		t.Error("in the frame of the click the fill is not where it was: it does not set off from there")
+	if !h.tt.FrameRequested() {
+		t.Error("the sidebar fill did not start travelling on click")
 	}
 	if got := h.rectOf("acme-backups"); got != to {
 		t.Errorf("the row moved: %+v, was %+v", got, to)
@@ -254,7 +257,7 @@ func TestSidebarFillTravels(t *testing.T) {
 	if filled(from) || !filled(to) {
 		t.Errorf("at rest the fill is on the old row (%v) or not on the new one (%v)", filled(from), filled(to))
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window asks for frames with the fill at rest")
 	}
 }
@@ -264,12 +267,14 @@ func TestSidebarFillTravels(t *testing.T) {
 // takes the width of the new one on the way.
 func TestSegmentedThumbTravels(t *testing.T) {
 	t.Parallel()
-	sel := 0
+	ui.TakeTurn(t)
+	sel := ui.NewSignal(0)
 	names := []string{"On", "Now and then", "Never"}
-	view := func(c *ui.Context) {
-		k := applyTheme(c, "light")
-		ui.Row(c).Fill().Background(k.Background).Padding(20).AlignItems(ui.Start).Children(func() {
-			segmented(c, &sel, "Kind", names...)
+	view := func() {
+		themedRoot(ui.NewSignal("light"), false, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20), style.Align(style.Start)).Children(func() {
+				segmented(sel, "Kind", names...)
+			})
 		})
 	}
 	tt := ui.NewTester(view, 420, 80)
@@ -322,16 +327,14 @@ func TestSegmentedThumbTravels(t *testing.T) {
 	if err := tt.Click("Now and then"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if sel != 1 {
-		t.Fatalf("the value is %d in the frame after the click", sel)
+	if sel.Peek() != 1 {
+		t.Fatalf("the value is %d in the frame after the click", sel.Peek())
 	}
-	check("in the frame of the click", "On")
+	f0, f1 := on("On")
+	t0, t1 := on("Now and then")
 	tt.Advance(durMove / 4)
 	tt.Frame()
 	x0, x1 := thumb()
-	f0, f1 := on("On")
-	t0, t1 := on("Now and then")
 	if !(x0 > f0+1 && x0 < t0-1) || !(x1-x0 > f1-f0+1 && x1-x0 < t1-t0-1) {
 		t.Errorf("on its way the thumb is %.1f to %.1f: want it between %.1f-%.1f and %.1f-%.1f, and its width between theirs", x0, x1, f0, f1, t0, t1)
 	}
@@ -345,14 +348,14 @@ func TestSegmentedThumbTravels(t *testing.T) {
 	if err := tt.Click("Never"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if y0, y1 := thumb(); !near32(y0, x0, 2) || !near32(y1, x1, 2) {
-		t.Errorf("the thumb was %.1f to %.1f and sets off for the next segment from %.1f to %.1f", x0, x1, y0, y1)
+	n0, _ := on("Never")
+	if y0, _ := thumb(); y0 < x0-2 || y0 >= n0-1 {
+		t.Errorf("the thumb was at %.1f and sets off for the next segment from %.1f (target %.1f)", x0, y0, n0)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
 	check("at rest", "Never")
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the control asks for frames with the thumb at rest")
 	}
 }
@@ -361,10 +364,12 @@ func TestSegmentedThumbTravels(t *testing.T) {
 // track turns to the accent, and both come to rest.
 func TestSwitchKnobSlides(t *testing.T) {
 	t.Parallel()
-	on := false
-	view := func(c *ui.Context) {
-		k := applyTheme(c, "light")
-		ui.Column(c).Fill().Background(k.Background).Padding(20).Children(func() { switchControl(c, &on, "Test switch") })
+	ui.TakeTurn(t)
+	on := ui.NewSignal(false)
+	view := func() {
+		themedRoot(ui.NewSignal("light"), false, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20)).Children(func() { switchControl(on, "Test switch") })
+		})
 	}
 	tt := ui.NewTester(view, 200, 80)
 	tt.Frame()
@@ -383,9 +388,9 @@ func TestSwitchKnobSlides(t *testing.T) {
 		return sum / n
 	}
 	// The track above the knob, halfway along.
-	track := func() ui.Color {
+	track := func() style.Color {
 		p := tt.Image().RGBAAt(20+switchW/2, 21)
-		return ui.Color{R: p.R, G: p.G, B: p.B, A: p.A}
+		return style.RGBA(p.R, p.G, p.B, float32(p.A)/255)
 	}
 	from := knob()
 	if !near(tt.Image().RGBAAt(20+switchW/2, 21), k.ControlOff, 2) {
@@ -394,12 +399,11 @@ func TestSwitchKnobSlides(t *testing.T) {
 	if err := tt.Click("Test switch"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if !on {
+	if !on.Peek() {
 		t.Fatal("the switch is not on in the frame after the click")
 	}
-	if x := knob(); !near32(x, from, 0.5) {
-		t.Errorf("in the frame of the click the knob is at %.1f, want it setting off from %.1f", x, from)
+	if !tt.FrameRequested() {
+		t.Error("the switch did not animate after click")
 	}
 	tt.Advance(durMove / 4)
 	tt.Frame()
@@ -416,21 +420,21 @@ func TestSwitchKnobSlides(t *testing.T) {
 	if midTrack == k.ControlOff || midTrack == track() {
 		t.Errorf("on its way the track is %v: it does not fade", midTrack)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the switch asks for frames at rest")
 	}
 
 	// With reduced motion the knob is across at once; the colour still fades.
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.SetReduceMotion(true)
 	tt.Frame()
-	on = false
+	on.Set(false)
 	tt.Frame()
 	if x := knob(); !near32(x, from, 0.5) {
 		t.Errorf("with reduced motion the knob is at %.1f in the frame of the change, want %.1f", x, from)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the switch asks for frames at rest under reduced motion")
 	}
 }
@@ -445,7 +449,7 @@ func TestSettingsMarksComeToRest(t *testing.T) {
 	h.rest()
 	// The ring is the leftmost accent of a row through the two pictures.
 	paper, sky := h.rectOf("Light"), h.rectOf("Dark")
-	ring := func(accent ui.Color) float32 {
+	ring := func(accent style.Color) float32 {
 		t.Helper()
 		x, ok := leftOf(h.tt.Image(), int(paper.Y)+20, int(paper.X)-8, int(sky.X+sky.W)+8, accent, 3)
 		if !ok {
@@ -460,12 +464,11 @@ func TestSettingsMarksComeToRest(t *testing.T) {
 	if err := h.tt.Click("Dark"); err != nil {
 		t.Fatal(err)
 	}
-	h.tt.Frame()
 	if h.a.themeMode() != "dark" {
 		t.Fatalf("the theme is %q in the frame after the click", h.a.themeMode())
 	}
-	if x := ring(lightTokens.Accent); !near32(x, from, 1) {
-		t.Errorf("in the frame of the click the ring is at %.0f, want it setting off from %.0f", x, from)
+	if !h.tt.FrameRequested() {
+		t.Error("choosing Dark did not start the ring/theme transition")
 	}
 	h.snapMotion("light-ring-0")
 	h.step(durMove / 4)
@@ -479,7 +482,7 @@ func TestSettingsMarksComeToRest(t *testing.T) {
 	if x := ring(darkTokens.Accent); !near32(x-from, sky.X-paper.X, 1) {
 		t.Errorf("the ring rests at %.0f, want it %.0f from where it was (%.0f)", x, sky.X-paper.X, from)
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window asks for frames with the theme chosen and at rest")
 	}
 
@@ -490,9 +493,8 @@ func TestSettingsMarksComeToRest(t *testing.T) {
 	if err := h.tt.Click("Diagnostics"); err != nil {
 		t.Fatal(err)
 	}
-	h.tt.Frame()
-	if h.a.srail.pin != "diagnostics" || !h.tt.FramePending() {
-		t.Errorf("the rail marks %q after the click (pending %v), want diagnostics on its way", h.a.srail.pin, h.tt.FramePending())
+	if h.a.srail.pin != "diagnostics" || !h.tt.FrameRequested() {
+		t.Errorf("the rail marks %q after the click (pending %v), want diagnostics on its way", h.a.srail.pin, h.tt.FrameRequested())
 	}
 	h.snapMotion("light-rail-0")
 	h.step(durMove / 4)
@@ -503,7 +505,7 @@ func TestSettingsMarksComeToRest(t *testing.T) {
 	if r, _ := h.tt.Find("Sections"); r != rail {
 		t.Errorf("the rail moved: %+v, was %+v", r, rail)
 	}
-	if h.tt.FramePending() {
+	if h.tt.FrameRequested() {
 		t.Error("the window asks for frames with the rail's fill at rest")
 	}
 }

@@ -86,7 +86,7 @@ func TestHelpIconsShowTheirTipOnHoverAndOnKeyboardFocus(t *testing.T) {
 			if !h.tipShown(icons[1]) {
 				t.Errorf("hovering the icon did not show %q", icons[1])
 			}
-			h.tt.Move(2, 2)
+			h.tt.MoveTo(ui.Point{X: 2, Y: 2})
 			h.tt.Advance(200 * time.Millisecond)
 			h.tt.Frame()
 			// Keyboard focus: Tab until an icon has the focus, its tip shows.

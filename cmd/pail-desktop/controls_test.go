@@ -4,10 +4,11 @@ import (
 	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func near(got color.Color, want ui.Color, tol int) bool {
+func near(got color.Color, want s.Color, tol int) bool {
 	r, g, b, _ := got.RGBA()
 	d := func(a uint32, b uint8) int {
 		x := int(a>>8) - int(b)
@@ -47,19 +48,24 @@ func TestChosenRowKeepsSelectionInactive(t *testing.T) {
 // unchecked one is not.
 func TestSwitchAndCheckboxStatesAreDistinct(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, dark := range []bool{false, true} {
 		theme := "light"
 		if dark {
 			theme = "dark"
 		}
-		on, off, checked, unchecked := true, false, true, false
-		view := func(c *ui.Context) {
-			k := applyTheme(c, theme)
-			ui.Column(c).Fill().Background(k.Surface).Padding(20).Gap(12).Children(func() {
-				switchControl(c, &on, "sw-on")
-				switchControl(c, &off, "sw-off")
-				checkboxControl(c, &checked, "cb-on")
-				checkboxControl(c, &unchecked, "cb-off")
+		on := ui.NewSignal(true)
+		off := ui.NewSignal(false)
+		checked := ui.NewSignal(true)
+		unchecked := ui.NewSignal(false)
+		view := func() {
+			themedTestRoot(theme, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Surface), s.Padding(20), s.Gap(12)).Children(func() {
+					switchControl(on, "sw-on")
+					switchControl(off, "sw-off")
+					checkboxControl(checked, "cb-on")
+					checkboxControl(unchecked, "cb-off")
+				})
 			})
 		}
 		tt := ui.NewTester(view, 240, 200)

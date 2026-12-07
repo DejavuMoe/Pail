@@ -22,7 +22,7 @@ import (
 // and the region are in the sidebar and the inspector. Tool views leave it empty.
 func TestStatusBarLeftIsTheListingOnly(t *testing.T) {
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = false
+	h.a.setInspectorOpen(false)
 	h.tt.Frame()
 	items := h.rectOf("8 items")
 	if !near32(items.X, 16, 1) { // the sidebar's content edge
@@ -68,7 +68,7 @@ func TestRowRegionShowsOnlyAForeignRegion(t *testing.T) {
 
 func TestBucketRowsShowARegionOnlyWhenItDiffers(t *testing.T) {
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = false
+	h.a.setInspectorOpen(false)
 	h.tt.Frame()
 	ac := h.a.account()
 	if ac.Region == "" {
@@ -90,6 +90,7 @@ func TestBucketRowsShowARegionOnlyWhenItDiffers(t *testing.T) {
 	for i := range h.a.accounts {
 		h.a.accounts[i].Region = ""
 	}
+	h.a.notifyNav()
 	h.tt.Frame()
 	h.mustNotHave("us-west-2", "eu-west-1", "ap-southeast-2")
 }
@@ -197,7 +198,7 @@ func (h *harness) clickTransferCounts() {
 	if r.Y < float32(testH-statusBarH) {
 		h.t.Fatalf("the counts are at y=%.0f, not in the status bar", r.Y)
 	}
-	h.tt.ClickAt(r.X+r.W/2, r.Y+r.H/2)
+	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.settle()
 }
 
@@ -242,7 +243,7 @@ func TestTransfersStripIsHiddenWithoutTasksAndTheCountsOpenThePanel(t *testing.T
 	// it away.
 	h.a.setTasks([]Task{{ID: "x", Kind: core.KindUpload, Title: "Upload x", Status: core.StatusSucceeded, Finished: time.Now()}})
 	h.settle()
-	h.a.transfersOpen = false
+	h.a.setTransfersOpen(false)
 	h.settle()
 	h.mustHave("Transfers", "1 completed")
 	if bottom := h.a.tblRect.Y + h.a.tblRect.H; !near32(bottom, float32(testH-statusBarH-collapsedBar), 0.5) {
@@ -298,13 +299,14 @@ func TestDensitySnapshots(t *testing.T) {
 		h.snapAudit(sz, "density-3-multi-selection")
 		h.a.clearSelection()
 		h.a.mg.clip = clipData{}
+		h.a.notifyCmd()
 		h.a.setTasks([]Task{
 			{ID: "t1", Kind: core.KindUpload, Title: "Upload report.pdf", Detail: "-> s3://acme-assets/", Status: core.StatusRunning, BytesTotal: 200 << 20, BytesDone: 80 << 20, Speed: 20 << 20, Created: time.Now(), Started: time.Now()},
 			{ID: "t2", Kind: core.KindDownload, Title: "Download backup.tar.gz", Status: core.StatusSucceeded, BytesTotal: 4 << 10, BytesDone: 4 << 10, Created: time.Now(), Finished: time.Now()},
 		})
 		h.settle()
 		h.snapAudit(sz, "density-4-transfers-open")
-		h.a.transfersOpen = false
+		h.a.setTransfersOpen(false)
 		h.settle()
 		h.snapAudit(sz, "density-5-transfers-strip")
 		h.a.setTasks(nil)
@@ -369,7 +371,7 @@ func hasToolbarButton(h *harness, id string) bool {
 // Download, Copy, Cut, Paste, Rename, Delete.
 func TestToolbarShowsSelectionButtonsOnlyWithASelection(t *testing.T) {
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = false
+	h.a.setInspectorOpen(false)
 	h.tt.Frame()
 	always := []string{"newfolder", "foldersizes", "refresh"}
 	for _, id := range always {
@@ -443,6 +445,7 @@ func TestToolbarShowsSelectionButtonsOnlyWithASelection(t *testing.T) {
 	}
 	h.snap("toolbar-paste-only-light")
 	h.a.mg.clip = clipData{}
+	h.a.notifyCmd()
 	h.settle()
 	if hasToolbarButton(h, "paste") {
 		t.Error("Paste stays after the clipboard emptied")
@@ -457,7 +460,7 @@ func TestToolbarFitsAtItsLabelBreakpointWithEveryButton(t *testing.T) {
 		t.Run(loc, func(t *testing.T) {
 			h := newHarness(t, "light")
 			h.setLocale(loc)
-			h.a.inspectorOpen = true
+			h.a.setInspectorOpen(true)
 			h.a.selectAll()
 			h.a.run("copy", "test") // Paste shows too
 			h.settle()
