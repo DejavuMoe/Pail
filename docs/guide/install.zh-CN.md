@@ -76,7 +76,7 @@ xattr -dr com.apple.quarantine /Applications/Pail.app
 
 ## Linux
 
-托盘图标需要 `libayatana-appindicator3`；没有它时，关闭窗口就会退出 Pail。
+桌面应用需要 GTK 4.14 或更高版本（Ubuntu 24.04+、Debian 13+、Fedora 40+ 或 Arch Linux）。系统托盘图标通过 D-Bus StatusNotifierItem 开箱即用，无需额外安装托盘库。
 
 ### 压缩包
 

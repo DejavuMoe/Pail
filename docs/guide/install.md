@@ -76,7 +76,7 @@ The `.zip` archive holds the same `Pail.app`.
 
 ## Linux
 
-The tray icon needs `libayatana-appindicator3`; without it, closing the window quits Pail.
+The desktop app needs GTK 4.14 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+, or Arch Linux). The system tray icon works out of the box over D-Bus StatusNotifierItem without extra tray libraries.
 
 ### Archive
 

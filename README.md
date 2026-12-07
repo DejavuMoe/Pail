@@ -80,6 +80,8 @@ xattr -dr com.apple.quarantine /Applications/Pail.app
 
 ### Linux
 
+The desktop app needs GTK 4.14 or later (Ubuntu 24.04+, Debian 13+, Fedora 40+, or Arch Linux).
+
 Unpack the archive and run `./install.sh` in the unpacked folder. It copies Pail to `~/.local/share/pail`, links `pail-desktop` and `pail` into `~/.local/bin`, adds Pail to your applications, and makes Pail open `pail://` setup links.
 
 The `.deb` and `.rpm` packages install Pail for every user in `/opt/pail` instead, and your package manager removes it. A copy installed from a package does not update itself.

@@ -45,7 +45,9 @@ For a bucket that the account names with a folder, such as `my-bucket/reports/`,
 
 ### Columns and sorting
 
-The table has the columns **Name**, **Size**, **Type**, **Modified** and **Storage class**. Click a column heading to sort by it, and click it again to reverse the order.
+The table has the columns **Name**, **Size**, **Type**, **Modified** and **Storage class**. Click a column heading to sort by it, and click it again to reverse the order. Hold `Shift` (`⌘` or `Shift` on macOS) while clicking another column heading to add a secondary sort column.
+
+Drag a column heading to reorder columns, or drag a column divider to resize it. Pail remembers your column order and widths.
 
 Folders show a dash in **Size**, **Modified** and **Storage class**, because S3 stores none of these for a folder. After you calculate folder sizes, sorting by **Size** orders folders by their calculated size; see [Folder sizes](#folder-sizes).
 
@@ -165,4 +167,4 @@ While the window is hidden, messages about finished tasks arrive as system notif
 - **Show in notification area** (**Show in menu bar** on macOS) turns the icon off. Closing the window then quits Pail.
 - **Quit when closed and idle** makes closing the window quit Pail when no transfer is running. While a transfer runs, Pail still stays in the tray. It is off by default.
 
-Starting Pail a second time, or clicking its Dock icon on macOS, brings the open window back instead of opening another copy. On Linux the icon needs `libayatana-appindicator3`; without it, closing the window quits Pail.
+Starting Pail a second time, or clicking its Dock icon on macOS, brings the open window back instead of opening another copy. On Linux, the tray icon works out of the box over D-Bus StatusNotifierItem.

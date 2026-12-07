@@ -80,6 +80,8 @@ xattr -dr com.apple.quarantine /Applications/Pail.app
 
 ### Linux
 
+桌面应用需要 GTK 4.14 或更高版本（Ubuntu 24.04+、Debian 13+、Fedora 40+ 或 Arch Linux）。
+
 解压压缩包，在解压的文件夹里运行 `./install.sh`。它把 Pail 复制到 `~/.local/share/pail`，在 `~/.local/bin` 里创建 `pail-desktop` 和 `pail` 的链接，把 Pail 加入应用列表，并让 `pail://` 配置链接由 Pail 打开。
 
 `.deb` 和 `.rpm` 软件包则把 Pail 安装到 `/opt/pail`，所有用户都能使用，卸载交给包管理器。从软件包安装的副本不会自动更新。
