@@ -119,14 +119,12 @@ func (a *app) view() {
 		a.ensureHead()
 	})
 
-	// Follow transfer updates to auto-open/collapse the panel and sync OS chrome.
-	ui.Watch(a.tasksRev.Get, func(_, _ uint64) {
+	// The panel opens as tasks come and collapses as the last goes (autoTransfers).
+	taskCount := a.taskList.Select(func(ts *[]Task) int { return len(*ts) })
+	ui.Watch(taskCount.Get, func(_, _ int) {
 		a.autoTransfers()
 		a.transfersOpenSig.Set(a.transfersOpen)
 		a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
-		a.syncProgress()
-		a.syncTray()
-		a.syncMenu()
 	})
 
 	// Mirror signal-driven split/tab/pane changes back to plain fields.
@@ -190,7 +188,7 @@ func (a *app) view() {
 	})
 	a.bodyHMemo = ui.NewMemo(func() float32 {
 		winH := c.Size().Get().Height
-		h := winH - statusBarH - a.transfersExtentReactive()
+		h := winH - statusBarH - a.transfersExtent(taskCount.Get() > 0)
 		a.bodyH = h
 		return h
 	})
@@ -204,10 +202,7 @@ func (a *app) view() {
 		a.accountIDSig.Get()
 		return a.hasAccount()
 	})
-	hasTasksMemo := ui.NewMemo(func() bool {
-		a.tasksRev.Get()
-		return len(a.tasks) > 0
-	})
+	hasTasksMemo := ui.NewMemo(func() bool { return taskCount.Get() > 0 })
 
 	themedRoot(a.themeSig, a.opts.still, func() {
 		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
@@ -241,16 +236,15 @@ func (a *app) view() {
 	})
 }
 
-// transfersExtentReactive is the height of the transfers panel: the height the
-// user gave it (a.transHSig) while open, the collapsed bar's while closed with
-// tasks on the list, nothing while closed with none (the strip has nothing to
-// say then).
-func (a *app) transfersExtentReactive() float32 {
+// transfersExtent is the height of the transfers panel: the height the user
+// gave it (a.transHSig) while open, the collapsed bar's while closed with tasks
+// on the list, nothing while closed with none (the strip has nothing to say
+// then). Tracked: the body's height memo follows it.
+func (a *app) transfersExtent(hasTasks bool) float32 {
 	if a.transfersOpenSig.Get() {
 		return a.transHSig.Get()
 	}
-	a.tasksRev.Get()
-	if len(a.tasks) > 0 {
+	if hasTasks {
 		return collapsedBar
 	}
 	return 0

@@ -394,12 +394,7 @@ func rowRegion(bucket, account string) string {
 func (a *app) toolList() {
 	row := func(id string) {
 		cmd := a.cmd("tool." + id)
-		disabledFn := func() bool {
-			a.cmdRev.Get()
-			a.navRev.Get()
-			a.toolRev.Get()
-			return !a.enabled(cmd)
-		}
+		disabledFn := func() bool { return !a.cmdOn(cmd) }
 		a.sidebarItem("t:"+id, icons.Get(cmd.Icon), func() string {
 			return cmd.text()
 		}, nil, disabledFn)

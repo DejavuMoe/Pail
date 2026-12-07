@@ -224,15 +224,15 @@ func (a *app) rowsDue() bool {
 // a filter keystroke only picks from it, and a sort, a listing or a folder
 // size that arrives is what makes it again.
 type sortedCache struct {
-	ok      bool
-	rawGen  uint64
-	rawN    int
-	sortBy  []ui.SortOrder
-	sizeGen uint64
-	all     []Entry
-	lower   []string
-	pos     []int32        // the listing's order of all, made when raw is to share it (shareRaw)
-	byKey   map[string]int // built when the unfiltered listing is first shown
+	ok     bool
+	rawGen uint64
+	rawN   int
+	sortBy []ui.SortOrder
+	sizes  uint64 // the folder sizes' version it sorted by (folderSizes.ver), while sorted by size
+	all    []Entry
+	lower  []string
+	pos    []int32        // the listing's order of all, made when raw is to share it (shareRaw)
+	byKey  map[string]int // built when the unfiltered listing is first shown
 }
 
 // rebuildRows filters and sorts raw into rows: folders always first.
@@ -240,10 +240,14 @@ func (a *app) rebuildRows() {
 	a.selSum.ok = false // which chosen rows show depends on the rows
 	order := a.activeSort()
 	sc := &a.vc.srt
-	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && slices.Equal(sc.sortBy, order) && sc.sizeGen == a.sizeGen) {
+	var sizes uint64
+	if a.sizes != nil && a.sortedBySize() {
+		sizes = a.sizes.Peek().ver
+	}
+	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && slices.Equal(sc.sortBy, order) && sc.sizes == sizes) {
 		a.vc.builds.sorted++
 		all, lower, pos := a.sortEntries(order)
-		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizeGen: a.sizeGen, all: all, lower: lower, pos: pos}
+		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizes: sizes, all: all, lower: lower, pos: pos}
 	}
 	a.shareRaw()
 	q := strings.ToLower(strings.TrimSpace(a.search))

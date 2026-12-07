@@ -123,7 +123,7 @@ func (h *harness) openTestMenu(x, y float32, items func(m *menuBuilder)) {
 		h.t.Fatal("the test menu has no items")
 	}
 	h.a.popup.point, h.a.popup.x, h.a.popup.y = true, x, y
-	h.a.notifyMenu()
+	h.a.menuChanged()
 	h.tt.Frame()
 	h.tt.Frame()
 	h.playOut()

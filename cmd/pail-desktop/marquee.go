@@ -270,7 +270,6 @@ func (a *app) toggleCheckRow(key string, mods ui.Modifiers) {
 		a.selSet.Add(key)
 		a.cursor = i
 	}
-	a.notifyCmd()
 }
 
 // dragSelClick is a press that did not move: on a box it adds the row to the

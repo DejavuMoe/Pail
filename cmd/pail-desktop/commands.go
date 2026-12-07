@@ -110,6 +110,79 @@ func (a *app) enabled(cmd *command) bool {
 	return cmd.Enabled == nil || cmd.Enabled(a)
 }
 
+// cmdState is which commands can run now and which show, a bit each by their
+// place in the command table: one comparable value, so that what reads it
+// wakes only when one of the answers changed.
+type cmdState struct{ on, shown [2]uint64 }
+
+// maxCommands is how many commands cmdState has room for.
+const maxCommands = 128
+
+func cmdBit(bits [2]uint64, i int) bool { return bits[i>>6]&(1<<(i&63)) != 0 }
+
+// commandState works out which commands can run and show. The predicates of
+// the table read the plain twins, as a handler asks them while it runs;
+// cmdInputs subscribes the memo over this to what they read.
+func (a *app) commandState() cmdState {
+	a.cmdInputs()
+	var st cmdState
+	for i := range a.commands {
+		c := &a.commands[i]
+		if a.enabled(c) {
+			st.on[i>>6] |= 1 << (i & 63)
+		}
+		if c.Visible == nil || c.Visible(a) {
+			st.shown[i>>6] |= 1 << (i & 63)
+		}
+	}
+	return st
+}
+
+// cmdInputs reads, tracked, every source the predicates of the command table
+// depend on. The folder sizes are read by sizeInFlight itself. The revisions
+// stand for state other tracks own and announce through notifyListing,
+// notifyNav, notifyDlg and notifyTool (the clipboard, the deleted view, the
+// vault, CDN settings) until those become stores of their own (Wave 3).
+func (a *app) cmdInputs() {
+	a.toolSig.Get()
+	a.scopeSig.Get()
+	a.accountIDSig.Get()
+	a.accountsSig.Get()
+	a.bucketsSig.Get()
+	a.rowsSig.Get()
+	a.deletedModeSig.Get()
+	a.flatSig.Get()
+	a.selSet.Len()
+	a.navRev.Get()
+	a.listingRev.Get()
+	a.dlgRev.Get()
+	a.toolRev.Get()
+}
+
+// watchCommands makes the command state, which lasts as long as the app, and
+// the effect that mirrors it into the native menu: the menu bar stays right
+// while the window is hidden in the tray too, since the tray's turns write the
+// same signals.
+func (a *app) watchCommands() {
+	if len(a.commands) > maxCommands {
+		panic("commands: more than cmdState holds")
+	}
+	a.cmdMemo = ui.NewMemo(a.commandState)
+	ui.Effect(func() { a.syncMenu(a.cmdMemo.Get()) })
+}
+
+// cmdOn and cmdShown are whether a command can run and whether it shows, for
+// a view: tracked, waking when that answer changes.
+func (a *app) cmdOn(cmd *command) bool {
+	i, ok := a.commandIndex[cmd.ID]
+	return ok && cmdBit(a.cmdMemo.Get().on, i)
+}
+
+func (a *app) cmdShown(cmd *command) bool {
+	i, ok := a.commandIndex[cmd.ID]
+	return ok && cmdBit(a.cmdMemo.Get().shown, i)
+}
+
 // run executes a command by id. from names the source ("menu", "key",
 // "toolbar", "context"): a native menu accelerator and an in-window shortcut
 // can both see one key press, so the same command from two different
@@ -125,7 +198,6 @@ func (a *app) run(id, from string) {
 	}
 	a.lastCmd, a.lastCmdFrom, a.lastCmdAt = id, from, now
 	cmd.Run(a)
-	a.syncMenu()
 }
 
 var (
@@ -454,14 +526,12 @@ func (a *app) selectAll() {
 	}
 	a.selSet.Replace(keys...)
 	a.cursor = len(a.rows) - 1
-	a.notifyCmd()
 }
 
 // clearSelection chooses no row.
 func (a *app) clearSelection() {
 	a.selSet.Clear()
 	a.cursor = -1
-	a.notifyCmd()
 }
 
 func (a *app) openTool(id string) {

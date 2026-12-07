@@ -74,23 +74,34 @@ func loadingLine[V ui.StringValue](v V) {
 // mono switches an element to the monospace family (keys, ETags, version ids).
 func mono(e ui.Element) ui.Element { return e.Style(s.Font("monospace")) }
 
+// noText reports whether v is the empty string: a function or a signal says
+// something, as far as a builder can tell before it runs.
+func noText[V ui.StringValue](v V) bool {
+	s, ok := any(v).(string)
+	return ok && s == ""
+}
+
+// The buttons below take their label and tooltip as a string, or as a function
+// or signal of one (locales.X, a func() string): those are bindings, which
+// follow the language in place.
+
 // iconButton is a 24x24 borderless icon button with hover and pressed
 // states, for places outside a ui.Toolbar (rows, headers).
-func iconButton(icon *ui.SVG, label string) ui.Element {
+func iconButton[L ui.StringValue](icon *ui.SVG, label L) ui.Element {
 	return iconButtonOff(icon, label, false)
 }
 
 // iconButtonTip is iconButton whose tooltip says more than its name.
-func iconButtonTip(icon *ui.SVG, label, tip string) ui.Element {
+func iconButtonTip[L, T ui.StringValue](icon *ui.SVG, label L, tip T) ui.Element {
 	return iconButtonFull(icon, label, tip, false)
 }
 
 // iconButtonOff is iconButton that can be disabled: 0.4 opacity and no hover.
-func iconButtonOff(icon *ui.SVG, label string, disabled bool) ui.Element {
+func iconButtonOff[L ui.StringValue](icon *ui.SVG, label L, disabled bool) ui.Element {
 	return iconButtonFull(icon, label, label, disabled)
 }
 
-func iconButtonFull(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+func iconButtonFull[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled bool) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
 		s.Width(24), s.Height(24), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -138,9 +149,9 @@ func headerAction(icon *ui.SVG, label string) ui.Element {
 // ghostButton is the toolbar-style button: no fill, no border, 28px high,
 // a muted 14px icon and a 13px label. icon or label may be empty; a label-
 // less button is square. Hover and pressed use the neutral surfaces.
-func ghostButton(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+func ghostButton[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled bool) ui.Element {
 	sizeAttr := s.Padding(0, 8)
-	if label == "" {
+	if noText(label) {
 		sizeAttr = s.Width(controlH)
 	}
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
@@ -157,7 +168,7 @@ func ghostButton(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
 		if icon != nil {
 			ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 		}
-		if label != "" {
+		if !noText(label) {
 			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		}
 	})

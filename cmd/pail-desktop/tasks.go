@@ -5,14 +5,28 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) setTasks(ts []Task) {
 	a.tasks = append(a.tasks[:0], ts...)
 	a.reindexTasks()
 	a.refreshTransfers()
-	a.notifyTasks()
+	a.publishTasks()
 }
+
+// publishTasks hands the task list to the views, once per batch of events:
+// Reconcile keeps each task that did not change as it was, so a reader of one
+// wakes only for its own. The store holds a copy; tasks stays the list the
+// inbox patches in place (and that the other tracks read until Wave 3).
+func (a *app) publishTasks() {
+	if a.taskList == nil {
+		return // a bare app (benchmarks): no views
+	}
+	a.taskList.Update(func(ts *[]Task) { ui.Reconcile(ts, a.tasks, taskID) })
+}
+
+func taskID(t Task) string { return t.ID }
 
 func (a *app) reindexTasks() {
 	a.reindexes++
@@ -189,7 +203,7 @@ func (a *app) applyInbox() {
 	}
 	a.syncKeepRunning()
 	a.refreshTransfers()
-	a.notifyTasks()
+	a.publishTasks()
 	if len(gone) > 0 && len(a.retryWatches) > 0 {
 		retained := map[string]bool{}
 		for _, t := range a.tasks {
@@ -302,7 +316,6 @@ func (a *app) retryTask(id string) {
 		a.addWatch(key, w)
 	}
 	a.setTransTab(0)
-	a.notifyTasks()
 }
 
 func (a *app) clearFinished() { a.svc.ClearFinished() }

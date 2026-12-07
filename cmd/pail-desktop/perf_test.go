@@ -285,14 +285,15 @@ func TestListingDerivedValuesAreKept(t *testing.T) {
 		if e.Folder {
 			s := a.scope
 			s.Prefix = e.Key
-			a.sizes.by = map[string]*folderSize{}
-			for _, e2 := range a.rows {
-				if e2.Folder {
-					s.Prefix = e2.Key
-					a.sizes.by[sizeKey(s.AccountID, s.Bucket, e2.Key)] = &folderSize{scope: s, state: sizeRunning}
+			a.sizes.Update(func(sz *folderSizes) {
+				sz.by = map[string]folderSize{}
+				for _, e2 := range a.rows {
+					if e2.Folder {
+						s.Prefix = e2.Key
+						sz.by[sizeKey(s.AccountID, s.Bucket, e2.Key)] = folderSize{scope: s, state: sizeRunning}
+					}
 				}
-			}
-			a.sizeGen++
+			})
 			break
 		}
 	}

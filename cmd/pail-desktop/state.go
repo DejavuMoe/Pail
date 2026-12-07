@@ -140,14 +140,13 @@ type app struct {
 	// Scoped revision signals notify reactive views on domain mutations.
 	navRev     *ui.Signal[uint64]
 	listingRev *ui.Signal[uint64]
-	sizeRev    *ui.Signal[uint64]
-	headRev    *ui.Signal[uint64]
-	tasksRev   *ui.Signal[uint64]
-	opsRev     *ui.Signal[uint64]
-	menuRev    *ui.Signal[uint64]
-	dlgRev     *ui.Signal[uint64]
-	toolRev    *ui.Signal[uint64]
-	cmdRev     *ui.Signal[uint64]
+	// sizeRev and tasksRev are read by inspector.go and mgmt.go; nothing bumps
+	// them any more (the sizes and the tasks are stores). Wave 3 deletes them.
+	sizeRev  *ui.Signal[uint64]
+	headRev  *ui.Signal[uint64]
+	tasksRev *ui.Signal[uint64]
+	dlgRev   *ui.Signal[uint64]
+	toolRev  *ui.Signal[uint64]
 
 	// Dialog open signals paired with the dialog structs below (all initialized
 	// in newApp so modalOpen and ui.DialogBase never dereference a nil signal).
@@ -321,30 +320,31 @@ type appListing struct {
 	sizeDirty  bool // a folder size arrived while the rows are sorted by size
 	// rawGen and rowsGen move when raw (the listing) and rows (what is shown of
 	// it) are replaced: what is derived from them (viewcache.go) is kept until then.
-	rawGen, rowsGen, sizeGen uint64
-	vc                       viewCache
-	rebuiltAt                time.Time   // when the rows were last rebuilt
-	rebuildWake              bool        // a timer is set to bring the next rebuild about
-	rebuildTimer             *time.Timer // that timer, stopped by close
-	loading                  bool
-	loadingSig               *ui.Signal[bool]
-	flatSig                  *ui.Signal[bool]
-	deletedModeSig           *ui.Signal[bool]
-	listErr                  string
-	listErrSig               *ui.Signal[string]
-	listGen                  int
-	cancelList               context.CancelFunc
-	selectAfter              string // key to select once the listing has loaded
-	listQuiet                bool   // the list being started is a refresh after an action: it keeps took
-	search                   string
-	searchSig                *ui.Signal[string]
-	sort                     ui.SortOrder
-	sortSeen                 ui.SortOrder
-	sortBy                   []ui.SortOrder
-	sortBySig                *ui.Signal[[]ui.SortOrder]
-	tableLayoutSig           *ui.Signal[ui.TableLayout]
-	rowsTable                *ui.TableElement[Entry, string]
-	sizes                    folderSizes // the folder sizes asked for (foldersize.go)
+	rawGen, rowsGen uint64
+	vc              viewCache
+	rebuiltAt       time.Time   // when the rows were last rebuilt
+	rebuildWake     bool        // a timer is set to bring the next rebuild about
+	rebuildTimer    *time.Timer // that timer, stopped by close
+	loading         bool
+	loadingSig      *ui.Signal[bool]
+	flatSig         *ui.Signal[bool]
+	deletedModeSig  *ui.Signal[bool]
+	listErr         string
+	listErrSig      *ui.Signal[string]
+	listGen         int
+	cancelList      context.CancelFunc
+	selectAfter     string // key to select once the listing has loaded
+	listQuiet       bool   // the list being started is a refresh after an action: it keeps took
+	search          string
+	searchSig       *ui.Signal[string]
+	sort            ui.SortOrder
+	sortSeen        ui.SortOrder
+	sortBy          []ui.SortOrder
+	sortBySig       *ui.Signal[[]ui.SortOrder]
+	tableLayoutSig  *ui.Signal[ui.TableLayout]
+	rowsTable       *ui.TableElement[Entry, string]
+	sizes           *ui.Store[folderSizes] // the folder sizes asked for (foldersize.go)
+	sizeWork        sizeWork               // the walks behind them, which no view shows
 }
 
 // appOpsLog is how long operations took: the last one in the status bar and
@@ -354,6 +354,10 @@ type appOpsLog struct {
 	ops     []opEntry // the recent operations, oldest first
 	opSeq   uint64    // how many operations were recorded (opEntry.seq)
 	opsOpen bool      // the list of them shows above the status bar
+	// tookSig and opsSig are what the status bar and the list show of took and
+	// ops, set by publishOps.
+	tookSig *ui.Signal[opTime]
+	opsSig  *ui.Signal[[]opEntry]
 }
 
 // appSelection is the choice of rows in the table and the pointer over it
@@ -414,10 +418,17 @@ type appDetails struct {
 // appTasks is the queue as the UI knows it, and what to do when a task ends
 // (tasks.go, transfers.go).
 type appTasks struct {
-	tasks        []Task // submission order
-	applies      int    // task event batches applied (tests count them)
-	reindexes    int    // times the task list was indexed from scratch (tests count them)
-	tv           trView // what the transfers panel, status bar and tray show of tasks
+	tasks     []Task // submission order
+	applies   int    // task event batches applied (tests count them)
+	reindexes int    // times the task list was indexed from scratch (tests count them)
+	tv        trView // what the transfers panel, status bar and tray show of tasks
+	// taskList is the task list as the views read it, reconciled with tasks
+	// once per batch of task events (publishTasks); trShown and trLists are
+	// what the transfer views show of tv, each set only when it changed
+	// (publishTransfers).
+	taskList     *ui.Store[[]Task]
+	trShown      *ui.Signal[trCounts]
+	trLists      [3]*ui.Signal[[]trRow]
 	taskIdx      map[string]int
 	inbox        eventInbox
 	unsub        func()
@@ -435,6 +446,11 @@ type appCommands struct {
 	menuState    map[string]bool
 	commands     []command
 	commandIndex map[string]int
+	// cmdMemo is which commands can run and show now (commandState); an
+	// effect over it keeps the native menu in step, window or not.
+	cmdMemo *ui.Memo[cmdState]
+	// menuSig is what the in-window menu's views read of popup (menuChanged).
+	menuSig *ui.Signal[menuShown]
 }
 
 // eventInbox collects task events from the queue's goroutine; one pending
@@ -470,21 +486,22 @@ func newApp(svc *core.Service, opts options) *app {
 		sizeRev:          revSig(),
 		headRev:          revSig(),
 		tasksRev:         revSig(),
-		opsRev:           revSig(),
-		menuRev:          revSig(),
 		dlgRev:           revSig(),
 		toolRev:          revSig(),
-		cmdRev:           revSig(),
 
-		delOpenSig:      sigOf(false),
-		newFolderSig:    sigOf(false),
-		aliasOpenSig:    sigOf(false),
-		afOpenSig:       sigOf(false),
-		confirmOpenSig:  sigOf(false),
-		palOpenSig:      sigOf(false),
-		aboutOpenSig:    sigOf(false),
-		keysOpenSig:     sigOf(false),
-		opsOpenSig:      sigOf(false),
+		delOpenSig:     sigOf(false),
+		newFolderSig:   sigOf(false),
+		aliasOpenSig:   sigOf(false),
+		afOpenSig:      sigOf(false),
+		confirmOpenSig: sigOf(false),
+		palOpenSig:     sigOf(false),
+		aboutOpenSig:   sigOf(false),
+		keysOpenSig:    sigOf(false),
+		opsOpenSig:     sigOf(false),
+		appOpsLog: appOpsLog{
+			tookSig: sigOf(opTime{}),
+			opsSig:  ui.NewSignalFunc([]opEntry(nil), slices.Equal),
+		},
 		popupOpenSig:    sigOf(false),
 		syncDiscOpenSig: sigOf(false),
 
@@ -522,6 +539,7 @@ func newApp(svc *core.Service, opts options) *app {
 			sortBy:         slices.Clone(initSort),
 			sortBySig:      ui.NewSignalFunc(initSort, slices.Equal),
 			tableLayoutSig: ui.NewSignalFunc(tableLayoutFromSettings(st.TableColumns), ui.TableLayout.Equal),
+			sizes:          ui.NewStore(folderSizes{}),
 		},
 		appSelection: appSelection{
 			selSet:   ui.NewSet[string](),
@@ -546,6 +564,8 @@ func newApp(svc *core.Service, opts options) *app {
 			layMem:           newLayoutState(),
 		},
 		appTasks: appTasks{
+			taskList:     ui.NewStore([]Task(nil)),
+			trShown:      sigOf(trCounts{}),
 			taskIdx:      map[string]int{},
 			watches:      map[string]*watch{},
 			retryWatches: map[string]*watch{},
@@ -565,6 +585,12 @@ func newApp(svc *core.Service, opts options) *app {
 	for i, c := range a.commands {
 		a.commandIndex[c.ID] = i
 	}
+	for i := range a.trLists {
+		a.trLists[i] = ui.NewSignalFunc([]trRow(nil), slices.Equal)
+	}
+	a.menuSig = sigOf(menuShown{})
+	a.ensureSelVer() // before the command state reads it, so that no memo owns it
+	a.watchCommands()
 	a.tray.on = !st.HideTrayIcon
 	a.tray.quitIdle = st.QuitWhenIdle
 	a.unsub = svc.Subscribe(a.onEvent)
@@ -609,8 +635,8 @@ func (a *app) runInUI(fn func()) {
 }
 
 // drain runs the callbacks that background work queued, those they queue
-// included, and synchronizes derived state, taskbar progress, tray status,
-// native menus, and output.
+// included, and synchronizes derived state, taskbar progress, tray status
+// and output. The native menu follows the command state by itself (watchCommands).
 func (a *app) drain() {
 	for fns := a.queue.take(); len(fns) > 0; fns = a.queue.take() {
 		for i, fn := range fns {
@@ -630,7 +656,6 @@ func (a *app) drain() {
 	}
 	a.syncProgress()
 	a.syncTray()
-	a.syncMenu()
 	a.flushOutput()
 }
 
@@ -651,7 +676,6 @@ func (a *app) notifyNav() {
 	a.scopeSig.Set(a.scope)
 	a.collapseToolsSig.Set(a.collapseTools)
 	bumpRev(a.navRev)
-	a.notifyCmd()
 }
 
 func (a *app) notifyListing() {
@@ -662,31 +686,18 @@ func (a *app) notifyListing() {
 	a.flatSig.Set(a.objOps.flat)
 	a.deletedModeSig.Set(a.mg.del.on)
 	bumpRev(a.listingRev)
-	a.notifyCmd()
-}
-
-func (a *app) notifySize() {
-	bumpRev(a.sizeRev)
-	bumpRev(a.listingRev)
 }
 
 func (a *app) notifyHead() {
 	bumpRev(a.headRev)
 }
 
-func (a *app) notifyTasks() {
-	bumpRev(a.tasksRev)
-	a.notifyCmd()
-}
-
+// notifyOps hands took, ops and opsOpen to the views. A's code calls
+// publishOps; the bridge stays for the tests of other tracks that set took
+// themselves, until Wave 3.
 func (a *app) notifyOps() {
+	a.publishOps()
 	a.opsOpenSig.Set(a.opsOpen)
-	bumpRev(a.opsRev)
-}
-
-func (a *app) notifyMenu() {
-	a.popupOpenSig.Set(a.popup.open)
-	bumpRev(a.menuRev)
 }
 
 func (a *app) notifyDlg() {
@@ -709,19 +720,12 @@ func (a *app) notifyTool() {
 	a.toolSig.Set(a.tool)
 	a.navSelSig.Set(a.navSel)
 	bumpRev(a.toolRev)
-	a.notifyCmd()
-}
-
-func (a *app) notifyCmd() {
-	bumpRev(a.cmdRev)
-	a.syncMenu()
 }
 
 // Pane, tab, and theme setters keep struct fields and reactive signals in sync.
 func (a *app) setInspectorOpen(on bool) {
 	a.inspectorOpen = on
 	a.inspectorOpenSig.Set(on)
-	a.notifyCmd()
 }
 
 func (a *app) toggleInspector() { a.setInspectorOpen(!a.inspectorOpen) }
@@ -730,7 +734,6 @@ func (a *app) setTransfersOpen(on bool) {
 	a.transfersOpen = on
 	a.transfersOpenSig.Set(on)
 	a.listShowsProgress.Store(on && a.transTab == 0)
-	a.notifyCmd()
 }
 
 func (a *app) toggleTransfers() { a.setTransfersOpen(!a.transfersOpen) }
@@ -771,7 +774,7 @@ func (a *app) setConfirmOpen(on bool) {
 func (a *app) setPalOpen(on bool)   { a.pal.open = on; a.palOpenSig.Set(on); bumpRev(a.dlgRev) }
 func (a *app) setAboutOpen(on bool) { a.about.open = on; a.aboutOpenSig.Set(on); bumpRev(a.dlgRev) }
 func (a *app) setKeysOpen(on bool)  { a.keys.open = on; a.keysOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setOpsOpen(on bool)   { a.opsOpen = on; a.opsOpenSig.Set(on); bumpRev(a.opsRev) }
+func (a *app) setOpsOpen(on bool)   { a.opsOpen = on; a.opsOpenSig.Set(on) }
 
 // layout returns the reactive layoutMetrics when mounted, or the last snapshot.
 func (a *app) layout() layoutMetrics {

@@ -598,13 +598,10 @@ func (a *app) dropHintShown() bool {
 	if a.listingRev != nil {
 		a.listingRev.Get()
 	}
-	if a.cmdRev != nil {
-		a.cmdRev.Get()
-	}
 	if a.loading || a.search != "" || a.mg.del.on || a.listErr != "" || len(a.rows) == 0 {
 		return false
 	}
-	if cmd := a.cmd("upload.files"); cmd == nil || !a.enabled(cmd) {
+	if cmd := a.cmd("upload.files"); cmd == nil || !a.cmdOn(cmd) {
 		return false
 	}
 	return a.dropHintRoom() >= dropHintMinRoom

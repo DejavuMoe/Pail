@@ -56,8 +56,7 @@ func (a *app) toolbarCommands() {
 		return a.selectedCount() > 0
 	})
 	hasPaste := ui.NewMemo(func() bool {
-		a.cmdRev.Get()
-		a.scopeSig.Get()
+		a.cmdInputs() // the clipboard is announced as a change of the listing
 		return a.mg.clip.has()
 	})
 	showGroup := ui.NewMemo(func() bool {
@@ -102,13 +101,7 @@ func (a *app) uploadMenu() {
 		if k.compact {
 			text = ""
 		}
-		disabled := func() bool {
-			a.cmdRev.Get()
-			a.scopeSig.Get()
-			a.navRev.Get()
-			a.deletedModeSig.Get()
-			return !a.enabled(files)
-		}
+		disabled := func() bool { return !a.cmdOn(files) }
 		b := ghostButton(icons.Get(files.Icon), text, files.tooltip(), false).
 			Disabled(disabled).
 			Label(locales.ToolbarUpload())
@@ -128,15 +121,7 @@ func (a *app) cmdButton(id string, label bool) {
 		lang    string
 	}
 	ui.DynamicOn(func() key {
-		vis := true
-		if cmd.Visible != nil {
-			a.cmdRev.Get()
-			a.scopeSig.Get()
-			a.listingRev.Get()
-			a.deletedModeSig.Get()
-			a.selSet.Len()
-			vis = cmd.Visible(a)
-		}
+		vis := cmd.Visible == nil || a.cmdShown(cmd)
 		return key{
 			visible: vis,
 			named:   label && !a.layout().tbCompact,
@@ -162,15 +147,7 @@ func (a *app) commandButton(id string, named bool, from string) ui.Element {
 	if named {
 		text = cmd.text()
 	}
-	disabled := func() bool {
-		a.cmdRev.Get()
-		a.scopeSig.Get()
-		a.listingRev.Get()
-		a.navRev.Get()
-		a.deletedModeSig.Get()
-		a.selSet.Len()
-		return !a.enabled(cmd)
-	}
+	disabled := func() bool { return !a.cmdOn(cmd) }
 	b := ghostButton(icons.Get(cmd.Icon), text, cmd.tooltip(), false).Disabled(disabled)
 	if text == "" {
 		b.Label(cmd.text())
