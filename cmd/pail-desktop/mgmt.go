@@ -34,8 +34,8 @@ type mgmt struct {
 	acl       aclForm
 	vers      versionsForm
 	del       deletedMode
-	clip      *ui.Signal[clipData]   // the in-app clipboard (clipboard.go)
-	ren       *ui.Store[renameState] // the inline rename (rename.go)
+	clip      *ui.Signal[clipData]    // the in-app clipboard (clipboard.go)
+	ren       *formStore[renameState] // the inline rename (rename.go)
 	nb        newBucketForm
 	db        deleteBucketForm
 	eb        emptyBucketForm
@@ -53,7 +53,7 @@ type mgmt struct {
 // asked by one opening is applied only to that one's form.
 type dlgForm[F any] struct {
 	open   *ui.Signal[bool]
-	st     *ui.Store[F]
+	st     *formStore[F]
 	formID uint64
 	est    estCounter // the count of the objects in scope, for the dialogs that show one
 }
@@ -63,7 +63,7 @@ func (d *dlgForm[F]) init() {
 	if d.st == nil {
 		d.open = ui.NewSignal(false)
 		var zero F
-		d.st = ui.NewStore(zero)
+		d.st = newForm(zero)
 	}
 }
 

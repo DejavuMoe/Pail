@@ -34,7 +34,7 @@ type mpTool struct {
 }
 
 type mpState struct {
-	st  *ui.Store[mpTool]
+	st  *formStore[mpTool]
 	sel *ui.Set[string]
 }
 
@@ -61,7 +61,7 @@ func mpColumns() []ui.TableColumn {
 
 func (a *app) mpEnter() {
 	at := mpAt{bucket: a.scopeSig.Peek().Bucket, prefix: strings.TrimSpace(a.scopeSig.Peek().Prefix)}
-	a.tl.mp = mpState{st: ui.NewStore(mpTool{at: at}), sel: ui.NewSet[string]()}
+	a.tl.mp = mpState{st: newForm(mpTool{at: at}), sel: ui.NewSet[string]()}
 }
 
 // mpLoad lists the unfinished uploads again (while the view is mounted: the
@@ -283,7 +283,7 @@ func (a *app) mpView() {
 			case 4:
 				emptyBlock("layers", locales.MultipartNone(), "", 0)
 			default:
-				toolTable(items, func(u core.MultipartUpload) string { return u.UploadID }, mpColumns(), func(u core.MultipartUpload, col int) {
+				toolTable(items.Get, func(u core.MultipartUpload) string { return u.UploadID }, mpColumns(), func(u core.MultipartUpload, col int) {
 					switch col {
 					case 0:
 						mono(tipIfCut(ui.Text(u.Key).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateStart(), u.Key))
@@ -296,7 +296,7 @@ func (a *app) mpView() {
 					case 4:
 						mono(ui.Text(shortID(u.UploadID)).Style(secondaryText, s.SingleLine(true)).Tooltip(u.UploadID))
 					}
-				}).SelectMany(sel).RowLabel(func(u core.MultipartUpload) string { return u.Key }).Label(locales.MultipartTableLabel())
+				}, func(u core.MultipartUpload) string { return u.Key }).SelectMany(sel).Label(locales.MultipartTableLabel())
 			}
 		})
 	})

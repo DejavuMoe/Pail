@@ -110,7 +110,7 @@ type syncState struct {
 	// so the cleanup can advance it.
 	viewGen uint64
 
-	st     *ui.Store[syncTool]
+	st     *formStore[syncTool]
 	f      syncSigs
 	pv     *ui.Signal[*core.SyncPreview]
 	filter *ui.Signal[int] // 0 all, 1 changes, 2 deletes, 3 skipped
@@ -312,7 +312,7 @@ func (a *app) syncEnter() {
 		t.selID = t.jobs[0].ID
 		f = formFromJob(t.jobs[0])
 	}
-	s.st, s.f = ui.NewStore(t), newSyncSigs(f)
+	s.st, s.f = newForm(t), newSyncSigs(f)
 	s.pv, s.filter = ui.NewSignal[*core.SyncPreview](nil), sigOf(0)
 }
 
@@ -330,7 +330,7 @@ func (a *app) syncClearPreview() {
 // is queued: only while that preview, in that store, is still the one on show. A
 // run queued after the user moved on (another draft, or its own preview in the
 // making) leaves the newer one alone.
-func (a *app) syncClearAccepted(st *ui.Store[syncTool], shown *core.SyncPreview) {
+func (a *app) syncClearAccepted(st *formStore[syncTool], shown *core.SyncPreview) {
 	s := &a.tl.sync
 	if s.st != st || s.pv == nil || shown == nil || s.pv.Peek() != shown {
 		return
@@ -620,7 +620,7 @@ func (a *app) runSync(pv core.SyncPreview) { a.runSyncFrom(pv, nil, nil) }
 
 // runSyncFrom starts the plan pv, which was accepted from the preview shown in
 // the tool's store st: once the run is queued only that preview is dropped.
-func (a *app) runSyncFrom(pv core.SyncPreview, st *ui.Store[syncTool], shown *core.SyncPreview) {
+func (a *app) runSyncFrom(pv core.SyncPreview, st *formStore[syncTool], shown *core.SyncPreview) {
 	a.bg(func() func() {
 		gid, err := a.svc.RunSync(pv)
 		return func() {
@@ -752,10 +752,10 @@ func (a *app) syncList() {
 				OnClick(a.syncAskDelete)
 		})
 		toolListScroll(func() {
-			ui.ForStore(st.Field(func(t *syncTool) *[]core.SyncJob { return &t.jobs }), func(j core.SyncJob) string { return j.ID }, func(job *ui.Store[core.SyncJob]) {
-				id := job.Peek().ID
+			keyedRows(func() []core.SyncJob { return st.Get().jobs }, func(j core.SyncJob) string { return j.ID }, func(first core.SyncJob, job func() core.SyncJob) {
+				id := first.ID
 				text := ui.NewMemo(func() syncRowText {
-					j := job.Get()
+					j := job()
 					if chosen.Is(id) {
 						d := s.f.read().job(id) // the list follows the edits
 						d.Name = cmp.Or(d.Name, j.Name)
@@ -1014,7 +1014,7 @@ func (a *app) syncPreviewPane() {
 				emptyBlock("list-filter", locales.SyncNoActionsFilter(), "", 120)
 			default:
 				ui.Column().Style(style.Height(300), style.NoShrink(true)).Children(func() {
-					toolTable(shown, func(act core.SyncAction) string { return act.Op + ":" + act.Path }, syncColumns(), func(act core.SyncAction, col int) {
+					toolTable(shown.Get, func(act core.SyncAction) string { return act.Op + ":" + act.Path }, syncColumns(), func(act core.SyncAction, col int) {
 						switch col {
 						case 0:
 							icon, colTok := "minus", ldTextSubtle
@@ -1034,7 +1034,7 @@ func (a *app) syncPreviewPane() {
 						case 3:
 							secondaryCell(humanBytes(act.Size), act.Size > 0, style.End)
 						}
-					}).Label(locales.SyncActionsLabel())
+					}, nil).Label(locales.SyncActionsLabel())
 				})
 			}
 		})

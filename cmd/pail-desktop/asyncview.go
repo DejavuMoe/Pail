@@ -26,12 +26,15 @@ import (
 // every count it holds, from a watch that runs once MyGo applied it; the counts
 // it holds as its view goes are retired then.
 
-// landed is one answer of a viewAsync: the value or the error of a fetch, and
+// answer is one answer of a viewAsync: the value or the error of a fetch, and
 // which landing it is. Errors travel in the answer rather than failing the
 // Async, so that every answer lands and the view says what went wrong in its
-// own words.
-type landed[T any] struct {
-	val T
+// own words. The value is held as an any: every viewAsync shares one
+// ui.NewAsync[any, answer], instead of a ui.Async and the reactive machinery
+// under it for each kind of key and value (some 20 KB of program each), and
+// viewRead hands it back typed.
+type answer struct {
+	val any
 	err error
 	n   uint64
 }
@@ -39,9 +42,9 @@ type landed[T any] struct {
 // landings numbers the answers of all viewAsyncs: each differs from the last.
 var landings atomic.Uint64
 
-// viewRead is a read a mounted view owns (viewAsync).
+// viewRead is a read a mounted view owns (viewAsync), whose answers are Ts.
 type viewRead[T any] struct {
-	x     *ui.Async[landed[T]]
+	x     *ui.Async[answer]
 	again func()
 }
 
@@ -49,7 +52,8 @@ type viewRead[T any] struct {
 // waits (ui.Loading) until the first lands, and runs again as one lands.
 func (r viewRead[T]) value() (T, error) {
 	l := r.x.Get()
-	return l.val, l.err
+	v, _ := l.val.(T)
+	return v, l.err
 }
 
 // refresh fetches the read's key again (ui.Refresh), counted until the answer
@@ -64,9 +68,18 @@ func (r viewRead[T]) refresh() { r.again() }
 // where ui.NewAsync may be called: in a view, a Show branch, a For row or a
 // Dynamic.
 func viewAsync[K comparable, T any](a *app, limit time.Duration, source func() K, fetch func(ctx context.Context, key K) (T, error)) viewRead[T] {
+	x, again := a.viewAsyncAny(limit, func() any { return source() }, func(ctx context.Context, k any) (any, error) {
+		return fetch(ctx, k.(K))
+	})
+	return viewRead[T]{x: x, again: again}
+}
+
+// viewAsyncAny is viewAsync with its key and value as anys: a key compares
+// (==) as the K it holds does.
+func (a *app) viewAsyncAny(limit time.Duration, source func() any, fetch func(ctx context.Context, key any) (any, error)) (*ui.Async[answer], func()) {
 	var (
 		started bool
-		last    K
+		last    any
 		held    int32 // fetches counted and not yet landed (UI thread)
 	)
 	hold := func() {
@@ -78,7 +91,7 @@ func viewAsync[K comparable, T any](a *app, limit time.Duration, source func() K
 		held = 0
 	}
 	ui.OnCleanup(release)
-	key := func() K {
+	key := func() any {
 		k := source()
 		if !started || k != last {
 			// ui.NewAsync starts a fetch exactly when the key changes (==).
@@ -87,7 +100,7 @@ func viewAsync[K comparable, T any](a *app, limit time.Duration, source func() K
 		}
 		return k
 	}
-	x := ui.NewAsync(key, func(ctx context.Context, k K) (out landed[T], _ error) {
+	x := ui.NewAsync(key, func(ctx context.Context, k any) (out answer, _ error) {
 		ctx, cancel := context.WithTimeout(ctx, limit)
 		defer cancel()
 		defer func() {
@@ -102,8 +115,8 @@ func viewAsync[K comparable, T any](a *app, limit time.Duration, source func() K
 	// Runs on the UI thread after MyGo applied an answer, never before the
 	// first: what was in flight has landed or was dropped for it.
 	ui.Watch(func() uint64 { return x.Get().n }, func(uint64, uint64) { release() })
-	return viewRead[T]{x: x, again: func() {
+	return x, func() {
 		hold()
 		ui.Refresh(x)
-	}}
+	}
 }

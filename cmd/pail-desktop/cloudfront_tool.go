@@ -67,7 +67,7 @@ type cfTool struct {
 // chosen distribution (the table's selection), the dialog and its paths.
 type cfState struct {
 	api   cfAPI
-	st    *ui.Store[cfTool]
+	st    *formStore[cfTool]
 	sel   *ui.Signal[string]
 	open  *ui.Signal[bool]
 	paths *ui.Signal[string]
@@ -137,7 +137,7 @@ func (a *app) cfAvailable() bool { return a.account().Provider == core.ProviderA
 func (a *app) cfEnter() {
 	a.tl.cf = cfState{
 		api: a.tl.cf.api,
-		st:  ui.NewStore(cfTool{acct: a.accountIDSig.Peek()}),
+		st:  newForm(cfTool{acct: a.accountIDSig.Peek()}),
 		sel: sigOf(""), open: sigOf(false), paths: sigOf(""),
 	}
 }
@@ -524,7 +524,7 @@ func (a *app) cfView() {
 			case 3:
 				emptyBlock("cloud", locales.CloudfrontNone(), "", 0)
 			default:
-				toolTable(dists, func(d cloud.Distribution) string { return d.ID }, distColumns(), func(d cloud.Distribution, col int) {
+				toolTable(dists.Get, func(d cloud.Distribution) string { return d.ID }, distColumns(), func(d cloud.Distribution, col int) {
 					switch col {
 					case 0:
 						mono(ui.Text(d.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
@@ -541,7 +541,7 @@ func (a *app) cfView() {
 						}
 						secondaryCell(en, true, style.Start)
 					}
-				}).Select(cf.sel).RowLabel(func(d cloud.Distribution) string { return d.ID }).Label(locales.CloudfrontDistributions())
+				}, func(d cloud.Distribution) string { return d.ID }).Select(cf.sel).Label(locales.CloudfrontDistributions())
 				hairline()
 				a.cfInvalidations(invLoading)
 			}
@@ -645,7 +645,7 @@ func (a *app) cfInvalidations(loading func() bool) {
 			case 3:
 				emptyBlock("history", locales.CloudfrontNoInvs(), "", 0)
 			default:
-				toolTable(shown, func(v cloud.Invalidation) string { return v.ID }, invColumns(), func(v cloud.Invalidation, col int) {
+				toolTable(shown.Get, func(v cloud.Invalidation) string { return v.ID }, invColumns(), func(v cloud.Invalidation, col int) {
 					switch col {
 					case 0:
 						mono(ui.Text(v.ID).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
@@ -654,7 +654,7 @@ func (a *app) cfInvalidations(loading func() bool) {
 					case 2:
 						secondaryCell(formatTime(v.CreateTime), !v.CreateTime.IsZero(), style.Start)
 					}
-				}).Label(locales.CloudfrontInvalidationsLabel())
+				}, nil).Label(locales.CloudfrontInvalidationsLabel())
 			}
 		})
 	})

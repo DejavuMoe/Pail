@@ -147,15 +147,15 @@ func (a *app) aclSource() aclTarget {
 // tab: it is made when the tab is built and ends, with any request on its
 // way, when the tab goes.
 type aclForm struct {
-	st        *ui.Store[aclData]
+	st        *formStore[aclData]
 	cannedSig *ui.Signal[string]
 	read      viewRead[aclAnswer]
 	live      bool
 }
 
-func (f *aclForm) s() *ui.Store[aclData] {
+func (f *aclForm) s() *formStore[aclData] {
 	if f.st == nil {
-		f.st = ui.NewStore(aclData{})
+		f.st = newForm(aclData{})
 	}
 	return f.st
 }
@@ -203,22 +203,22 @@ func (f *aclForm) mount(a *app) {
 			*d = aclData{key: t.key}
 		})
 	})
-	ui.WatchFunc(func() landed[aclAnswer] { return r.x.Get() }, func(l, _ landed[aclAnswer]) {
+	onAnswer(r, func(ans aclAnswer, err error) {
 		cur := ui.Untrack(a.aclSource)
-		if cur.key == "" || (l.err == nil && l.val.target != cur) {
+		if cur.key == "" || (err == nil && ans.target != cur) {
 			return // an answer for an object that is not the one chosen now
 		}
-		if l.err != nil {
+		if err != nil {
 			f.update(func(d *aclData) {
-				d.ready, d.failed, d.unsupp = false, true, core.KindOf(l.err) == core.ErrUnsupported
-				d.err = plainError(l.err, locales.EditAclReadWhat())
+				d.ready, d.failed, d.unsupp = false, true, core.KindOf(err) == core.ErrUnsupported
+				d.err = plainError(err, locales.EditAclReadWhat())
 			})
 			return
 		}
 		f.update(func(d *aclData) {
-			d.ready, d.failed, d.acl, d.canned, d.err, d.unsupp = true, false, l.val.acl, cannedOf(l.val.acl), "", false
+			d.ready, d.failed, d.acl, d.canned, d.err, d.unsupp = true, false, ans.acl, cannedOf(ans.acl), "", false
 		})
-	}, func(x, y landed[aclAnswer]) bool { return x.n == y.n })
+	})
 }
 
 // permissionsTab is the Permissions tab: owner, grants and the canned ACL.
@@ -286,14 +286,13 @@ func (a *app) aclBody(f *aclForm) {
 		ui.Column().Style(s.Gap(8)).Children(func() {
 			sectionTitle(locales.EditAclGrants).Style(s.FontSize(sizeBody))
 			kvRow(locales.EditAclOwner, owner.Get, true, kvCopy{locales.EditAclCopyOwnerId, locales.EditAclOwnerCopied})
-			grants := st.Field(func(d *aclData) *[]core.Grant { return &d.acl.Grants })
-			ui.Show(grants.Select(func(g *[]core.Grant) bool { return len(*g) == 0 }), func() {
+			ui.Show(st.Select(func(d *aclData) bool { return len(d.acl.Grants) == 0 }), func() {
 				mutedText(locales.CommonNone)
 			})
-			ui.ForStore(grants, grantID, func(g *ui.Store[core.Grant]) {
+			keyedRows(func() []core.Grant { return st.Get().acl.Grants }, grantID, func(_ core.Grant, g func() core.Grant) {
 				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Text(func() string { return granteeLabel(g.Get(), owner.Get()) }).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					ui.Text(func() string { return permissionLabel(g.Get().Permission) }).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
+					ui.Text(func() string { return granteeLabel(g(), owner.Get()) }).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+					ui.Text(func() string { return permissionLabel(g().Permission) }).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
 				})
 			})
 		})

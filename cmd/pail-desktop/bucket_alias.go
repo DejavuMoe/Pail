@@ -38,7 +38,7 @@ func (a *app) bucketTip(name string) string {
 // aliasState is the Set alias dialog: aliasOpenSig says whether it shows, and
 // the form is the store.
 type aliasState struct {
-	form *ui.Store[aliasForm]
+	form *formStore[aliasForm]
 }
 
 // aliasForm is one opening of the dialog.
@@ -52,9 +52,9 @@ type aliasForm struct {
 }
 
 // st is the dialog's form store (made on first use).
-func (d *aliasState) st() *ui.Store[aliasForm] {
+func (d *aliasState) st() *formStore[aliasForm] {
 	if d.form == nil {
-		d.form = ui.NewStore(aliasForm{})
+		d.form = newForm(aliasForm{})
 	}
 	return d.form
 }

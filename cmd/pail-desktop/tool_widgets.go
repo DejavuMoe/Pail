@@ -1,6 +1,8 @@
 package main
 
 import (
+	"reflect"
+
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -37,18 +39,74 @@ func themedTable(edges bool, body func()) ui.Element {
 	).Children(body)
 }
 
-// toolTable builds a MyGo 1.0 ui.Table inside Pail's table theme (30px rows,
-// Selection highlight, 12px cells) and returns the *ui.TableElement for
-// chaining .Select, .SelectMany, .Sort, .OnActivate, .CellMenu, etc.
-func toolTable[T any, K comparable, V ui.ListValue[T]](
-	items V,
-	key func(T) K,
-	cols []ui.TableColumn,
-	cell func(item T, col int),
-) *ui.TableElement[T, K] {
-	var tb *ui.TableElement[T, K]
+// toolTable builds a MyGo ui.Table of a tool's rows inside Pail's table theme
+// (30px rows, Selection highlight, 12px cells) and returns the
+// *ui.TableElement for chaining .Select, .SelectMany, .Label, etc. items
+// returns the tool's immutable snapshot of rows, key a row's stable key (the
+// selection's), cell a row's cell, label (when not nil) its name for screen
+// readers.
+//
+// Every tool table is a ui.Table[any, string] of stableRows: one instantiation
+// of the table and its list for all of them, rather than one per row type,
+// which would each add some 150 KB of code and metadata to the program.
+func toolTable[T any](items func() []T, key func(T) string, cols []ui.TableColumn, cell func(item T, col int), label func(T) string) *ui.TableElement[any, string] {
+	rows := stableRows(items, key, func(a, b T) bool { return reflect.DeepEqual(a, b) })
+	tb := anyTable(rows, func(r any) string { return key(*r.(*T)) }, cols, func(r any, col int) { cell(*r.(*T), col) })
+	if label != nil {
+		tb.RowLabel(func(r any) string { return label(*r.(*T)) })
+	}
+	return tb
+}
+
+// stableRows returns the rows of a ui.List or ui.Table of anys over items, a
+// snapshot keyed by key: a row is a *T into the snapshot, the same pointer
+// while its value stays the same (same), so a new snapshot makes again only
+// the rows that changed, as a list of T values would. A snapshot is not changed
+// in place: the same one again gives the same rows. Call the result tracked, as
+// the list does.
+func stableRows[T any](items func() []T, key func(T) string, same func(a, b T) bool) func() []any {
+	var (
+		last    map[string]*T
+		lastSnp []T
+		lastOut []any
+	)
+	return func() []any {
+		snap := items()
+		if len(snap) == len(lastSnp) && (len(snap) == 0 || &snap[0] == &lastSnp[0]) && lastOut != nil {
+			return lastOut
+		}
+		next := make(map[string]*T, len(snap))
+		out := make([]any, len(snap))
+		for i := range snap {
+			k := key(snap[i])
+			p := last[k]
+			if p == nil || !same(*p, snap[i]) {
+				p = &snap[i]
+			}
+			next[k], out[i] = p, p
+		}
+		last, lastSnp, lastOut = next, snap, out
+		return out
+	}
+}
+
+// keyedRows is ui.ForStore over the stableRows of items, keyed by key: a row is
+// made once per key, with its item as it was then (first) and item, which,
+// read tracked, wakes it as its item changes. Every such list shares the one
+// ui.ForStore of anys, rather than a ForStore and the stores of its rows for
+// each type of item, some 40 KB of program each.
+func keyedRows[T any](items func() []T, key func(T) string, row func(first T, item func() T)) {
+	rows := stableRows(items, key, func(a, b T) bool { return reflect.DeepEqual(a, b) })
+	ui.ForStore(rows, func(r any) string { return key(*r.(*T)) }, func(s *ui.Store[any]) {
+		row(*s.Peek().(*T), func() T { return *s.Get().(*T) })
+	})
+}
+
+// anyTable is toolTable's one ui.Table.
+func anyTable(rows func() []any, key func(any) string, cols []ui.TableColumn, cell func(row any, col int)) *ui.TableElement[any, string] {
+	var tb *ui.TableElement[any, string]
 	themedTable(true, func() {
-		tb = ui.Table(items, key, cols, cell).RowHeight(tableRowH)
+		tb = ui.Table(rows, key, cols, cell).RowHeight(tableRowH)
 		tb.Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
 	})
 	return tb
@@ -205,8 +263,16 @@ func toolPane(key string, w float32, children func()) {
 // binds to, the read is how it got there, and a superseded or unmounted read
 // never gets here.
 func onAnswer[T any](r viewRead[T], apply func(T, error)) {
-	ui.Watch(func() uint64 { return r.x.Get().n }, func(uint64, uint64) {
-		l := r.x.Peek()
+	onLanding(r.x, func(v any, err error) {
+		t, _ := v.(T)
+		apply(t, err)
+	})
+}
+
+// onLanding is onAnswer's watch, the same for every kind of answer.
+func onLanding(x *ui.Async[answer], apply func(any, error)) {
+	ui.Watch(func() uint64 { return x.Get().n }, func(uint64, uint64) {
+		l := x.Peek()
 		apply(l.val, l.err)
 	})
 }

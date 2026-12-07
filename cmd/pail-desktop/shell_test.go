@@ -79,8 +79,15 @@ func attachWith(t *testing.T, env *demoEnv, theme string, still bool, probe func
 	ui.TakeTurn(t)
 	a := newApp(env.Svc, options{theme: theme, width: testW, height: testH, demo: true, still: still})
 	t.Cleanup(a.close)
-	t.Cleanup(func() { testLocale.Store("en") })
 	var h *harness
+	// The language is the process's, which the tests that follow share, those
+	// without a harness too: a test that switched it leaves it English.
+	t.Cleanup(func() {
+		testLocale.Store("en")
+		if h != nil && h.tt != nil {
+			h.tt.SetLocale("en")
+		}
+	})
 	a.localeSet = func(tag string) {
 		if tag == "" {
 			tag = "en"
@@ -178,7 +185,7 @@ func (h *harness) clickAtWith(mods ui.Modifiers, p ui.Point) {
 func bareApp(raw ...Entry) *app {
 	a := &app{appNav: newAppNav(), appListing: newAppListing(ui.TableLayout{}), appSelection: newAppSelection()}
 	a.mg.clip = ui.NewSignalFunc(clipData{}, sameClip)
-	a.mg.ren = ui.NewStore(renameState{})
+	a.mg.ren = newForm(renameState{})
 	a.raw = raw
 	return a
 }

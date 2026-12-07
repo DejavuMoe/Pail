@@ -10,7 +10,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/ui"
 )
 
 // bg runs work on a goroutine and applies the function it returns on the UI
@@ -325,7 +324,7 @@ func (a *app) downloadKeys(loc Scope, keys []string, dest string) {
 // delDialog is the confirmation dialog of a delete: what it shows is in st,
 // and gen numbers its openings so that an answer for an earlier one is dropped.
 type delDialog struct {
-	st  *ui.Store[deleteState]
+	st  *formStore[deleteState]
 	gen int
 	// cancel stops a running Estimate when the dialog closes.
 	cancel context.CancelFunc
@@ -449,7 +448,7 @@ func (a *app) confirmDelete() {
 // newFolderDialog is the new folder dialog: what it shows is in st, and gen
 // numbers its openings so that an answer for an earlier one leaves it alone.
 type newFolderDialog struct {
-	st  *ui.Store[folderState]
+	st  *formStore[folderState]
 	gen int
 }
 

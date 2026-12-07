@@ -38,7 +38,7 @@ type mimeTool struct {
 // mimeState is the tool's store and the boxes that are not rows: the new
 // entry and the file name to try.
 type mimeState struct {
-	st       *ui.Store[mimeTool]
+	st       *formStore[mimeTool]
 	addExt   *ui.Signal[string]
 	addType  *ui.Signal[string]
 	testName *ui.Signal[string]
@@ -122,7 +122,7 @@ func (m *mimeTool) loadSaved(saved map[string]string) {
 func (a *app) mimeEnter() {
 	t := mimeTool{}
 	t.loadSaved(a.svc.MIMETypes())
-	a.tl.mime = mimeState{st: ui.NewStore(t), addExt: sigOf(""), addType: sigOf(""), testName: sigOf("")}
+	a.tl.mime = mimeState{st: newForm(t), addExt: sigOf(""), addType: sigOf(""), testName: sigOf("")}
 }
 
 // mimeReload throws the draft away for the saved table.
@@ -243,7 +243,7 @@ func (a *app) mimeView() {
 		ui.Show(empty, func() {
 			emptyBlock("file-type", locales.MimeEmpty(), "", 0)
 		}, func() {
-			toolTable(ids, func(id int) int { return id }, mimeColumns(), func(id, col int) {
+			toolTable(ids.Get, strconv.Itoa, mimeColumns(), func(id, col int) {
 				row, at := st.Peek().rows, st.Peek().index(id)
 				if at < 0 {
 					return
@@ -298,7 +298,7 @@ func (a *app) mimeView() {
 							})
 						})
 				}
-			}).Label(locales.MimeTableLabel())
+			}, nil).Label(locales.MimeTableLabel())
 		})
 		testStrip(locales.MimeTest(), locales.MimeTestHelp(), func() {
 			label := locales.MimeFileName() // said once, shown twice: both follow the language

@@ -20,13 +20,13 @@ import (
 // acctForm is the add/edit account dialog: afOpenSig says whether it shows,
 // and the form itself is the store, one acctState per opening.
 type acctForm struct {
-	form *ui.Store[acctState]
+	form *formStore[acctState]
 }
 
 // st is the dialog's form store (made on first use).
-func (f *acctForm) st() *ui.Store[acctState] {
+func (f *acctForm) st() *formStore[acctState] {
 	if f.form == nil {
-		f.form = ui.NewStore(acctState{})
+		f.form = newForm(acctState{})
 	}
 	return f.form
 }
@@ -592,7 +592,7 @@ func (a *app) accountDialog() {
 // local AWS files (one per opening of the form) and the connection test (one
 // per press of Test connection). Both end when the dialog closes, and a test
 // the form drops is canceled.
-func (a *app) accountReads(st *ui.Store[acctState]) {
+func (a *app) accountReads(st *formStore[acctState]) {
 	if localAWS := a.localAWS; localAWS != nil {
 		id := st.Select(func(f *acctState) int { return f.id })
 		read := viewAsync(a, time.Minute, id.Get, func(ctx context.Context, id int) (*localAnswer, error) {
@@ -633,7 +633,7 @@ func (a *app) accountReads(st *ui.Store[acctState]) {
 	}, func(ans, _ *testAnswer) { a.acctTested(ans) })
 }
 
-func (a *app) accountFields(st *ui.Store[acctState]) {
+func (a *app) accountFields(st *formStore[acctState]) {
 	providerSig := storeSig(st, func(f *acctState) *int { return &f.provider })
 	nameSig := storeSig(st, func(f *acctState) *string { return &f.name })
 	endpointSig := storeSig(st, func(f *acctState) *string { return &f.endpoint })
@@ -895,7 +895,7 @@ func (f acctState) line() acctLine {
 	return lineNone
 }
 
-func (a *app) accountFooter(st *ui.Store[acctState]) {
+func (a *app) accountFooter(st *formStore[acctState]) {
 	line := st.Select(func(f *acctState) acctLine { return f.line() })
 	saveErr := st.Select(func(f *acctState) string { return f.saveErr })
 	testMsg := st.Select(func(f *acctState) string { return f.testMsg })
