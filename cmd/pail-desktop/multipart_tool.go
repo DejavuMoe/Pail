@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,54 +15,38 @@ import (
 )
 
 // Multipart uploads tool: the unfinished uploads under a bucket and prefix,
-// with a multi-select Abort.
+// with a multi-select Abort. The tool's own state is one store; the list is a
+// viewAsync read of the view, asked again by a key that changes (a bucket, a
+// prefix, a reload), so that leaving the tool, switching buckets or the window
+// going to the tray cancels the request and drops its answer.
+
+// mpAt is what the list is asked for: the bucket and the trimmed prefix.
+type mpAt struct{ bucket, prefix string }
+
+// mpTool is what the tool keeps; the selection is the Set beside it.
+type mpTool struct {
+	at     mpAt  // what the list is asked for
+	reload int   // asks the same list again (a refresh, an abort that finished)
+	loc    Scope // what the list shows
+	items  []core.MultipartUpload
+	loaded bool // an answer landed for the bucket asked
+	err    string
+}
 
 type mpState struct {
-	bucket, prefix string
-	loc            Scope // what the list shows
-	items          []core.MultipartUpload
-	loaded         bool
-	loading        bool
-	err            string
-	gen            int
-	sel            *ui.Set[string]
-
-	// Reactive signals for MyGo 1.0 views.
-	rev       *ui.Signal[uint64]
-	bucketSig *ui.Signal[string]
-	prefixSig *ui.Signal[string]
-	itemsSig  *ui.Signal[[]core.MultipartUpload]
+	st  *ui.Store[mpTool]
+	sel *ui.Set[string]
 }
 
-func (m *mpState) selSet() *ui.Set[string] {
-	if m.sel == nil {
-		m.sel = ui.NewSet[string]()
-	}
-	return m.sel
+// mpKey is the whole request of the list; mpAnswer is what comes back.
+type mpKey struct {
+	acct, bucket, prefix string
+	reload               int
 }
 
-func (m *mpState) initSigs() {
-	if m.rev == nil {
-		m.rev = revSig()
-	}
-	if m.sel == nil {
-		m.sel = ui.NewSet[string]()
-	}
-	ensureSig(&m.bucketSig, m.bucket)
-	ensureSig(&m.prefixSig, m.prefix)
-	if m.itemsSig == nil {
-		m.itemsSig = ui.NewSignalFunc(m.items, nil)
-	}
-}
-
-func (m *mpState) track() {
-	if m.rev != nil {
-		m.rev.Get()
-	}
-}
-
-func (m *mpState) bump() {
-	bumpRev(m.rev)
+type mpAnswer struct {
+	loc   Scope
+	items []core.MultipartUpload
 }
 
 func mpColumns() []ui.TableColumn {
@@ -75,73 +60,23 @@ func mpColumns() []ui.TableColumn {
 }
 
 func (a *app) mpEnter() {
-	m := &a.tl.mp
-	*m = mpState{bucket: a.scope.Bucket, prefix: a.scope.Prefix, gen: m.gen + 1}
-	// Fresh signals on enter (zero OwnedWrites if called during toolView mount).
-	m.initSigs()
-	if m.bucket != "" {
-		a.mpLoadStart(false)
-	}
+	at := mpAt{bucket: a.scope.Bucket, prefix: strings.TrimSpace(a.scope.Prefix)}
+	a.tl.mp = mpState{st: ui.NewStore(mpTool{at: at}), sel: ui.NewSet[string]()}
 }
 
-// mpLoad lists the unfinished uploads of the bucket and prefix.
+// mpLoad lists the unfinished uploads again (while the view is mounted: the
+// list is the view's).
 func (a *app) mpLoad() {
-	a.mpLoadStart(true)
+	if st := a.tl.mp.st; st != nil {
+		st.Update(func(t *mpTool) { t.reload++ })
+	}
 }
 
-func (a *app) mpLoadStart(notify bool) {
-	m := &a.tl.mp
-	if m.bucket == "" {
-		return
-	}
-	m.gen++
-	gen := m.gen
-	loc := Scope{AccountID: a.accountID, Bucket: m.bucket, Prefix: strings.TrimSpace(m.prefix)}
-	m.loading, m.err = true, ""
-	if notify {
-		m.bump()
-	}
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(60 * time.Second)
-		defer cancel()
-		items, err := a.svc.MultipartUploads(ctx, loc)
-		return func() {
-			if gen != m.gen || loc.AccountID != a.accountID {
-				return
-			}
-			m.loading = false
-			if err != nil {
-				m.err = humanError(err)
-				m.bump()
-				return
-			}
-			slices.SortStableFunc(items, func(x, y core.MultipartUpload) int {
-				if c := strings.Compare(x.Key, y.Key); c != 0 {
-					return c
-				}
-				return x.Initiated.Compare(y.Initiated)
-			})
-			m.loc, m.items, m.loaded = loc, items, true
-			sel := m.selSet()
-			for _, id := range sel.PeekKeys() { // drop choices that are gone
-				if !slices.ContainsFunc(items, func(u core.MultipartUpload) bool { return u.UploadID == id }) {
-					sel.Delete(id)
-				}
-			}
-			if m.itemsSig != nil {
-				m.itemsSig.Set(items)
-			}
-			m.bump()
-		}
-	})
-}
-
-// mpSelected returns the chosen uploads in table order.
+// selected returns the chosen uploads in table order.
 func (m *mpState) selected() []core.MultipartUpload {
-	sel := m.selSet()
 	var out []core.MultipartUpload
-	for _, u := range m.items {
-		if sel.PeekHas(u.UploadID) {
+	for _, u := range m.st.Peek().items {
+		if m.sel.PeekHas(u.UploadID) {
 			out = append(out, u)
 		}
 	}
@@ -154,7 +89,7 @@ func (a *app) mpAskAbort() {
 	if len(ups) == 0 {
 		return
 	}
-	loc := m.loc
+	loc := m.st.Peek().loc
 	prefix := loc.Prefix
 	if prefix == "" {
 		prefix = locales.MultipartRoot()
@@ -172,7 +107,7 @@ func (a *app) mpAskAbort() {
 						a.toast(locales.MultipartAbortFailed(humanError(err)))
 						return
 					}
-					m.selSet().Clear()
+					m.sel.Clear()
 					a.setTransfersOpen(true)
 					a.setTransTab(0)
 					a.follow(id, a.mpAborted(loc))
@@ -204,7 +139,7 @@ func (a *app) mpAborted(loc Scope) func(Task) {
 		default:
 			a.toast(locales.MultipartAborted(done))
 		}
-		if m := &a.tl.mp; a.tool == "multipart" && m.loc == loc {
+		if m := &a.tl.mp; a.tool == "multipart" && m.st != nil && m.st.Peek().loc == loc {
 			a.mpLoad()
 		}
 	}
@@ -212,8 +147,64 @@ func (a *app) mpAborted(loc Scope) func(Task) {
 
 func (a *app) mpView() {
 	m := &a.tl.mp
-	m.initSigs()
-	sel := m.selSet()
+	st, sel := m.st, m.sel
+
+	at := st.Select(func(t *mpTool) mpAt { return t.at })
+	reload := st.Select(func(t *mpTool) int { return t.reload })
+	read := viewAsync(a, 60*time.Second, func() mpKey {
+		k := at.Get()
+		return mpKey{acct: a.accountIDSig.Get(), bucket: k.bucket, prefix: k.prefix, reload: reload.Get()}
+	}, func(ctx context.Context, k mpKey) (mpAnswer, error) {
+		if k.bucket == "" {
+			return mpAnswer{}, nil
+		}
+		loc := Scope{AccountID: k.acct, Bucket: k.bucket, Prefix: k.prefix}
+		items, err := a.svc.MultipartUploads(ctx, loc)
+		slices.SortStableFunc(items, func(x, y core.MultipartUpload) int {
+			if c := strings.Compare(x.Key, y.Key); c != 0 {
+				return c
+			}
+			return x.Initiated.Compare(y.Initiated)
+		})
+		return mpAnswer{loc: loc, items: items}, err
+	})
+	onAnswer(read, func(ans mpAnswer, err error) {
+		if err != nil {
+			st.Update(func(t *mpTool) { t.loaded, t.err = true, humanError(err) })
+			return
+		}
+		st.Update(func(t *mpTool) {
+			t.loaded, t.err = true, ""
+			t.loc, t.items = ans.loc, ans.items
+		})
+		for _, id := range sel.PeekKeys() { // drop choices that are gone
+			if !slices.ContainsFunc(ans.items, func(u core.MultipartUpload) bool { return u.UploadID == id }) {
+				sel.Delete(id)
+			}
+		}
+	})
+
+	noBucket := st.Select(func(t *mpTool) bool { return t.at.bucket == "" })
+	loaded := st.Select(func(t *mpTool) bool { return t.loaded })
+	loading := func() bool { return !loaded.Get() || fetching(read) }
+	state := st.Select(func(t *mpTool) int {
+		switch {
+		case t.at.bucket == "":
+			return 1
+		case t.err != "":
+			return 2
+		case !t.loaded:
+			return 3
+		case len(t.items) == 0:
+			return 4
+		}
+		return 5
+	})
+	items := st.SelectFunc(func(t *mpTool) []core.MultipartUpload { return t.items }, sameSlice)
+	errText := st.Select(func(t *mpTool) string { return locales.MultipartListFailed(t.err) })
+
+	bucketSig := ui.NewSignal(st.Peek().at.bucket)
+	prefixSig := ui.NewSignal(st.Peek().at.prefix)
 
 	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 		ui.Row().Style(s.Height(48), s.Padding(0, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
@@ -223,30 +214,29 @@ func (a *app) mpView() {
 				for i, b := range bs {
 					names[i] = b.Name
 				}
-				if opts := plainChoices(names, m.bucketSig.Peek()); len(opts) > 0 {
-					selectBox(locales.CommonBucket(), m.bucketSig, opts, 220).OnChange(func() {
-						m.bucket = m.bucketSig.Peek()
-						m.loaded, m.items = false, nil
-						m.itemsSig.Set(nil)
+				if opts := plainChoices(names, bucketSig.Peek()); len(opts) > 0 {
+					selectBox(locales.CommonBucket(), bucketSig, opts, 220).OnChange(func() {
 						sel.Clear()
-						a.mpLoad()
+						st.Update(func(t *mpTool) {
+							t.at.bucket = bucketSig.Peek()
+							t.reload++
+							t.loaded, t.items, t.err = false, nil, ""
+						})
 					})
 				}
 			})
 			ui.Box().Style(s.Width(220), s.NoShrink(true)).Children(func() {
-				in := inputBox(m.prefixSig, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true})
-				in.OnSubmit(func() {
-					m.prefix = m.prefixSig.Peek()
-					a.mpLoad()
-				})
-				in.OnChange(func() {
-					m.prefix = m.prefixSig.Peek()
+				inputBox(prefixSig, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true}).OnSubmit(func() {
+					st.Update(func(t *mpTool) {
+						t.at.prefix = strings.TrimSpace(prefixSig.Peek())
+						t.reload++
+					})
 				})
 			})
 			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
-				Disabled(func() bool { m.track(); return m.bucket == "" || m.loading }).
+				Disabled(func() bool { return noBucket.Get() || loading() }).
 				OnClick(func() { a.mpLoad() })
-			ui.Show(func() bool { m.track(); return m.loading }, func() {
+			ui.Show(func() bool { return !noBucket.Get() && loading() }, func() {
 				ui.Spinner().Style(s.Width(14), s.Height(14))
 			})
 			ui.Spacer()
@@ -261,26 +251,12 @@ func (a *app) mpView() {
 				OnClick(func() { a.mpAskAbort() })
 		})
 		hairline()
-		ui.DynamicOn(func() int {
-			m.track()
-			switch {
-			case m.bucket == "":
-				return 1
-			case m.err != "":
-				return 2
-			case m.loading && !m.loaded:
-				return 3
-			case len(m.items) == 0:
-				return 4
-			default:
-				return 5
-			}
-		}, func(state int) {
+		ui.DynamicOn(state.Get, func(state int) {
 			switch state {
 			case 1:
 				emptyBlock("layers", locales.MultipartChoose(), "", 0)
 			case 2:
-				errorBanner(nil, func() string { m.track(); return locales.MultipartListFailed(m.err) }, false, a.mpLoad)
+				errorBanner(nil, errText.Get, false, a.mpLoad)
 			case 3:
 				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
 					ui.Spinner().Style(s.Width(22), s.Height(22))
@@ -289,7 +265,7 @@ func (a *app) mpView() {
 			case 4:
 				emptyBlock("layers", locales.MultipartNone(), "", 0)
 			default:
-				toolTable(m.itemsSig, func(u core.MultipartUpload) string { return u.UploadID }, mpColumns(), func(u core.MultipartUpload, col int) {
+				toolTable(items, func(u core.MultipartUpload) string { return u.UploadID }, mpColumns(), func(u core.MultipartUpload, col int) {
 					switch col {
 					case 0:
 						mono(tipIfCut(ui.Text(u.Key).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateStart(), u.Key))

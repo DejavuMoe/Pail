@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,15 @@ import (
 // Sync jobs tool: saved jobs on the left, the chosen job's editor on the
 // right, and below it the preview of what a run would do. Run executes
 // exactly the previewed plan; editing the job clears the preview.
+//
+// What the tool keeps is one store (the jobs, which one is chosen, the bucket
+// names asked for, the preview's request) and the boxes of the form, which are
+// the form's one source. The bucket names and the preview are reads of the
+// mounted view (viewAsync): leaving the tool, choosing another job or the window
+// going to the tray cancels them, and a late answer is dropped. A run that was
+// accepted is app work: it goes on in the tray.
 
+// syncForm is the form's text as a value; syncSigs holds it as the boxes do.
 type syncForm struct {
 	name, dir, acct, bucket, prefix string
 	up                              int // segmented: 0 upload, 1 download
@@ -28,97 +37,100 @@ type syncForm struct {
 	noRules                         bool
 }
 
-type syncState struct {
-	gen      int
+type syncSigs struct {
+	name, dir, acct, bucket, prefix, mode, compare, excludes *ui.Signal[string]
+	up                                                       *ui.Signal[int]
+	noRules                                                  *ui.Signal[bool]
+}
+
+func newSyncSigs(f syncForm) syncSigs {
+	return syncSigs{
+		name: sigOf(f.name), dir: sigOf(f.dir), acct: sigOf(f.acct), bucket: sigOf(f.bucket), prefix: sigOf(f.prefix),
+		mode: sigOf(f.mode), compare: sigOf(f.compare), excludes: sigOf(f.excludes), up: sigOf(f.up), noRules: sigOf(f.noRules),
+	}
+}
+
+// set fills the boxes with f (a handler's write).
+func (g syncSigs) set(f syncForm) {
+	g.name.Set(f.name)
+	g.dir.Set(f.dir)
+	g.acct.Set(f.acct)
+	g.bucket.Set(f.bucket)
+	g.prefix.Set(f.prefix)
+	g.mode.Set(f.mode)
+	g.compare.Set(f.compare)
+	g.excludes.Set(f.excludes)
+	g.up.Set(f.up)
+	g.noRules.Set(f.noRules)
+}
+
+// form is what the boxes say, untracked; read is the same, tracked.
+func (g syncSigs) form() syncForm {
+	return syncForm{name: g.name.Peek(), dir: g.dir.Peek(), acct: g.acct.Peek(), bucket: g.bucket.Peek(), prefix: g.prefix.Peek(),
+		up: g.up.Peek(), mode: g.mode.Peek(), compare: g.compare.Peek(), excludes: g.excludes.Peek(), noRules: g.noRules.Peek()}
+}
+
+func (g syncSigs) read() syncForm {
+	return syncForm{name: g.name.Get(), dir: g.dir.Get(), acct: g.acct.Get(), bucket: g.bucket.Get(), prefix: g.prefix.Get(),
+		up: g.up.Get(), mode: g.mode.Get(), compare: g.compare.Get(), excludes: g.excludes.Get(), noRules: g.noRules.Get()}
+}
+
+// syncTool is what the tool keeps.
+type syncTool struct {
+	form     uint64 // which form is being edited: it changes as another job, a new draft or a new session takes the boxes
+	pick     uint64 // the folder choice asked for last
 	jobs     []core.SyncJob
-	sel      int // index of the chosen saved job, -1 for the new draft
+	selID    string // the chosen saved job; "" for none or for the new draft
 	hasDraft bool
-	f        syncForm
-	err      string
+	base     string // signature of a new draft as created, to tell whether it was edited
 	saving   bool
+	err      string
 
 	buckets map[string][]string // account id -> bucket names
-	bLoad   map[string]bool
-	bErr    map[string]string // account id -> why its buckets could not be listed (not cached as an empty list)
+	bErr    map[string]string   // account id -> why its buckets could not be listed (not cached as an empty list)
+	bRetry  int                 // asks for the names again
 
-	pv       *core.SyncPreview
-	pvSig    string
-	pvBusy   bool
-	pvErr    string
-	pvGen    int
-	pvCancel context.CancelFunc
-	filter   int // 0 all, 1 changes, 2 deletes, 3 skipped
-	shown    []core.SyncAction
-	shownPV  *core.SyncPreview
-	shownF   int
-	base     string // signature of a new draft as created, to tell whether it was edited
-	dsc      struct {
+	pvReq  syncPvKey // the preview asked for; n == 0 for none
+	pvFor  string    // signature of the job the preview shown is of
+	pvBusy bool
+	pvErr  string
+}
+
+// syncState is the tool's store, the boxes of its form and the preview, and the
+// state of the discard dialog, whose open flag the shell reads until the plain
+// flags go.
+type syncState struct {
+	dsc struct {
 		open bool
-		name string
 		then func()
 	}
+	discName *ui.Signal[string]
 
-	// Reactive signals for MyGo 1.0 views.
-	rev         *ui.Signal[uint64]
-	nameSig     *ui.Signal[string]
-	dirSig      *ui.Signal[string]
-	acctSig     *ui.Signal[string]
-	bucketSig   *ui.Signal[string]
-	prefixSig   *ui.Signal[string]
-	upSig       *ui.Signal[int]
-	modeSig     *ui.Signal[string]
-	compareSig  *ui.Signal[string]
-	excludesSig *ui.Signal[string]
-	filterSig   *ui.Signal[int]
-	shownSig    *ui.Signal[[]core.SyncAction]
+	st     *ui.Store[syncTool]
+	f      syncSigs
+	pv     *ui.Signal[*core.SyncPreview]
+	filter *ui.Signal[int] // 0 all, 1 changes, 2 deletes, 3 skipped
 }
 
-func (s *syncState) initSigs() {
-	if s.rev == nil {
-		s.rev = revSig()
+// The whole requests of the tool's reads, and their answers.
+type (
+	syncBKey struct {
+		acct  string // "" when nothing needs asking
+		retry int
 	}
-	ensureSig(&s.nameSig, s.f.name)
-	ensureSig(&s.dirSig, s.f.dir)
-	ensureSig(&s.acctSig, s.f.acct)
-	ensureSig(&s.bucketSig, s.f.bucket)
-	ensureSig(&s.prefixSig, s.f.prefix)
-	ensureSig(&s.upSig, s.f.up)
-	ensureSig(&s.modeSig, s.f.mode)
-	ensureSig(&s.compareSig, s.f.compare)
-	ensureSig(&s.excludesSig, s.f.excludes)
-	ensureSig(&s.filterSig, s.filter)
-	if s.shownSig == nil {
-		s.shownSig = ui.NewSignalFunc(s.shown, nil)
+	syncBAnswer struct {
+		acct  string
+		names []string
 	}
-}
-
-func (s *syncState) syncSigs() {
-	setSig(&s.nameSig, s.f.name)
-	setSig(&s.dirSig, s.f.dir)
-	setSig(&s.acctSig, s.f.acct)
-	setSig(&s.bucketSig, s.f.bucket)
-	setSig(&s.prefixSig, s.f.prefix)
-	setSig(&s.upSig, s.f.up)
-	setSig(&s.modeSig, s.f.mode)
-	setSig(&s.compareSig, s.f.compare)
-	setSig(&s.excludesSig, s.f.excludes)
-	setSig(&s.filterSig, s.filter)
-	if s.shownSig == nil {
-		s.shownSig = ui.NewSignalFunc(s.shown, nil)
-	} else {
-		s.shownSig.Set(s.shown)
+	syncPvKey struct {
+		n   int    // which request; 0 for none
+		job string // the job to preview, as jobSig
 	}
-}
-
-func (s *syncState) track() {
-	if s.rev != nil {
-		s.rev.Get()
+	syncPvAnswer struct {
+		job string
+		pv  *core.SyncPreview
 	}
-}
-
-func (s *syncState) bump() {
-	bumpRev(s.rev)
-}
+)
 
 func syncModeChoices() []choice {
 	return []choice{
@@ -190,7 +202,7 @@ func formFromJob(j core.SyncJob) syncForm {
 	return f
 }
 
-func (f *syncForm) job(id string) core.SyncJob {
+func (f syncForm) job(id string) core.SyncJob {
 	j := core.SyncJob{ID: id, Name: strings.TrimSpace(f.name), LocalDir: strings.TrimSpace(f.dir),
 		Remote:    Scope{AccountID: f.acct, Bucket: strings.TrimSpace(f.bucket), Prefix: strings.TrimSpace(f.prefix)},
 		Direction: "upload", Mode: f.mode, Compare: f.compare, NoRules: f.noRules}
@@ -210,25 +222,49 @@ func jobSig(j core.SyncJob) string {
 	return string(b)
 }
 
-func (s *syncState) jobID() string {
-	if s.sel >= 0 && s.sel < len(s.jobs) {
-		return s.jobs[s.sel].ID
+// at is where the chosen saved job is in the list, -1 for none.
+func (t syncTool) at() int {
+	if t.selID == "" {
+		return -1
 	}
-	return ""
+	return slices.IndexFunc(t.jobs, func(j core.SyncJob) bool { return j.ID == t.selID })
 }
 
-func (s *syncState) draftJob() core.SyncJob { return s.f.job(s.jobID()) }
+// nothing reports that there is no job, saved or new, chosen.
+func (t syncTool) nothing() bool { return t.at() < 0 && !t.hasDraft }
 
 // edited reports unsaved edits: a saved job that differs from its saved form,
 // or a new draft the user has changed.
-func (s *syncState) edited() bool {
-	switch {
-	case s.sel >= 0 && s.sel < len(s.jobs):
-		return jobSig(s.draftJob()) != jobSig(s.jobs[s.sel])
-	case s.hasDraft:
-		return jobSig(s.draftJob()) != s.base
+func (t syncTool) edited(f syncForm) bool {
+	switch i := t.at(); {
+	case i >= 0:
+		return jobSig(f.job(t.selID)) != jobSig(t.jobs[i])
+	case t.hasDraft:
+		return jobSig(f.job("")) != t.base
 	}
 	return false
+}
+
+// dirty is what Save asks: a saved job that differs from its saved form, or a
+// new draft.
+func (t syncTool) dirty(f syncForm) bool {
+	if i := t.at(); i >= 0 {
+		return jobSig(f.job(t.selID)) != jobSig(t.jobs[i])
+	}
+	return t.hasDraft
+}
+
+// edited reports unsaved edits of the form on screen (or left behind).
+func (s *syncState) edited() bool {
+	return s.st != nil && s.st.Peek().edited(s.f.form())
+}
+
+// discardName is the signal the discard dialog's title follows.
+func (s *syncState) discardName() *ui.Signal[string] {
+	if s.discName == nil {
+		s.discName = sigOf("")
+	}
+	return s.discName
 }
 
 // syncGuard runs then at once, or after the user decided what happens to
@@ -239,19 +275,14 @@ func (a *app) syncGuard(then func()) {
 		then()
 		return
 	}
-	name := strings.TrimSpace(s.f.name)
-	if name == "" && s.sel >= 0 && s.sel < len(s.jobs) {
-		name = s.jobs[s.sel].Name
+	t, f := s.st.Peek(), s.f.form()
+	name := strings.TrimSpace(f.name)
+	if i := t.at(); name == "" && i >= 0 {
+		name = t.jobs[i].Name
 	}
-	s.dsc.open, s.dsc.name, s.dsc.then = true, cmp.Or(name, locales.SyncNewJob()), then
-	a.notifyDlg()
-}
-
-func (s *syncState) dirty() bool {
-	if s.sel < 0 {
-		return s.hasDraft
-	}
-	return jobSig(s.draftJob()) != jobSig(s.jobs[s.sel])
+	s.discardName().Set(cmp.Or(name, locales.SyncNewJob()))
+	s.dsc.then = then
+	a.syncDiscOpenSig.Set(true)
 }
 
 // remoteText is "s3://bucket/prefix".
@@ -259,169 +290,134 @@ func remoteText(r Scope) string { return "s3://" + r.Bucket + "/" + r.Prefix }
 
 // ---- model ------------------------------------------------------------------------------------
 
+// syncEnter makes the state of a session of the tool, or keeps the one whose
+// edits are unsaved: leaving the tool by the sidebar, the palette or another
+// account does not throw them away.
 func (a *app) syncEnter() {
 	s := &a.tl.sync
 	if s.edited() {
-		// Unsaved edits wait where the user left them: leaving the tool by the
-		// sidebar, the palette or another account does not throw them away.
-		s.initSigs()
 		return
 	}
-	if s.pvCancel != nil {
-		s.pvCancel()
+	t := syncTool{hasDraft: false, buckets: map[string][]string{}, bErr: map[string]string{}}
+	if s.st != nil {
+		t.form = s.st.Peek().form + 1
 	}
-	*s = syncState{sel: -1, buckets: map[string][]string{}, bLoad: map[string]bool{}, bErr: map[string]string{}, pvGen: s.pvGen + 1, gen: s.gen + 1}
-	s.jobs = a.svc.SyncJobs()
-	if len(s.jobs) > 0 {
-		s.sel = 0
-		s.f = formFromJob(s.jobs[0])
+	t.jobs = a.svc.SyncJobs()
+	f := syncForm{}
+	if len(t.jobs) > 0 {
+		t.selID = t.jobs[0].ID
+		f = formFromJob(t.jobs[0])
 	}
-	// Create fresh signals on enter (no writes to existing signals -> zero OwnedWrites).
-	s.initSigs()
-	if s.sel >= 0 {
-		a.syncEnsureBuckets(s.f.acct)
-	}
+	s.st, s.f = ui.NewStore(t), newSyncSigs(f)
+	s.pv, s.filter = ui.NewSignal[*core.SyncPreview](nil), sigOf(0)
 }
 
+// syncClearPreview drops the preview and cancels the one being made.
 func (a *app) syncClearPreview() {
 	s := &a.tl.sync
-	if s.pvCancel != nil {
-		s.pvCancel()
-		s.pvCancel = nil
+	if s.st == nil {
+		return // the tool was never opened: no preview to drop
 	}
-	s.pvGen++
-	s.pv, s.pvBusy, s.pvErr, s.shown, s.shownPV = nil, false, "", nil, nil
-	if s.shownSig != nil {
-		s.shownSig.Set(nil)
-	}
-	s.bump()
+	s.st.Update(func(t *syncTool) { t.clearPreview() })
+	s.pv.Set(nil)
 }
 
-func (a *app) syncSelect(i int) {
+func (t *syncTool) clearPreview() {
+	t.pvReq, t.pvFor, t.pvBusy, t.pvErr = syncPvKey{}, "", false, ""
+}
+
+func (a *app) syncSelect(id string) {
 	s := &a.tl.sync
-	if i < 0 || i >= len(s.jobs) {
+	t := s.st.Peek()
+	i := slices.IndexFunc(t.jobs, func(j core.SyncJob) bool { return j.ID == id })
+	if i < 0 {
 		return
 	}
-	s.sel, s.hasDraft, s.err = i, false, ""
-	s.gen++
-	s.saving = false
-	s.f = formFromJob(s.jobs[i])
-	a.syncClearPreview()
-	s.syncSigs()
-	a.syncEnsureBuckets(s.f.acct)
-	s.bump()
+	f := formFromJob(t.jobs[i])
+	s.st.Update(func(t *syncTool) {
+		t.selID, t.hasDraft, t.err, t.saving = id, false, "", false
+		t.form++
+		t.clearPreview()
+	})
+	s.f.set(f)
+	s.pv.Set(nil)
 }
 
 func (a *app) syncNew() {
 	s := &a.tl.sync
-	s.sel, s.hasDraft, s.err = -1, true, ""
-	s.gen++
-	s.saving = false
-	s.f = newSyncForm(a.accountID, a.scope.Bucket)
-	s.base = jobSig(s.draftJob())
-	a.syncClearPreview()
-	s.syncSigs()
-	a.syncEnsureBuckets(s.f.acct)
-	s.bump()
+	f := newSyncForm(a.accountID, a.scope.Bucket)
+	s.st.Update(func(t *syncTool) {
+		t.selID, t.hasDraft, t.err, t.saving = "", true, "", false
+		t.form++
+		t.base = jobSig(f.job(""))
+		t.clearPreview()
+	})
+	s.f.set(f)
+	s.pv.Set(nil)
 }
 
 // syncOnFormEdit clears any stale preview after a form field changes.
 func (a *app) syncOnFormEdit() {
 	s := &a.tl.sync
-	if s.pv != nil && s.pvSig != jobSig(s.draftJob()) {
+	t := s.st.Peek()
+	if t.pvBusy || (s.pv.Peek() != nil && t.pvFor != jobSig(s.f.form().job(t.selID))) {
 		a.syncClearPreview()
-		return
 	}
-	s.bump()
 }
 
-// syncEnsureBuckets loads the bucket names of the form's account once.
-func (a *app) syncEnsureBuckets(acct string) {
-	s := &a.tl.sync
-	if acct == "" || s.buckets == nil {
-		return
-	}
-	if _, ok := s.buckets[acct]; ok || s.bLoad[acct] || s.bErr[acct] != "" {
-		return
-	}
-	if acct == a.accountID && len(a.buckets) > 0 {
-		for _, b := range a.buckets {
-			s.buckets[acct] = append(s.buckets[acct], b.Name)
-		}
-		return
-	}
-	s.bLoad[acct] = true
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(30 * time.Second)
-		defer cancel()
-		bs, err := a.svc.Buckets(ctx, acct)
-		return func() {
-			delete(s.bLoad, acct)
-			if err != nil {
-				// Not remembered as "no buckets": the form says why and Retry asks again.
-				s.bErr[acct] = humanError(err)
-				s.bump()
-				return
-			}
-			names := []string{}
-			for _, b := range bs {
-				names = append(names, b.Name)
-			}
-			s.buckets[acct] = names
-			s.bump()
-		}
+// syncRetryBuckets asks again for the bucket names of the form's account.
+func (a *app) syncRetryBuckets() {
+	a.tl.sync.st.Update(func(t *syncTool) {
+		delete(t.bErr, a.tl.sync.f.acct.Peek())
+		t.bRetry++
 	})
 }
 
 func (a *app) syncSave(then ...func()) {
 	s := &a.tl.sync
-	if s.saving || (s.sel < 0 && !s.hasDraft) {
+	st := s.st
+	t := st.Peek()
+	if t.saving || t.nothing() {
 		return
 	}
-	job := s.draftJob()
-	gen, form := s.gen, s.f
-	s.saving, s.err = true, ""
-	s.bump()
+	form := s.f.form()
+	job := form.job(t.selID)
+	id := t.form
+	st.Update(func(t *syncTool) { t.saving, t.err = true, "" })
 	a.bg(func() func() {
 		saved, err := a.svc.SaveSyncJob(job)
 		return func() {
-			current := s.gen == gen
+			now := st.Peek()
+			current := now.form == id
 			if current {
-				s.saving = false
+				st.Update(func(t *syncTool) { t.saving = false })
 			}
 			if err != nil {
 				if current {
-					s.err = humanError(err)
-					s.bump()
+					st.Update(func(t *syncTool) { t.err = humanError(err) })
 				} else {
 					a.toast(humanError(err))
 				}
 				return
 			}
-			id := s.jobID()
+			sel := now.selID
 			if current {
-				id = saved.ID
+				sel = saved.ID
 			}
-			s.jobs = a.svc.SyncJobs()
-			s.sel = -1
-			for i, j := range s.jobs {
-				if j.ID == id {
-					s.sel = i
-				}
+			jobs := a.svc.SyncJobs()
+			if !slices.ContainsFunc(jobs, func(j core.SyncJob) bool { return j.ID == sel }) {
+				sel = ""
 			}
 			a.toast(locales.SyncSaved())
 			if !current {
-				s.bump()
+				st.Update(func(t *syncTool) { t.jobs, t.selID = jobs, sel })
 				return
 			}
-			s.hasDraft = false
-			if s.f != form {
-				s.bump()
+			st.Update(func(t *syncTool) { t.jobs, t.selID, t.hasDraft = jobs, sel, false })
+			if s.f.form() != form {
 				return // later edits still belong to this saved job
 			}
-			s.f = formFromJob(saved)
-			s.syncSigs()
-			s.bump()
+			s.f.set(formFromJob(saved))
 			for _, f := range then {
 				if f != nil {
 					f()
@@ -433,51 +429,48 @@ func (a *app) syncSave(then ...func()) {
 
 func (a *app) syncAskDelete() {
 	s := &a.tl.sync
-	if s.sel < 0 {
-		if s.hasDraft {
-			s.hasDraft = false
+	st := s.st
+	t := st.Peek()
+	i := t.at()
+	if i < 0 {
+		if t.hasDraft {
+			st.Update(func(t *syncTool) { t.hasDraft = false })
 			a.syncClearPreview()
-			if len(s.jobs) > 0 {
-				a.syncSelect(0)
-			} else {
-				s.bump()
+			if len(t.jobs) > 0 {
+				a.syncSelect(t.jobs[0].ID)
 			}
 		}
 		return
 	}
-	j := s.jobs[s.sel]
-	name := j.Name
+	j := t.jobs[i]
 	a.confirm = confirmState{
 		open: true, title: locales.SyncDeleteTitle(),
-		rows:    []KV{{locales.SyncRowJob(), name}, {locales.SyncRowLocal(), j.LocalDir}, {locales.SyncRowRemote(), remoteText(j.Remote)}},
+		rows:    []KV{{locales.SyncRowJob(), j.Name}, {locales.SyncRowLocal(), j.LocalDir}, {locales.SyncRowRemote(), remoteText(j.Remote)}},
 		message: locales.SyncDeleteNote(),
 		action:  locales.SyncDeleteAction(), danger: true,
 		run: func() {
-			gen := s.gen
+			id := st.Peek().form
 			a.bg(func() func() {
 				err := a.svc.DeleteSyncJob(j.ID)
 				return func() {
-					if gen != s.gen {
-						// The tool was left or another job chosen meanwhile: only the
-						// list of jobs is brought up to date, not what is on screen.
+					if st.Peek().form != id {
+						// Another job was chosen meanwhile: only the list of jobs is
+						// brought up to date, not what is on screen.
 						if err == nil {
-							s.jobs = a.svc.SyncJobs()
-							s.bump()
+							jobs := a.svc.SyncJobs()
+							st.Update(func(t *syncTool) { t.jobs = jobs })
 						}
 						return
 					}
 					if err != nil {
-						s.err = humanError(err)
-						s.bump()
+						st.Update(func(t *syncTool) { t.err = humanError(err) })
 						return
 					}
-					s.jobs = a.svc.SyncJobs()
-					s.sel, s.hasDraft = -1, false
+					jobs := a.svc.SyncJobs()
+					st.Update(func(t *syncTool) { t.jobs, t.selID, t.hasDraft = jobs, "", false })
 					a.syncClearPreview()
-					if len(s.jobs) > 0 {
-						a.syncSelect(0)
-					} else {
-						s.bump()
+					if len(jobs) > 0 {
+						a.syncSelect(jobs[0].ID)
 					}
 				}
 			})
@@ -486,18 +479,29 @@ func (a *app) syncAskDelete() {
 	a.setConfirmOpen(true)
 }
 
+// syncChoose lets the user pick the local folder. The pick is told which form
+// asked and which pick it is: the answer of one that was superseded by another
+// pick, or that comes after the form was left, changed to another job or made
+// anew, is dropped.
 func (a *app) syncChoose() {
+	s := &a.tl.sync
+	st := s.st
+	var form, pick uint64
+	st.Update(func(t *syncTool) { t.pick++; form, pick = t.form, t.pick })
 	go func() {
 		ds := a.pick(true)
 		if len(ds) == 0 {
 			return
 		}
 		a.post(func() {
-			s := &a.tl.sync
-			s.f.dir = ds[0]
-			if s.dirSig != nil {
-				s.dirSig.Set(ds[0])
+			now := a.tl.sync
+			if now.st != st {
+				return
 			}
+			if t := st.Peek(); t.form != form || t.pick != pick {
+				return
+			}
+			now.f.dir.Set(ds[0])
 			a.syncOnFormEdit()
 		})
 	}()
@@ -505,68 +509,47 @@ func (a *app) syncChoose() {
 
 func (a *app) syncPreview() {
 	s := &a.tl.sync
-	if s.pvBusy || (s.sel < 0 && !s.hasDraft) {
+	t := s.st.Peek()
+	if t.pvBusy || t.nothing() {
 		return
 	}
-	job := s.draftJob()
-	a.syncClearPreview()
+	job := s.f.form().job(t.selID)
 	if job.LocalDir == "" || job.Remote.Bucket == "" {
-		s.pvErr = locales.SyncChooseFirst()
-		s.bump()
+		s.st.Update(func(t *syncTool) { t.clearPreview(); t.pvErr = locales.SyncChooseFirst() })
+		s.pv.Set(nil)
 		return
 	}
-	gen, sig := s.pvGen, jobSig(job)
-	ctx, cancel := a.timeout(10 * time.Minute)
-	s.pvCancel, s.pvBusy = cancel, true
-	s.bump()
-	a.bg(func() func() {
-		defer cancel()
-		pv, err := a.svc.PreviewSync(ctx, job)
-		return func() {
-			if gen != s.pvGen {
-				return
-			}
-			s.pvBusy = false
-			if err != nil {
-				s.pvErr = humanError(err)
-				s.bump()
-				return
-			}
-			s.pv, s.pvSig, s.filter = &pv, sig, 0
-			if s.filterSig != nil {
-				s.filterSig.Set(0)
-			}
-			s.rebuildShown()
-			s.bump()
-		}
+	sig := jobSig(job)
+	s.st.Update(func(t *syncTool) {
+		t.clearPreview()
+		t.pvReq, t.pvBusy = syncPvKey{n: t.pvReq.n + 1, job: sig}, true
 	})
+	s.pv.Set(nil)
 }
 
-// rebuildShown filters the previewed actions for the table.
-func (s *syncState) rebuildShown() {
-	s.shown = s.shown[:0]
-	if s.pv != nil {
-		for _, act := range s.pv.Actions {
-			ok := false
-			switch s.filter {
-			case 0:
-				ok = true
-			case 1:
-				ok = act.Op == "upload" || act.Op == "download"
-			case 2:
-				ok = act.Op == "delete"
-			case 3:
-				ok = act.Op == "skip"
-			}
-			if ok {
-				s.shown = append(s.shown, act)
-			}
+// shownActions is the previewed actions the filter lets through.
+func shownActions(pv *core.SyncPreview, filter int) []core.SyncAction {
+	if pv == nil {
+		return nil
+	}
+	var out []core.SyncAction
+	for _, act := range pv.Actions {
+		ok := false
+		switch filter {
+		case 0:
+			ok = true
+		case 1:
+			ok = act.Op == "upload" || act.Op == "download"
+		case 2:
+			ok = act.Op == "delete"
+		case 3:
+			ok = act.Op == "skip"
+		}
+		if ok {
+			out = append(out, act)
 		}
 	}
-	s.shownPV, s.shownF = s.pv, s.filter
-	if s.shownSig != nil {
-		s.shownSig.Set(s.shown)
-	}
+	return out
 }
 
 // trashName is where local deletes of a sync go.
@@ -582,10 +565,11 @@ func trashName() string {
 // files asks once more, with the deletes in Danger.
 func (a *app) syncAskRun() {
 	s := &a.tl.sync
-	if s.pv == nil {
+	p := s.pv.Peek()
+	if p == nil {
 		return
 	}
-	pv := *s.pv
+	pv := *p
 	if pv.Uploads+pv.Downloads+pv.Deletes == 0 {
 		a.toast(locales.SyncNothingToDo())
 		return
@@ -640,24 +624,100 @@ func (a *app) runSync(pv core.SyncPreview) {
 
 func (a *app) syncView() {
 	s := &a.tl.sync
-	s.initSigs()
-	emptyMemo := ui.NewMemo(func() bool {
-		s.track()
-		return len(s.jobs) == 0 && !s.hasDraft
+	st := s.st
+
+	// The bucket names of the form's account, asked for while the view is
+	// mounted and the form needs them.
+	names := func(t *syncTool, acct string) []string {
+		if acct == a.accountIDSig.Get() {
+			if bs := a.bucketsSig.Get(); len(bs) > 0 {
+				out := make([]string, len(bs))
+				for i, b := range bs {
+					out[i] = b.Name
+				}
+				return out
+			}
+		}
+		return t.buckets[acct]
+	}
+	bread := viewAsync(a, 30*time.Second, func() syncBKey {
+		acct := s.f.acct.Get()
+		t := st.Get()
+		if acct == "" || t.bErr[acct] != "" || len(names(&t, acct)) > 0 {
+			return syncBKey{retry: t.bRetry}
+		}
+		return syncBKey{acct: acct, retry: t.bRetry}
+	}, func(ctx context.Context, k syncBKey) (syncBAnswer, error) {
+		if k.acct == "" {
+			return syncBAnswer{}, nil
+		}
+		bs, err := a.svc.Buckets(ctx, k.acct)
+		out := syncBAnswer{acct: k.acct, names: []string{}}
+		for _, b := range bs {
+			out.names = append(out.names, b.Name)
+		}
+		return out, err
 	})
-	ui.Show(emptyMemo, func() {
+	onAnswer(bread, func(ans syncBAnswer, err error) {
+		if ans.acct == "" {
+			return
+		}
+		st.Update(func(t *syncTool) {
+			if err != nil {
+				// Not remembered as "no buckets": the form says why and Retry asks again.
+				t.bErr[ans.acct] = humanError(err)
+				return
+			}
+			t.buckets[ans.acct] = ans.names
+		})
+	})
+
+	// The preview of the job as the user asked for it.
+	pvKey := st.Select(func(t *syncTool) syncPvKey { return t.pvReq })
+	pread := viewAsync(a, 10*time.Minute, pvKey.Get, func(ctx context.Context, k syncPvKey) (syncPvAnswer, error) {
+		if k.n == 0 {
+			return syncPvAnswer{}, nil
+		}
+		var job core.SyncJob
+		if err := json.Unmarshal([]byte(k.job), &job); err != nil {
+			return syncPvAnswer{}, err
+		}
+		pv, err := a.svc.PreviewSync(ctx, job)
+		return syncPvAnswer{job: k.job, pv: &pv}, err
+	})
+	onAnswer(pread, func(ans syncPvAnswer, err error) {
+		switch {
+		case err != nil:
+			st.Update(func(t *syncTool) { t.pvBusy, t.pvErr = false, humanError(err) })
+		case ans.pv != nil:
+			st.Update(func(t *syncTool) { t.pvBusy, t.pvFor = false, ans.job })
+			s.filter.Set(0)
+			s.pv.Set(ans.pv)
+		}
+	})
+
+	empty := st.Select(func(t *syncTool) bool { return t.nothing() && len(t.jobs) == 0 })
+	ui.Show(empty, func() {
 		// No list and no editor: one empty state over the whole body.
 		emptyAction("refresh-ccw", locales.SyncEmpty(), locales.SyncEmptySub(), locales.SyncNewJob(), func() { a.syncGuard(a.syncNew) })
 	}, func() {
 		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
 			a.syncList()
-			a.syncEditor()
+			a.syncEditor(names)
 		})
 	})
 }
 
+// syncRowText is what a row of the list says.
+type syncRowText struct{ icon, name, line string }
+
 func (a *app) syncList() {
 	s := &a.tl.sync
+	st := s.st
+	nothing := st.Select(func(t *syncTool) bool { return t.nothing() })
+	selID := st.Select(func(t *syncTool) string { return t.selID })
+	chosen := ui.NewSelector(selID)
+	hasDraft := st.Select(func(t *syncTool) bool { return t.hasDraft })
 	toolPane("sync-pane", 300, func() {
 		paneBar("sync-bar", func() {
 			paneCreate(locales.SyncNew(), locales.SyncNewTip()).OnClick(func() {
@@ -665,75 +725,76 @@ func (a *app) syncList() {
 			})
 			ui.Spacer()
 			paneIcon("trash-2", locales.CommonDelete(), locales.SyncDeleteJobTip(), false).
-				Disabled(func() bool { s.track(); return s.sel < 0 && !s.hasDraft }).
-				OnClick(func() {
-					a.syncAskDelete()
-				})
+				Disabled(nothing).
+				OnClick(a.syncAskDelete)
 		})
 		toolListScroll(func() {
-			ui.Dynamic(func() {
-				s.track()
-				for i := range s.jobs {
-					idx := i
-					j := s.jobs[idx]
-					if idx == s.sel {
-						j = s.draftJob() // the list follows the edits
-						j.Name = cmp.Or(j.Name, s.jobs[idx].Name)
+			ui.ForStore(st.Field(func(t *syncTool) *[]core.SyncJob { return &t.jobs }), func(j core.SyncJob) string { return j.ID }, func(job *ui.Store[core.SyncJob]) {
+				id := job.Peek().ID
+				text := ui.NewMemo(func() syncRowText {
+					j := job.Get()
+					if chosen.Is(id) {
+						d := s.f.read().job(id) // the list follows the edits
+						d.Name = cmp.Or(d.Name, j.Name)
+						j = d
 					}
-					a.syncRow("job:"+strconv.Itoa(idx), idx == s.sel, j, func() {
-						if idx != s.sel {
-							a.syncGuard(func() { a.syncSelect(idx) })
-						}
-					})
-				}
-				if s.hasDraft {
-					j := s.draftJob()
-					a.syncRow("job:new", true, j, func() {})
-				}
+					return jobRowText(j)
+				})
+				a.syncRow("job:"+id, func() bool { return chosen.Is(id) }, text, func() {
+					if st.Peek().selID != id {
+						a.syncGuard(func() { a.syncSelect(id) })
+					}
+				})
+			})
+			ui.Show(hasDraft, func() {
+				text := ui.NewMemo(func() syncRowText { return jobRowText(s.f.read().job("")) })
+				a.syncRow("job:new", func() bool { return true }, text, func() {})
 			})
 		})
 	})
 }
 
-func (a *app) syncRow(key string, on bool, j core.SyncJob, click func()) {
+func jobRowText(j core.SyncJob) syncRowText {
+	r := syncRowText{icon: "arrow-up", name: j.Name}
+	if j.Direction == "download" {
+		r.icon = "arrow-down"
+	}
+	if r.name == "" {
+		r.name = locales.SyncNewJob()
+	}
+	r.line = filepath.Base(j.LocalDir) + " ↔ " + remoteText(j.Remote)
+	if j.LocalDir == "" {
+		r.line = remoteText(j.Remote)
+	}
+	return r
+}
+
+func (a *app) syncRow(key string, on func() bool, text *ui.Memo[syncRowText], click func()) {
+	icon := ui.NewMemo(func() string { return text.Get().icon })
 	row := toolListRow(key, on)
 	row.Children(func() {
-		icon := "arrow-up"
-		if j.Direction == "download" {
-			icon = "arrow-down"
-		}
-		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.DynamicOn(icon.Get, func(name string) {
+			ui.Icon(icons.Get(name)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			name := j.Name
-			if name == "" {
-				name = locales.SyncNewJob()
-			}
-			ui.Text(name).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
-			line := filepath.Base(j.LocalDir) + " ↔ " + remoteText(j.Remote)
-			if j.LocalDir == "" {
-				line = remoteText(j.Remote)
-			}
+			ui.Text(func() string { return text.Get().name }).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			line := func() string { return text.Get().line }
 			tipIfCut(ui.Text(line).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)), line)
 		})
 	})
-	row.OnClick(func() {
-		click()
-	})
+	row.OnClick(click)
 }
 
-func (a *app) syncEditor() {
-	s := &a.tl.sync
-	noSel := ui.NewMemo(func() bool {
-		s.track()
-		return s.sel < 0 && !s.hasDraft
-	})
+func (a *app) syncEditor(names func(*syncTool, string) []string) {
+	st := a.tl.sync.st
+	nothing := st.Select(func(t *syncTool) bool { return t.nothing() })
 	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
-		ui.Show(noSel, func() {
+		ui.Show(nothing, func() {
 			emptyBlock("refresh-ccw", locales.SyncNoneSelected(), "", 0)
 		}, func() {
 			paneScroll(func() {
 				ui.Column().Style(style.MaxWidth(880), style.Padding(20, 24, 24, 24), style.Gap(16)).Children(func() {
-					a.syncFields()
+					a.syncFields(names)
 					a.syncActions()
 					a.syncPreviewPane()
 				})
@@ -742,111 +803,80 @@ func (a *app) syncEditor() {
 	})
 }
 
-func (a *app) syncFields() {
+func (a *app) syncFields(names func(*syncTool, string) []string) {
 	s := &a.tl.sync
+	st, f := s.st, s.f
+	edit := a.syncOnFormEdit
 	ui.Row().Style(style.Gap(12)).Children(func() {
 		cell("sn", func() {
 			formField(locales.CommonName(), "", func() {
-				inputBox(s.nameSig, locales.SyncJobName(), locales.SyncNamePh(), inputOpts{}).OnChange(func() {
-					s.f.name = s.nameSig.Peek()
-					a.syncOnFormEdit()
-				})
+				inputBox(f.name, locales.SyncJobName(), locales.SyncNamePh(), inputOpts{}).OnChange(edit)
 			})
 		})
 		ui.Box().Key("sd").Style(style.NoShrink(true)).Children(func() {
 			formFieldHelp(locales.SyncDirection(), locales.SyncDirectionHelp(), "", func() {
-				segmented(s.upSig, locales.SyncDirection(), locales.SyncUpload(), locales.SyncDownload()).OnChange(func() {
-					s.f.up = s.upSig.Peek()
-					a.syncOnFormEdit()
-				})
+				segmented(f.up, locales.SyncDirection(), locales.SyncUpload(), locales.SyncDownload()).OnChange(edit)
 			})
 		})
 	})
 	formField(locales.SyncLocalFolder(), "", func() {
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				inputBox(s.dirSig, locales.SyncLocalFolder(), locales.SyncFolderPath(), inputOpts{mono: true}).OnChange(func() {
-					s.f.dir = s.dirSig.Peek()
-					a.syncOnFormEdit()
-				})
+				inputBox(f.dir, locales.SyncLocalFolder(), locales.SyncFolderPath(), inputOpts{mono: true}).OnChange(edit)
 			})
-			secondaryButton(locales.CommonChoose(), false).OnClick(func() {
-				a.syncChoose()
-			})
+			secondaryButton(locales.CommonChoose(), false).OnClick(a.syncChoose)
 		})
 	})
 	ui.Row().Style(style.Gap(12)).Children(func() {
 		cell("sa", func() {
 			formField(locales.CommonAccount(), "", func() {
-				ui.Dynamic(func() {
-					accts := a.accountsSig.Get()
-					var opts []choice
-					for _, ac := range accts {
-						opts = append(opts, choice{ac.ID, ac.Name})
+				selectBoxDetailFn(locales.SyncAccountLabel(), f.acct, func() []choiceDetail {
+					var opts []choiceDetail
+					for _, ac := range a.accountsSig.Get() {
+						opts = append(opts, choiceDetail{Value: ac.ID, Label: ac.Name})
 					}
-					selectBox(locales.SyncAccountLabel(), s.acctSig, opts, 0).OnChange(func() {
-						acct := s.acctSig.Peek()
-						s.f.acct = acct
-						s.f.bucket = ""
-						s.bucketSig.Set("")
-						a.syncEnsureBuckets(acct)
-						a.syncOnFormEdit()
-					})
+					return opts
+				}, "", 0).OnChange(func() {
+					f.bucket.Set("")
+					edit()
 				})
 			})
 		})
 		cell("sb", func() {
-			bucketErr := func() string {
-				s.track()
-				acct := s.f.acct
-				if e := s.bErr[acct]; e != "" && len(s.buckets[acct]) == 0 {
+			bucketErr := st.Select(func(t *syncTool) string {
+				acct := f.acct.Get()
+				if e := t.bErr[acct]; e != "" && len(names(t, acct)) == 0 {
 					return locales.SyncBucketsFailed(e)
 				}
 				return ""
-			}
+			})
+			// The box for the bucket is a choice among the names, or a field to
+			// type it in while there are none: a structural choice.
 			type bucketKey struct {
-				acct   string
-				count  int
-				hasErr bool
+				acct, names string
+				hasErr      bool
 			}
-			formField(locales.CommonBucket(), bucketErr, func() {
-				ui.DynamicOn(func() bucketKey {
-					s.track()
-					acct := s.f.acct
-					return bucketKey{
-						acct:   acct,
-						count:  len(s.buckets[acct]),
-						hasErr: s.bErr[acct] != "",
-					}
-				}, func(bk bucketKey) {
-					names := s.buckets[bk.acct]
-					if len(names) == 0 {
-						inputBox(s.bucketSig, locales.SyncBucketLabel(), locales.SyncBucketName(), inputOpts{mono: true}).OnChange(func() {
-							s.f.bucket = s.bucketSig.Peek()
-							a.syncOnFormEdit()
-						})
+			key := ui.NewMemo(func() bucketKey {
+				t := st.Get()
+				acct := f.acct.Get()
+				return bucketKey{acct: acct, names: strings.Join(names(&t, acct), "\x00"), hasErr: t.bErr[acct] != ""}
+			})
+			formField(locales.CommonBucket(), bucketErr.Get, func() {
+				ui.DynamicOn(key.Get, func(bk bucketKey) {
+					if bk.names == "" {
+						inputBox(f.bucket, locales.SyncBucketLabel(), locales.SyncBucketName(), inputOpts{mono: true}).OnChange(edit)
 						if bk.hasErr {
-							ghostButton(icons.Get("rotate-cw"), locales.CommonRetry(), locales.CommonRetry(), false).OnClick(func() {
-								delete(s.bErr, bk.acct)
-								a.syncEnsureBuckets(bk.acct)
-								s.bump()
-							})
+							ghostButton(icons.Get("rotate-cw"), locales.CommonRetry(), locales.CommonRetry(), false).OnClick(a.syncRetryBuckets)
 						}
 						return
 					}
-					selectBox(locales.SyncBucketLabel(), s.bucketSig, plainChoices(names, s.f.bucket), 0).OnChange(func() {
-						s.f.bucket = s.bucketSig.Peek()
-						a.syncOnFormEdit()
-					})
+					selectBox(locales.SyncBucketLabel(), f.bucket, plainChoices(strings.Split(bk.names, "\x00"), f.bucket.Peek()), 0).OnChange(edit)
 				})
 			})
 		})
 		cell("sp", func() {
 			formField(locales.CommonPrefix(), "", func() {
-				inputBox(s.prefixSig, locales.SyncPrefixLabel(), locales.SyncPrefixPh(), inputOpts{mono: true}).OnChange(func() {
-					s.f.prefix = s.prefixSig.Peek()
-					a.syncOnFormEdit()
-				})
+				inputBox(f.prefix, locales.SyncPrefixLabel(), locales.SyncPrefixPh(), inputOpts{mono: true}).OnChange(edit)
 			})
 		})
 	})
@@ -854,12 +884,9 @@ func (a *app) syncFields() {
 		cell("sm", func() {
 			ui.Column().Style(style.Gap(6)).Children(func() {
 				formFieldHelp(locales.SyncMode(), locales.SyncModeHelp(trashName()), "", func() {
-					selectBox(locales.SyncModeLabel(), s.modeSig, syncModeChoices(), 0).OnChange(func() {
-						s.f.mode = s.modeSig.Peek()
-						a.syncOnFormEdit()
-					})
+					selectBox(locales.SyncModeLabel(), f.mode, syncModeChoices(), 0).OnChange(edit)
 				})
-				ui.Show(func() bool { return s.modeSig.Get() == "mirror" }, func() {
+				ui.Show(func() bool { return f.mode.Get() == "mirror" }, func() {
 					ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
 						ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.NoShrink(true), style.Margin(1, 0, 1, 0))
 						ui.Text(locales.SyncMirrorWarning()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
@@ -869,68 +896,66 @@ func (a *app) syncFields() {
 		})
 		cell("sc", func() {
 			formFieldHelp(locales.SyncCompare(), locales.SyncCompareHelp(), "", func() {
-				selectBox(locales.SyncCompareLabel(), s.compareSig, syncCompareChoices(), 0).OnChange(func() {
-					s.f.compare = s.compareSig.Peek()
-					a.syncOnFormEdit()
-				})
+				selectBox(locales.SyncCompareLabel(), f.compare, syncCompareChoices(), 0).OnChange(edit)
 			})
 		})
 	})
 	formFieldHelp(locales.SyncExcludes(), locales.SyncExcludesHelp(), "", func() {
-		textAreaBox(s.excludesSig, locales.SyncExcludes(), locales.SyncExcludesPh(), 72, inputOpts{mono: true}).OnChange(func() {
-			s.f.excludes = s.excludesSig.Peek()
-			a.syncOnFormEdit()
-		})
+		textAreaBox(f.excludes, locales.SyncExcludes(), locales.SyncExcludesPh(), 72, inputOpts{mono: true}).OnChange(edit)
 	})
 }
 
 func (a *app) syncActions() {
 	s := &a.tl.sync
+	st, f := s.st, s.f
+	dirty := ui.NewMemo(func() bool { t := st.Get(); return t.dirty(f.read()) })
+	saving := st.Select(func(t *syncTool) bool { return t.saving })
+	busy := st.Select(func(t *syncTool) bool { return t.pvBusy })
+	errText := st.Select(func(t *syncTool) string { return t.err })
+	hasPV := ui.NewMemo(func() bool { return s.pv.Get() != nil })
 	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 		secondaryButton(locales.CommonSave(), false).
-			Disabled(func() bool { s.track(); return s.saving || !s.dirty() }).
+			Disabled(func() bool { return saving.Get() || !dirty.Get() }).
 			OnClick(func() { a.syncSave() })
 		secondaryButton(locales.SyncPreview(), false).
-			Disabled(func() bool { s.track(); return s.pvBusy }).
-			OnClick(func() { a.syncPreview() })
+			Disabled(busy).
+			OnClick(a.syncPreview)
 		helpIcon(locales.SyncPreviewHelp())
-		ui.Show(func() bool { s.track(); return s.pvBusy }, func() {
+		ui.Show(busy, func() {
 			ui.Spinner().Style(style.Width(14), style.Height(14))
 			mutedText(locales.SyncComparing())
 		})
-		ui.Show(func() bool { s.track(); return s.err != "" }, func() {
+		ui.Show(func() bool { return errText.Get() != "" }, func() {
 			ui.Row().Style(style.Shrink(1), style.MinWidth(0)).Children(func() {
-				ui.Dynamic(func() {
-					s.track()
-					resultLine("circle-alert", style.Palette.Danger, s.err)
-				})
+				boundResultLine("circle-alert", style.Palette.Danger, errText.Get)
 			})
 		})
 		ui.Spacer()
 		primaryButton(locales.SyncRun(), false).
-			Disabled(func() bool { s.track(); return s.pv == nil || s.pvBusy }).
-			OnClick(func() { a.syncAskRun() })
+			Disabled(func() bool { return !hasPV.Get() || busy.Get() }).
+			OnClick(a.syncAskRun)
 	})
 }
 
 func (a *app) syncPreviewPane() {
 	s := &a.tl.sync
-	ui.Show(func() bool { s.track(); return s.pvErr != "" }, func() {
-		ui.Dynamic(func() {
-			s.track()
-			resultLine("circle-alert", style.Palette.Danger, s.pvErr)
-		})
+	st := s.st
+	pvErr := st.Select(func(t *syncTool) string { return t.pvErr })
+	ui.Show(func() bool { return pvErr.Get() != "" }, func() {
+		boundResultLine("circle-alert", style.Palette.Danger, pvErr.Get)
 	})
-	hasPV := ui.NewMemo(func() bool {
-		s.track()
-		return s.pv != nil
-	})
+	hasPV := ui.NewMemo(func() bool { return s.pv.Get() != nil })
+	all := ui.NewMemoFunc(func() []core.SyncAction {
+		if pv := s.pv.Get(); pv != nil {
+			return pv.Actions
+		}
+		return nil
+	}, sameSlice)
+	shown := ui.NewMemoFunc(func() []core.SyncAction { return shownActions(s.pv.Get(), s.filter.Get()) }, slices.Equal)
 	ui.Show(hasPV, func() {
 		hairline()
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-			ui.Dynamic(func() {
-				s.track()
-				pv := s.pv
+			ui.DynamicOn(s.pv.Get, func(pv *core.SyncPreview) {
 				if pv == nil {
 					return
 				}
@@ -947,22 +972,18 @@ func (a *app) syncPreviewPane() {
 				}
 			})
 			ui.Spacer()
-			segmented(s.filterSig, locales.SyncFilter(), locales.SyncFilterAll(), locales.SyncFilterChanges(), locales.SyncFilterDeletes(), locales.SyncFilterSkipped()).OnChange(func() {
-				s.filter = s.filterSig.Peek()
-				s.rebuildShown()
-				s.bump()
-			})
+			segmented(s.filter, locales.SyncFilter(), locales.SyncFilterAll(), locales.SyncFilterChanges(), locales.SyncFilterDeletes(), locales.SyncFilterSkipped())
 		})
-		ui.DynamicOn(func() int {
-			s.track()
-			if s.pv == nil || len(s.pv.Actions) == 0 {
+		kind := ui.NewMemo(func() int {
+			switch {
+			case len(all.Get()) == 0:
 				return 0
-			}
-			if len(s.shown) == 0 {
+			case len(shown.Get()) == 0:
 				return 1
 			}
 			return 2
-		}, func(kind int) {
+		})
+		ui.DynamicOn(kind.Get, func(kind int) {
 			switch kind {
 			case 0:
 				emptyBlock("circle-check", locales.SyncNothing(), "", 120)
@@ -970,7 +991,7 @@ func (a *app) syncPreviewPane() {
 				emptyBlock("list-filter", locales.SyncNoActionsFilter(), "", 120)
 			default:
 				ui.Column().Style(style.Height(300), style.NoShrink(true)).Children(func() {
-					toolTable(s.shownSig, func(act core.SyncAction) string { return act.Op + ":" + act.Path }, syncColumns(), func(act core.SyncAction, col int) {
+					toolTable(shown, func(act core.SyncAction) string { return act.Op + ":" + act.Path }, syncColumns(), func(act core.SyncAction, col int) {
 						switch col {
 						case 0:
 							icon, colTok := "minus", ldTextSubtle
@@ -1001,33 +1022,28 @@ func (a *app) syncPreviewPane() {
 // moves to another job, a new draft, or out of the tool.
 func (a *app) syncDiscardDialog() {
 	s := &a.tl.sync
-	dialog(a.syncDiscOpenSig, func() string {
-		a.dlgRev.Get()
-		return locales.SyncDiscardTitle(s.dsc.name)
-	}, nil, func() {
-		inLanguage(func() {
-			buttonRow(func() {
-				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
-					s.dsc.open, s.dsc.then = false, nil
-					a.notifyDlg()
-				})
-				ghostDanger(locales.SyncDiscard(), locales.SyncDiscardTip(), false).OnClick(func() {
-					then := s.dsc.then
-					s.dsc.open, s.dsc.then = false, nil
-					a.notifyDlg()
-					if then != nil {
-						then()
-					}
-				})
-				primaryButton(locales.CommonSave(), false).
-					Disabled(func() bool { s.track(); return s.saving }).
-					OnClick(func() {
-						then := s.dsc.then
-						s.dsc.open, s.dsc.then = false, nil
-						a.notifyDlg()
-						a.syncSave(then)
-					})
+	name := s.discardName()
+	saving := ui.NewMemo(func() bool { return s.st != nil && s.st.Get().saving })
+	// close shuts the dialog and hands back what was to follow.
+	closeIt := func() func() {
+		then := s.dsc.then
+		s.dsc.then = nil
+		a.syncDiscOpenSig.Set(false)
+		return then
+	}
+	dialog(a.syncDiscOpenSig, func() string { return locales.SyncDiscardTitle(name.Get()) }, nil, func() {
+		buttonRow(func() {
+			secondaryButton(locales.CommonCancel(), false).OnClick(func() { closeIt() })
+			ghostDanger(locales.SyncDiscard(), locales.SyncDiscardTip(), false).OnClick(func() {
+				if then := closeIt(); then != nil {
+					then()
+				}
 			})
+			primaryButton(locales.CommonSave(), false).
+				Disabled(saving).
+				OnClick(func() { a.syncSave(closeIt()) })
 		})
 	})
 }
+
+var _ = strconv.Itoa

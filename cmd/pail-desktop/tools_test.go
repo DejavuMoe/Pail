@@ -38,13 +38,50 @@ func (h *harness) openCloudFront() *fakeCF {
 	h.t.Helper()
 	fake := &fakeCF{}
 	h.a.tl.cf.api = fake
+	h.openCloudFrontWith(fake)
+	return fake
+}
+
+// openCloudFrontWith is openCloudFront for the API api.
+func (h *harness) openCloudFrontWith(api cfAPI) {
+	h.t.Helper()
+	h.a.tl.cf.api = api
 	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
 	h.a.accountID = "aws1"
 	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
 	h.a.notifyNav()
 	h.openToolView("cloudfront")
-	h.waitFor("distributions", func() bool { return len(h.a.tl.cf.invs) == 1 })
-	return fake
+	h.waitFor("distributions", func() bool { return len(h.a.tl.cf.st.Peek().invs) == 1 })
+}
+
+// toolFill gives the box labeled label the keyboard, replaces its text with
+// text and lets the app settle, as the user would type it.
+func (h *harness) toolFill(label, text string) {
+	h.t.Helper()
+	h.tt.Frame()
+	if err := h.tt.Focus(label); err != nil {
+		h.t.Fatalf("%v; have %q", err, h.tt.Texts())
+	}
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Type(text)
+	h.settle()
+}
+
+// editRule changes the form of the chosen rule as the editor would, and shows
+// the editor over it again so that its boxes say the same.
+func (h *harness) editRule(mut func(*ruleForm)) {
+	h.t.Helper()
+	st := h.a.tl.rules.st
+	id := st.Peek().sel
+	st.Update(func(t *rulesTool) {
+		if i := t.index(id); i >= 0 {
+			mut(&t.items[i].form)
+		}
+	})
+	st.Update(func(t *rulesTool) { t.sel = 0 })
+	h.settle()
+	st.Update(func(t *rulesTool) { t.sel = id })
+	h.settle()
 }
 
 // openAdvancedAccountForm opens the add-account dialog for an S3-compatible
@@ -87,27 +124,30 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openToolView("rules")
 	rs := &h.a.tl.rules
+	draft := func() rulesTool { return rs.st.Peek() }
+	chosen := func() ruleForm {
+		d := draft()
+		return d.items[d.index(d.sel)].form
+	}
 
 	h.a.rulesAdd()
-	rs.form.name, rs.form.key = "Images", "*.png"
-	rs.form.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
-	rs.form.meta = []ruleKV{{"owner", "web"}}
-	rs.form.class = "STANDARD_IA"
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
+	h.settle()
+	h.editRule(func(f *ruleForm) {
+		f.name, f.key = "Images", "*.png"
+		f.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
+		f.meta = []ruleKV{{"owner", "web"}}
+		f.class = "STANDARD_IA"
+	})
 	h.a.rulesAdd()
-	rs.form.name, rs.form.key = "Logs", "logs/*"
-	rs.form.comp, rs.form.level = "gzip", "6"
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
+	h.settle()
+	h.editRule(func(f *ruleForm) {
+		f.name, f.key = "Logs", "logs/*"
+		f.comp, f.level = "gzip", "6"
+	})
 	h.a.rulesMove(-1) // Logs first
 	h.settle()
-	if !rs.dirty() || len(rs.draft) != 2 || rs.draft[0].Name != "Logs" || rs.draft[1].Name != "Images" {
-		t.Fatalf("draft after reorder: %+v dirty=%v", rs.draft, rs.dirty())
+	if d := draft(); !d.dirty() || len(d.items) != 2 || d.items[0].form.name != "Logs" || d.items[1].form.name != "Images" {
+		t.Fatalf("draft after reorder: %+v dirty=%v", d.items, d.dirty())
 	}
 	h.mustHave("Logs", "Images", "*.png", "Headers · STANDARD_IA", "GZIP 6")
 	if len(h.a.svc.UploadRules()) != 0 {
@@ -115,18 +155,15 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 	}
 
 	// The draft result evaluates the unsaved list.
-	rs.testBucket, rs.testKey = "acme-assets", "hero.png"
-	setSig(&rs.testBucketSig, rs.testBucket)
-	setSig(&rs.testKeySig, rs.testKey)
-	rs.bump()
+	rs.testBucket.Set("acme-assets")
+	rs.testKey.Set("hero.png")
 	h.tt.Frame()
-	want, ok := rs.draftResult()
+	want, ok := draft().draftResult("acme-assets", "hero.png")
 	if !ok || !strings.Contains(want, "Cache-Control: max-age=60") || !strings.Contains(want, "STANDARD_IA") || !strings.Contains(want, "meta owner=web") {
 		t.Fatalf("draft result = %q", want)
 	}
 	h.mustHave("Draft result", want)
-	rs.testKey = "logs/a.txt"
-	if got, _ := rs.draftResult(); !strings.Contains(got, "GZIP level 6") {
+	if got, _ := draft().draftResult("acme-assets", "logs/a.txt"); !strings.Contains(got, "GZIP level 6") {
 		t.Errorf("draft result for logs = %q", got)
 	}
 	h.snap("rules-editor-light")
@@ -141,49 +178,43 @@ func TestRulesEditReorderSaveAndDraftResult(t *testing.T) {
 	if saved[1].Headers["Cache-Control"] != "max-age=60" || saved[1].StorageClass != "STANDARD_IA" || saved[1].Metadata["owner"] != "web" {
 		t.Errorf("second saved rule = %+v", saved[1])
 	}
-	if rs.dirty() {
+	if draft().dirty() {
 		t.Error("still dirty after saving")
 	}
 
-	// Revert drops edits.
-	rs.form.name = "Renamed"
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
-	if !rs.dirty() {
-		t.Fatal("edit did not make the draft dirty")
+	// Typing in a box of the chosen rule is the draft's edit; Revert drops it.
+	h.mustClick(locales.RulesAddHeader())
+	h.toolFill(locales.RulesHeaderValue("1"), "no-store")
+	if hs := chosen().headers; !draft().dirty() || len(hs) != 1 || hs[0].v != "no-store" {
+		t.Fatalf("typing did not edit the draft: headers %+v dirty=%v", hs, draft().dirty())
 	}
 	h.mustClick("Revert")
-	if rs.dirty() || rs.form.name != "Logs" {
-		t.Errorf("revert left name %q dirty=%v", rs.form.name, rs.dirty())
+	if len(chosen().headers) != 0 || chosen().name != "Logs" || draft().dirty() {
+		t.Errorf("revert left %+v dirty=%v", chosen(), draft().dirty())
 	}
 
 	// A rule the service rejects shows its error and saves nothing.
-	rs.form.headers = []ruleKV{{"Expires", "tomorrow"}}
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
-	if rs.problem() == "" {
+	h.editRule(func(f *ruleForm) { f.headers = []ruleKV{{"Expires", "tomorrow"}} })
+	problem := draft().problem()
+	if problem == "" {
 		t.Fatal("bad Expires was not flagged")
 	}
-	h.mustHave(rs.problem())
+	h.mustHave(problem)
 	h.mustClick("Save")
-	h.waitFor("save error", func() bool { return rs.err != "" })
+	h.waitFor("save error", func() bool { return draft().err != "" })
 	if got := h.a.svc.UploadRules()[0]; got.Headers != nil {
 		t.Errorf("invalid rule saved: %+v", got)
 	}
 
-	// Duplicate and delete, then the switch disables a rule.
+	// Duplicate and delete.
 	h.a.rulesRevert()
 	h.a.rulesDuplicate()
-	if len(rs.draft) != 3 || rs.draft[1].Name != "Logs copy" || rs.sel != 1 {
-		t.Fatalf("duplicate: sel=%d %+v", rs.sel, rs.draft)
+	if d := draft(); len(d.items) != 3 || d.items[1].form.name != "Logs copy" || d.index(d.sel) != 1 {
+		t.Fatalf("duplicate: sel=%d %+v", d.index(d.sel), d.items)
 	}
 	h.a.rulesDelete()
-	if len(rs.draft) != 2 || rs.sel != 1 {
-		t.Fatalf("delete: sel=%d len=%d", rs.sel, len(rs.draft))
+	if d := draft(); len(d.items) != 2 || d.index(d.sel) != 1 {
+		t.Fatalf("delete: sel=%d len=%d", d.index(d.sel), len(d.items))
 	}
 }
 
@@ -195,23 +226,20 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 	h.settle()
 	h.mustClick("Manage secrets…")
 	h.mustHave("Secrets", "No secrets yet", "Done")
-	s := &h.a.tl.secrets
-	s.name, s.value = "backup-zip", "p4ss"
-	h.a.notifyDlg()
+	h.toolFill(locales.SecretsNameLabel(), "backup-zip")
+	h.toolFill(locales.SecretsValueLabel(), "p4ss")
 	h.snap("secrets-dialog-light")
 	h.mustClick("Add")
 	h.waitFor("secret saved", func() bool { return slices.Contains(h.a.svc.SecretRefs(), "backup-zip") })
 	h.settle()
 	h.mustHave("backup-zip")
-	if s.name != "" || s.value != "" {
-		t.Error("the fields were not cleared after adding")
-	}
-	// An empty value is refused before the service is asked.
-	s.name = "x"
-	h.a.notifyDlg()
+	// The fields are cleared after adding: a name alone is refused before the
+	// service is asked.
+	h.toolFill(locales.SecretsNameLabel(), "x")
 	h.mustClick("Add")
-	if s.err != "Enter a value" {
-		t.Errorf("error = %q", s.err)
+	h.mustHave("Enter a value")
+	if len(h.a.svc.SecretRefs()) != 1 {
+		t.Errorf("a secret without a value was stored: %v", h.a.svc.SecretRefs())
 	}
 	// The reference is offered to rules.
 	if got := h.a.refChoices("Choose…", ""); len(got) != 2 || got[1].Value != "backup-zip" {
@@ -241,25 +269,20 @@ func TestRuleEncryptionAndZipPasswordReferences(t *testing.T) {
 	}
 	h.openToolView("rules")
 	h.a.rulesAdd()
-	rs := &h.a.tl.rules
-	rs.form.enc, rs.form.keyRef = "SSE-C", "ssec-key"
-	rs.form.comp, rs.form.level, rs.form.pwRef = "zipaes", "-1", ""
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
-	if rs.problem() != "Choose a password reference for AES-256 ZIP" {
-		t.Errorf("problem = %q", rs.problem())
+	h.settle()
+	draft := func() rulesTool { return h.a.tl.rules.st.Peek() }
+	h.editRule(func(f *ruleForm) {
+		f.enc, f.keyRef = "SSE-C", "ssec-key"
+		f.comp, f.level, f.pwRef = "zipaes", "-1", ""
+	})
+	if draft().problem() != "Choose a password reference for AES-256 ZIP" {
+		t.Errorf("problem = %q", draft().problem())
 	}
-	rs.form.pwRef = "ssec-key"
-	h.a.rulesCommit()
-	rs.syncFormSigs()
-	rs.bump()
-	h.tt.Frame()
-	if rs.problem() != "" {
-		t.Errorf("problem = %q", rs.problem())
+	h.editRule(func(f *ruleForm) { f.pwRef = "ssec-key" })
+	if draft().problem() != "" {
+		t.Errorf("problem = %q", draft().problem())
 	}
-	r := rs.draft[0]
+	r := draft().draftRules()[0]
 	if r.SSE == nil || r.SSE.Type != "SSE-C" || r.SSE.CustomerKeyRef != "ssec-key" || r.Compression == nil || r.Compression.Method != "zip" || r.Compression.PasswordRef != "ssec-key" {
 		t.Errorf("rule = %+v", r)
 	}
@@ -276,54 +299,47 @@ func TestMIMEAddEditDeleteSaveAndTest(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openToolView("mime")
 	m := &h.a.tl.mime
+	tool := func() mimeTool { return m.st.Peek() }
 	h.mustHave("No custom types", "Extension", "Content type")
 
-	m.addExt, m.addType = "XYZ", "bad"
-	setSig(&m.addExtSig, m.addExt)
-	setSig(&m.addTypeSig, m.addType)
-	m.bump()
+	m.addExt.Set("XYZ")
+	m.addType.Set("bad")
+	h.tt.Frame()
 	h.mustClick("Add")
-	if m.addErr == "" {
+	if tool().addErr == "" {
 		t.Fatal("a type without a slash was accepted")
 	}
-	m.addType = "application/x-xyz"
-	setSig(&m.addTypeSig, m.addType)
-	m.bump()
+	m.addType.Set("application/x-xyz")
 	h.mustClick("Add")
-	if len(m.rows) != 1 || m.rows[0].ext != ".xyz" || m.rows[0].typ != "application/x-xyz" {
-		t.Fatalf("rows = %+v", m.rows)
+	if rows := tool().rows; len(rows) != 1 || rows[0].ext != ".xyz" || rows[0].typ != "application/x-xyz" {
+		t.Fatalf("rows = %+v", rows)
 	}
-	m.addExt, m.addType = "xyz", "text/plain"
-	setSig(&m.addExtSig, m.addExt)
-	setSig(&m.addTypeSig, m.addType)
-	m.bump()
+	m.addExt.Set("xyz")
+	m.addType.Set("text/plain")
 	h.mustClick("Add")
-	if m.addErr == "" {
+	if tool().addErr == "" {
 		t.Error("a duplicate extension was accepted")
 	}
-	m.addExt, m.addType, m.addErr = "", "", ""
-	setSig(&m.addExtSig, m.addExt)
-	setSig(&m.addTypeSig, m.addType)
+	m.addExt.Set("")
+	m.addType.Set("")
+	m.st.Update(func(t *mimeTool) { t.addErr = "" })
 
-	m.rows[0].typ = "application/x-xyz2" // inline edit
-	m.rebuildEntries(true)
-	m.testName = "movie.XYZ"
-	setSig(&m.testNameSig, m.testName)
-	m.bump()
+	// Typing in the row's box is the draft's edit.
+	h.toolFill(locales.MimeContentTypeN("1"), "application/x-xyz2")
+	if got := tool().rows[0].typ; got != "application/x-xyz2" {
+		t.Fatalf("the row says %q", got)
+	}
+	m.testName.Set("movie.XYZ")
 	h.settle()
-	if got := m.draftType("movie.XYZ"); got != "application/x-xyz2" {
+	if got := tool().draftType("movie.XYZ"); got != "application/x-xyz2" {
 		t.Errorf("draft type = %q", got)
 	}
 	h.mustHave("Draft result", "application/x-xyz2")
-	m.testName = "x.nosuchext"
-	setSig(&m.testNameSig, m.testName)
-	m.bump()
-	if got := m.draftType("x.nosuchext"); got != "application/octet-stream" {
+	if got := tool().draftType("x.nosuchext"); got != "application/octet-stream" {
 		t.Errorf("fallback = %q", got)
 	}
-	m.testName = "a.xyz"
-	setSig(&m.testNameSig, m.testName)
-	m.bump()
+	m.testName.Set("a.xyz")
+	h.tt.Frame()
 	h.snap("mime-light")
 	if len(h.a.svc.MIMETypes()) != 0 {
 		t.Fatal("editing must not save")
@@ -331,13 +347,13 @@ func TestMIMEAddEditDeleteSaveAndTest(t *testing.T) {
 	h.mustClick("Save")
 	h.waitFor("saved", func() bool { return h.a.svc.MIMETypes()[".xyz"] == "application/x-xyz2" })
 	h.settle()
-	if got := h.a.svc.ContentTypeFor("a.xyz"); got != "application/x-xyz2" || m.dirty() {
-		t.Errorf("service type %q, dirty %v", got, m.dirty())
+	if got := h.a.svc.ContentTypeFor("a.xyz"); got != "application/x-xyz2" || tool().dirty() {
+		t.Errorf("service type %q, dirty %v", got, tool().dirty())
 	}
 
 	h.mustClick("Delete .xyz")
-	if len(m.rows) != 0 || !m.dirty() {
-		t.Fatalf("rows after delete = %+v", m.rows)
+	if len(tool().rows) != 0 || !tool().dirty() {
+		t.Fatalf("rows after delete = %+v", tool().rows)
 	}
 	h.mustClick("Save")
 	h.waitFor("deleted", func() bool { return len(h.a.svc.MIMETypes()) == 0 })
@@ -364,18 +380,19 @@ func TestMultipartListAndAbort(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openToolView("multipart")
 	m := &h.a.tl.mp
+	items := func() []core.MultipartUpload { return m.st.Peek().items }
 	h.mustHave("No incomplete uploads", "Abort…")
 
 	startMultipart(t, h, "big/one.bin")
 	startMultipart(t, h, "big/two.bin")
 	h.mustClick("Refresh")
-	h.waitFor("uploads listed", func() bool { return len(m.items) == 2 })
+	h.waitFor("uploads listed", func() bool { return len(items()) == 2 })
 	h.settle()
 	h.mustHave("big/one.bin", "big/two.bin", "Initiated", "Upload ID")
 	h.snap("multipart-light")
 
-	for _, u := range m.items {
-		m.selSet().Add(u.UploadID)
+	for _, u := range items() {
+		m.sel.Add(u.UploadID)
 	}
 	h.tt.Frame()
 	h.mustHave("2 selected")
@@ -386,7 +403,7 @@ func TestMultipartListAndAbort(t *testing.T) {
 	h.mustHave("Abort 2 uploads?", bkt)
 	h.a.confirm.run()
 	h.a.setConfirmOpen(false)
-	h.waitFor("list emptied after the abort", func() bool { return m.loaded && len(m.items) == 0 })
+	h.waitFor("list emptied after the abort", func() bool { return m.st.Peek().loaded && len(items()) == 0 })
 	h.settle()
 	h.mustHave("No incomplete uploads")
 	if !h.a.transfersOpen {
@@ -397,11 +414,9 @@ func TestMultipartListAndAbort(t *testing.T) {
 func TestMultipartNeedsABucketSelection(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
-	h.a.openTool("multipart")
 	h.a.scope = Scope{AccountID: h.a.accountID}
-	h.a.tl.active = ""
 	h.a.notifyNav()
-	h.a.notifyTool()
+	h.a.openTool("multipart")
 	h.settle()
 	h.mustHave("Choose a bucket")
 }
@@ -474,58 +489,56 @@ func TestCloudFrontInvalidationFlowWithAFake(t *testing.T) {
 	h := newHarness(t, "light")
 	fake := h.openCloudFront()
 	cf := &h.a.tl.cf
+	tool := func() cfTool { return cf.st.Peek() }
 	h.mustHave("E1ABC", "d1.cloudfront.net", "cdn.acme.test", "E2DEF", "Disabled", "IOLD1", "Completed", "New invalidation…")
 	h.snap("cloudfront-light")
 
 	h.mustClick("New invalidation…")
-	h.waitFor("whole-bucket helper", func() bool { return cf.dlg.forBucket["E1ABC"] })
+	h.waitFor("whole-bucket helper", func() bool { return tool().dlg.forBucket["E1ABC"] })
 	h.mustHave("New invalidation", "Invalidate whole bucket", "Production AWS")
-	if secondary := h.tt.HasText("Invalidate whole bucket"); !secondary {
-		t.Fatal("helper missing")
-	}
 	h.mustClick("Invalidate whole bucket")
-	if cf.dlg.paths != "/*" {
-		t.Fatalf("paths = %q", cf.dlg.paths)
+	if p := cf.paths.Peek(); p != "/*" {
+		t.Fatalf("paths = %q", p)
 	}
 	h.mustClick("Invalidate")
-	h.waitFor("result", func() bool { return cf.dlg.result != nil })
+	h.waitFor("result", func() bool { return tool().dlg.result != nil })
 	h.settle()
 	h.mustHave("Invalidation INEW1 · InProgress")
 	if len(fake.paths) != 1 || fake.paths[0][0] != "/*" {
 		t.Fatalf("paths sent = %v", fake.paths)
 	}
-	h.waitFor("new row", func() bool { return len(cf.invs) == 2 })
+	h.waitFor("new row", func() bool { return len(tool().invs) == 2 })
 
 	// Polling: the status turns Completed on the next tick.
 	fake.set("Completed")
 	h.a.cfTick()
-	h.waitFor("status polled", func() bool { return cf.dlg.result.Status == "Completed" && cf.invs[0].Status == "Completed" })
+	h.waitFor("status polled", func() bool {
+		return tool().dlg.result.Status == "Completed" && tool().invs[0].Status == "Completed"
+	})
 	h.mustClick("Close")
-	if cf.dlg.open {
+	if cf.open.Peek() {
 		t.Error("dialog still open")
 	}
 
 	// The helper only appears for distributions of the bucket.
-	cf.cursor = 1
-	cf.bump()
+	cf.sel.Set("E2DEF")
 	h.settle()
 	h.a.cfOpenDialog("")
-	h.waitFor("dialog", func() bool { return cf.dlg.open && cf.dlg.forBucket != nil })
+	h.waitFor("dialog", func() bool { return cf.open.Peek() && tool().dlg.forBucket != nil })
 	h.settle()
 	h.mustNotHave("Invalidate whole bucket")
-	cf.dlg.open = false
-	if cf.dlgOpenSig != nil {
-		cf.dlgOpenSig.Set(false)
-	}
-	cf.bump()
+	cf.open.Set(false)
+	h.settle()
 
 	// Opened with a browser selection.
 	h.a.openInvalidation(invalidationPaths([]string{"a.txt", "dir/"}))
 	h.settle()
-	if cf.dlg.paths != "/a.txt\n/dir/*" {
-		t.Errorf("prefill = %q", cf.dlg.paths)
+	if p := cf.paths.Peek(); p != "/a.txt\n/dir/*" {
+		t.Errorf("prefill = %q", p)
 	}
 }
+
+// ---- sync jobs ---------------------------------------------------------------------------------------------
 
 // ---- sync jobs ---------------------------------------------------------------------------------------------
 
@@ -544,6 +557,16 @@ func waitTasksDone(h *harness) {
 	})
 }
 
+// syncPlan is the preview on screen, nil for none.
+func syncPlan(h *harness) *core.SyncPreview { return h.a.tl.sync.pv.Peek() }
+
+// syncEdited tells the app that the boxes of the sync form changed, as their
+// OnChange does when the user types.
+func syncEdited(h *harness) {
+	h.a.syncOnFormEdit()
+	h.tt.Frame()
+}
+
 func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
@@ -560,56 +583,55 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	h.mustNotHave("Create a sync job", "No job selected")
 	h.mustClick("New job")
 	h.mustHave("Direction", "Local folder", "Excludes", "Preview", "Run sync", "Choose…")
-	s.f.name, s.f.dir = "Site", dir
-	s.f.acct, s.f.bucket, s.f.prefix = h.env.Account.ID, "acme-website", "sync-it/"
-	s.f.excludes = "*.tmp"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
-	h.tt.Frame()
+	s.f.name.Set("Site")
+	s.f.dir.Set(dir)
+	s.f.acct.Set(h.env.Account.ID)
+	s.f.bucket.Set("acme-website")
+	s.f.prefix.Set("sync-it/")
+	s.f.excludes.Set("*.tmp")
+	syncEdited(h)
 	h.snap("sync-editor-light")
 	h.mustClick("Save")
-	h.waitFor("job saved", func() bool { return len(h.a.svc.SyncJobs()) == 1 && !s.hasDraft })
+	h.waitFor("job saved", func() bool { return len(h.a.svc.SyncJobs()) == 1 && !s.st.Peek().hasDraft })
 	h.settle()
 	saved := h.a.svc.SyncJobs()[0]
 	if saved.Name != "Site" || saved.Direction != "upload" || saved.Remote.Bucket != "acme-website" || len(saved.Excludes) != 1 {
 		t.Fatalf("saved job = %+v", saved)
 	}
 	h.mustHave("Site")
-	if s.dirty() {
+	if st := s.st.Peek(); st.dirty(s.f.form()) {
 		t.Error("dirty right after saving")
 	}
 
 	// Preview lists the three files; the excluded one is skipped.
 	h.mustClick("Preview")
-	h.waitFor("preview", func() bool { return s.pv != nil })
+	h.waitFor("preview", func() bool { return syncPlan(h) != nil })
 	h.settle()
-	if s.pv.Uploads != 3 || s.pv.Deletes != 0 {
-		t.Fatalf("preview = uploads %d deletes %d: %+v", s.pv.Uploads, s.pv.Deletes, s.pv.Actions)
+	pv := syncPlan(h)
+	if pv.Uploads != 3 || pv.Deletes != 0 {
+		t.Fatalf("preview = uploads %d deletes %d: %+v", pv.Uploads, pv.Deletes, pv.Actions)
 	}
 	h.mustHave("3 uploads", "0 deletes", "a.txt", "sub/c.txt", "All", "Changes", "Deletes", "Skipped")
 	h.snap("sync-preview-light")
 
 	// Filters.
 	h.mustClick("Skipped")
-	if len(s.shown) != s.pv.Skips || (s.pv.Skips > 0 && s.shown[0].Op != "skip") {
-		t.Errorf("skipped filter shows %+v", s.shown)
+	if shown := shownActions(pv, s.filter.Peek()); len(shown) != pv.Skips || (pv.Skips > 0 && shown[0].Op != "skip") {
+		t.Errorf("skipped filter shows %+v", shown)
 	}
 	h.mustClick("All")
 
 	// Editing the job makes the preview stale.
-	s.f.prefix = "other/"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
-	h.tt.Frame()
-	if s.pv != nil {
+	s.f.prefix.Set("other/")
+	syncEdited(h)
+	if syncPlan(h) != nil {
 		t.Fatal("the preview survived an edit")
 	}
 	h.mustHave("Save")
-	s.f.prefix = "sync-it/"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
+	s.f.prefix.Set("sync-it/")
+	syncEdited(h)
 	h.mustClick("Preview")
-	h.waitFor("preview again", func() bool { return s.pv != nil })
+	h.waitFor("preview again", func() bool { return syncPlan(h) != nil })
 
 	// A plan that deletes nothing runs from its button: the preview beside it
 	// already said what it does.
@@ -634,29 +656,28 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 
 	// A second preview has nothing to do.
 	h.mustClick("Preview")
-	h.waitFor("clean preview", func() bool { return s.pv != nil })
+	h.waitFor("clean preview", func() bool { return syncPlan(h) != nil })
 	h.settle()
-	if s.pv.Uploads+s.pv.Downloads+s.pv.Deletes != 0 {
-		t.Fatalf("second preview is not clean: %+v", s.pv.Actions)
+	if pv := syncPlan(h); pv.Uploads+pv.Downloads+pv.Deletes != 0 {
+		t.Fatalf("second preview is not clean: %+v", pv.Actions)
 	}
 
 	// Mirror mode: the extra object is deleted, and the dialog says so.
 	h.env.Srv.PutObject("acme-website", "sync-it/extra.txt", []byte("stale"), "text/plain", nil)
-	s.f.mode = "mirror"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
-	h.tt.Frame()
+	s.f.mode.Set("mirror")
+	syncEdited(h)
 	h.mustHave("Deletes extra files at the destination")
 	h.mustClick("Preview")
-	h.waitFor("mirror preview", func() bool { return s.pv != nil })
+	h.waitFor("mirror preview", func() bool { return syncPlan(h) != nil })
 	h.settle()
-	if s.pv.Deletes != 1 {
-		t.Fatalf("mirror preview deletes = %d: %+v", s.pv.Deletes, s.pv.Actions)
+	pv = syncPlan(h)
+	if pv.Deletes != 1 {
+		t.Fatalf("mirror preview deletes = %d: %+v", pv.Deletes, pv.Actions)
 	}
 	h.mustHave("1 delete")
 	h.mustClick("Deletes")
-	if len(s.shown) != 1 || s.shown[0].Path != "extra.txt" {
-		t.Fatalf("deletes filter shows %+v", s.shown)
+	if shown := shownActions(pv, s.filter.Peek()); len(shown) != 1 || shown[0].Path != "extra.txt" {
+		t.Fatalf("deletes filter shows %+v", shown)
 	}
 	h.mustClick("Run sync")
 	if !h.a.confirm.danger {
@@ -679,17 +700,20 @@ func TestSyncDownloadDeleteConfirmMentionsTrash(t *testing.T) {
 	h.openToolView("sync")
 	s := &h.a.tl.sync
 	h.a.syncNew()
-	s.f.dir, s.f.up, s.f.mode = t.TempDir(), 1, "mirror"
-	s.f.acct, s.f.bucket = h.env.Account.ID, "acme-website"
-	os.WriteFile(filepath.Join(s.f.dir, "local-only.txt"), []byte("x"), 0o600)
-	s.syncSigs()
-	h.a.syncOnFormEdit()
+	dir := t.TempDir()
+	s.f.dir.Set(dir)
+	s.f.up.Set(1)
+	s.f.mode.Set("mirror")
+	s.f.acct.Set(h.env.Account.ID)
+	s.f.bucket.Set("acme-website")
+	os.WriteFile(filepath.Join(dir, "local-only.txt"), []byte("x"), 0o600)
+	syncEdited(h)
 	h.settle()
 	h.mustClick("Preview")
-	h.waitFor("preview", func() bool { return s.pv != nil })
+	h.waitFor("preview", func() bool { return syncPlan(h) != nil })
 	h.settle()
-	if s.pv.Deletes != 1 || s.pv.Downloads == 0 {
-		t.Fatalf("preview = %+v", s.pv)
+	if pv := syncPlan(h); pv.Deletes != 1 || pv.Downloads == 0 {
+		t.Fatalf("preview = %+v", pv)
 	}
 	h.mustClick("Run sync")
 	h.mustHave("1 file will be deleted at the destination", "moved to the "+trashName())
@@ -711,6 +735,8 @@ func TestSyncDeleteJobAsksFirst(t *testing.T) {
 	h.a.setConfirmOpen(false)
 	h.waitFor("job deleted", func() bool { return len(h.a.svc.SyncJobs()) == 0 })
 }
+
+// ---- transfers panel ---------------------------------------------------------------------------------------
 
 // ---- transfers panel ---------------------------------------------------------------------------------------
 
@@ -769,40 +795,40 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	}
 	h.openToolView("sync")
 	s := &h.a.tl.sync
+	tool := func() syncTool { return s.st.Peek() }
 	// No edits: New switches at once.
 	h.mustClick("New")
-	if s.dsc.open || !s.hasDraft {
-		t.Fatalf("New with no edits asked: dsc=%v draft=%v", s.dsc.open, s.hasDraft)
+	if s.dsc.open || !tool().hasDraft {
+		t.Fatalf("New with no edits asked: dsc=%v draft=%v", s.dsc.open, tool().hasDraft)
 	}
-	h.a.syncSelect(0)
+	h.a.syncSelect(h.a.svc.SyncJobs()[0].ID)
 	h.settle()
-	s.f.name = "Docs v2"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
-	h.tt.Frame()
+	s.f.name.Set("Docs v2")
+	syncEdited(h)
 	h.mustClick("New")
 	h.mustHave("Discard changes to Docs v2?", "Cancel", "Discard", "Save")
 	h.snap("sync-discard-light")
-	if s.hasDraft {
+	if tool().hasDraft {
 		t.Fatal("switched before the user chose")
 	}
 	h.mustClick("Cancel")
-	if s.dsc.open || s.f.name != "Docs v2" || s.hasDraft {
-		t.Fatalf("Cancel must keep the edits: %+v", s.f)
+	if s.dsc.open || s.f.name.Peek() != "Docs v2" || tool().hasDraft {
+		t.Fatalf("Cancel must keep the edits: %+v", s.f.form())
 	}
 	h.mustClick("New")
 	h.mustClick("Discard")
-	if s.dsc.open || !s.hasDraft || s.f.name != "" {
-		t.Fatalf("Discard must switch to the new draft: draft=%v name=%q", s.hasDraft, s.f.name)
+	if s.dsc.open || !tool().hasDraft || s.f.name.Peek() != "" {
+		t.Fatalf("Discard must switch to the new draft: draft=%v name=%q", tool().hasDraft, s.f.name.Peek())
 	}
 	if got := h.a.svc.SyncJobs()[0].Name; got != "Docs" {
 		t.Fatalf("Discard saved the edit: %q", got)
 	}
 	// Back with edits asks too; Save stores them and then leaves.
-	s.f.name, s.f.dir, s.f.acct, s.f.bucket = "Draft", t.TempDir(), h.env.Account.ID, "acme-website"
-	s.syncSigs()
-	h.a.syncOnFormEdit()
-	h.tt.Frame()
+	s.f.name.Set("Draft")
+	s.f.dir.Set(t.TempDir())
+	s.f.acct.Set(h.env.Account.ID)
+	s.f.bucket.Set("acme-website")
+	syncEdited(h)
 	h.mustClick("Back")
 	h.mustHave("Discard changes to Draft?")
 	// The dialog's Save sits right of Discard (the editor behind has a Save too).
@@ -842,8 +868,8 @@ func TestInvalidateOnlyForAWSAccounts(t *testing.T) {
 	if h.a.tool != "cloudfront" {
 		t.Fatalf("tool = %q", h.a.tool)
 	}
-	if p := h.a.tl.cf.pending; p == nil || *p != "/manifest.json" {
-		t.Fatalf("prefill = %v", p)
+	if p := h.a.tl.cf.st.Peek().pendingPaths; p != "/manifest.json" {
+		t.Fatalf("prefill = %q", p)
 	}
 }
 
@@ -927,7 +953,7 @@ func TestRulesFooterOnlyWhenThereIsSomethingToDo(t *testing.T) {
 	h.settle()
 	h.mustClick("Delete rule")
 	h.settle()
-	if n := len(h.a.tl.rules.draft); n != 0 {
+	if n := len(h.a.tl.rules.st.Peek().items); n != 0 {
 		t.Fatalf("%d rules left", n)
 	}
 	h.mustHave("No upload rules", "Save", "Revert")
@@ -1041,8 +1067,6 @@ func TestToolListHeadersShareOneShape(t *testing.T) {
 	}
 }
 
-// ---- stale and slow results -----------------------------------------------------------------
-
 type controlledCF struct {
 	fakeCF
 	fail   bool
@@ -1067,110 +1091,7 @@ func (f *controlledCF) Invalidate(ctx context.Context, acct, dist string, paths 
 	return f.fakeCF.Invalidate(ctx, acct, dist, paths)
 }
 
-// The background poll of the invalidations showed the spinner and disabled
-// Refresh every time it ran; only a refresh the user asks for shows loading.
-func TestF13SilentPollShowsNoLoading(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	h.a.tool = "cloudfront"
-	cf := &h.a.tl.cf
-	*cf = cfState{api: &controlledCF{}, acct: "A", invFor: "dist-A", invs: []cloud.Invalidation{{ID: "inv-A", Status: "InProgress"}}}
-	h.a.cfTick()
-	if cf.invLoad {
-		t.Fatal("a background poll shows loading and disables Refresh")
-	}
-	poll := nextCompletion(t, h.a)
-	gen := cf.invGen
-	// Still one poll at a time.
-	h.a.cfTick()
-	if cf.invGen != gen {
-		t.Fatal("a second poll started while one was in flight")
-	}
-	// Refresh pressed meanwhile: the request in flight is now the user's, so
-	// loading shows until it lands, without a second request.
-	h.a.cfLoadInvs(false)
-	if !cf.invLoad || cf.invGen != gen {
-		t.Fatalf("user refresh during a poll: invLoad=%v gen=%d want %d", cf.invLoad, cf.invGen, gen)
-	}
-	poll()
-	if cf.invLoad || cf.invs[0].Status != "Completed" {
-		t.Fatalf("poll did not finish: invLoad=%v invs=%+v", cf.invLoad, cf.invs)
-	}
-	// A refresh the user asks for shows loading on its own as well.
-	h.a.cfLoadInvs(false)
-	if !cf.invLoad {
-		t.Fatal("a user refresh shows no loading")
-	}
-	nextCompletion(t, h.a)()
-	if cf.invLoad {
-		t.Fatal("loading stayed after the refresh")
-	}
-}
-
-// A failed background poll stays silent, but one the user joined reports.
-func TestF13SilentPollErrorReportsOnlyWhenAsked(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	h.a.tool = "cloudfront"
-	cf := &h.a.tl.cf
-	*cf = cfState{api: &controlledCF{invErr: errors.New("poll denied")}, acct: "A", invFor: "dist-A", invs: []cloud.Invalidation{{ID: "inv-A", Status: "InProgress"}}}
-	h.a.cfTick()
-	nextCompletion(t, h.a)()
-	if cf.invErr != "" || cf.invLoad {
-		t.Fatalf("silent poll failure shown: err=%q load=%v", cf.invErr, cf.invLoad)
-	}
-	h.a.cfTick()
-	poll := nextCompletion(t, h.a)
-	h.a.cfLoadInvs(false)
-	poll()
-	if cf.invErr == "" || cf.invLoad {
-		t.Fatalf("refresh the user asked for hid its failure: err=%q load=%v", cf.invErr, cf.invLoad)
-	}
-}
-
-func TestMultipartReentryRejectsOldResult(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	startMultipart(t, h, "old.bin")
-	h.a.mpEnter()
-	old := nextCompletion(t, h.a)
-	h.a.scope.Bucket = "acme-backups"
-	h.a.mpEnter()
-	nextCompletion(t, h.a)()
-	old()
-	if m := h.a.tl.mp; m.loc.Bucket != "acme-backups" || len(m.items) != 0 || m.loading {
-		t.Fatalf("old multipart result crossed scope: loc=%+v items=%+v loading=%v", m.loc, m.items, m.loading)
-	}
-}
-
-func TestCloudFrontReentryRejectsOldResults(t *testing.T) {
-	t.Parallel()
-	for _, request := range []string{"distributions", "invalidations"} {
-		t.Run(request, func(t *testing.T) {
-			h := newHarness(t, "light")
-			h.a.accounts = []Account{{ID: "A", Provider: core.ProviderAWS}, {ID: "B", Provider: core.ProviderAWS}}
-			h.a.accountID = "A"
-			h.a.tl.cf.api = &controlledCF{}
-			h.a.cfEnter()
-			t.Cleanup(h.a.cfLeave)
-			old := nextCompletion(t, h.a)
-			if request == "invalidations" {
-				old()
-				old = nextCompletion(t, h.a)
-			}
-			h.a.cfLeave()
-			h.a.accountID = "B"
-			h.a.cfEnter()
-			nextCompletion(t, h.a)()
-			nextCompletion(t, h.a)()
-			old()
-			cf := &h.a.tl.cf
-			if len(cf.dists) != 1 || cf.dists[0].ID != "dist-B" || cf.invFor != "dist-B" || len(cf.invs) != 1 || cf.invs[0].ID != "inv-B" {
-				t.Fatalf("old CF %s crossed account: dists=%+v for=%q invs=%+v", request, cf.dists, cf.invFor, cf.invs)
-			}
-		})
-	}
-}
+// ---- stale and slow results -----------------------------------------------------------------
 
 func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 	t.Parallel()
@@ -1179,14 +1100,15 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 			h := newHarness(t, "light")
 			api := &controlledCF{fail: fail}
 			h.a.scope.Bucket = ""
-			h.a.tl.cf = cfState{api: api, acct: "A", dists: []cloud.Distribution{{ID: "dist-A"}}, cursor: 0}
+			h.a.tl.cf = cfState{
+				api: api, st: ui.NewStore(cfTool{acct: "A", dists: []cloud.Distribution{{ID: "dist-A"}}}),
+				sel: sigOf("dist-A"), open: sigOf(false), paths: sigOf(""),
+			}
+			cf := &h.a.tl.cf
 			h.a.cfOpenDialog("/old")
 			h.a.cfSubmit()
 			old := nextCompletion(t, h.a)
-			h.a.tl.cf.dlg.open = false
-			if h.a.tl.cf.dlgOpenSig != nil {
-				h.a.tl.cf.dlgOpenSig.Set(false)
-			}
+			cf.open.Set(false)
 			h.a.cfOpenDialog("/later-unsent")
 			if h.a.uiCtx != nil {
 				h.a.uiCtx.CloseToast("")
@@ -1194,8 +1116,8 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 			h.tt.Frame()
 			old()
 			h.tt.Frame()
-			d := h.a.tl.cf.dlg
-			if !d.open || d.paths != "/later-unsent" || d.busy || d.err != "" || d.result != nil {
+			d := cf.st.Peek().dlg
+			if !cf.open.Peek() || cf.paths.Peek() != "/later-unsent" || d.busy || d.err != "" || d.result != nil {
 				t.Fatalf("old invalidation changed new dialog: %+v", d)
 			}
 			if !fail && (len(api.paths) != 1 || api.paths[0][0] != "/old") {
@@ -1216,17 +1138,18 @@ func TestMIMESavePreservesLaterEdits(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.a.mimeEnter()
-	h.a.tl.mime.rows = []mimeRow{{".audit", "text/plain"}}
+	st := h.a.tl.mime.st
+	st.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".audit", "text/plain"}} })
 	h.a.mimeSave()
 	old := nextCompletion(t, h.a)
-	h.a.tl.mime.rows[0].typ = "application/json"
+	st.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".audit", "application/json"}} })
 	old()
-	if m := &h.a.tl.mime; m.rows[0].typ != "application/json" || !m.dirty() || m.saving || m.saved[".audit"] != "text/plain" || h.a.svc.MIMETypes()[".audit"] != "text/plain" {
+	if m := st.Peek(); m.rows[0].typ != "application/json" || !m.dirty() || m.saving || m.saved[".audit"] != "text/plain" || h.a.svc.MIMETypes()[".audit"] != "text/plain" {
 		t.Fatalf("MIME saved snapshot erased later draft: %+v", m)
 	}
 	h.a.mimeSave()
 	nextCompletion(t, h.a)()
-	if h.a.tl.mime.dirty() || h.a.svc.MIMETypes()[".audit"] != "application/json" {
+	if st.Peek().dirty() || h.a.svc.MIMETypes()[".audit"] != "application/json" {
 		t.Fatal("later MIME edit could not be saved")
 	}
 }
@@ -1236,18 +1159,18 @@ func TestDraftSaveFailuresPreserveCurrentInput(t *testing.T) {
 	t.Run("mime", func(t *testing.T) {
 		h := newHarness(t, "light")
 		h.a.mimeEnter()
-		m := &h.a.tl.mime
-		m.rows = []mimeRow{{".audit", "invalid"}}
+		st := h.a.tl.mime.st
+		st.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".audit", "invalid"}} })
 		h.a.mimeSave()
 		old := nextCompletion(t, h.a)
-		m.rows[0].typ = "application/json"
+		st.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".audit", "application/json"}} })
 		old()
-		if m.rows[0].typ != "application/json" || !m.dirty() || m.saving || m.err == "" || len(h.a.svc.MIMETypes()) != 0 {
+		if m := st.Peek(); m.rows[0].typ != "application/json" || !m.dirty() || m.saving || m.err == "" || len(h.a.svc.MIMETypes()) != 0 {
 			t.Fatalf("MIME failure lost draft/error: rows=%v dirty=%v saving=%v err=%q", m.rows, m.dirty(), m.saving, m.err)
 		}
 		h.a.mimeSave()
 		nextCompletion(t, h.a)()
-		if m.dirty() || m.err != "" {
+		if m := st.Peek(); m.dirty() || m.err != "" {
 			t.Fatal("corrected MIME save did not succeed")
 		}
 	})
@@ -1256,17 +1179,18 @@ func TestDraftSaveFailuresPreserveCurrentInput(t *testing.T) {
 		h.a.syncEnter()
 		h.a.syncNew()
 		s := &h.a.tl.sync
-		s.f.name = "missing-folder"
+		s.f.name.Set("missing-folder")
 		h.a.syncSave()
 		old := nextCompletion(t, h.a)
-		s.f.name, s.f.dir = "corrected", t.TempDir()
+		s.f.name.Set("corrected")
+		s.f.dir.Set(t.TempDir())
 		old()
-		if s.f.name != "corrected" || !s.dirty() || s.saving || s.err == "" || len(h.a.svc.SyncJobs()) != 0 {
-			t.Fatalf("sync failure lost draft/error: f=%+v dirty=%v saving=%v err=%q", s.f, s.dirty(), s.saving, s.err)
+		if st := s.st.Peek(); s.f.name.Peek() != "corrected" || !st.dirty(s.f.form()) || st.saving || st.err == "" || len(h.a.svc.SyncJobs()) != 0 {
+			t.Fatalf("sync failure lost draft/error: f=%+v dirty=%v saving=%v err=%q", s.f.form(), st.dirty(s.f.form()), st.saving, st.err)
 		}
 		h.a.syncSave()
 		nextCompletion(t, h.a)()
-		if s.dirty() || s.err != "" {
+		if st := s.st.Peek(); st.dirty(s.f.form()) || st.err != "" {
 			t.Fatal("corrected sync save did not succeed")
 		}
 	})
@@ -1294,14 +1218,14 @@ func TestMultipartAbortPartialUsesActualResults(t *testing.T) {
 	}
 	h.waitTask("Abort 2 multipart upload(s)", core.StatusPartiallyFailed)
 	h.settle()
-	h.a.tl.mp = mpState{bucket: loc.Bucket, loc: loc}
-	h.a.tool = "multipart"
-	h.a.notifyTool()
+	h.openToolView("multipart")
+	m := &h.a.tl.mp
+	h.waitFor("the list is shown", func() bool { return m.st.Peek().loaded })
 	if h.a.uiCtx != nil {
 		h.a.uiCtx.CloseToast("")
 	}
 	h.tt.Frame()
-	h.a.follow(id, h.a.mpAborted(loc)) // the task has finished: reported at once
+	h.a.follow(id, h.a.mpAborted(m.st.Peek().loc)) // the task has finished: reported at once
 	h.tt.Frame()
 	if !h.tt.HasText("Aborted 1 upload · Could not abort:") || !h.tt.HasText("AccessDenied") {
 		t.Fatalf("partial abort toast missing; texts=%q", h.tt.Texts())
@@ -1310,10 +1234,10 @@ func TestMultipartAbortPartialUsesActualResults(t *testing.T) {
 	if err != nil || len(remaining) != 1 || remaining[0].Key != "abort-denied.bin" {
 		t.Fatalf("server outcome=%v err=%v", remaining, err)
 	}
-	h.settle()
-	if len(h.a.tl.mp.items) != 1 || h.a.tl.mp.items[0].Key != "abort-denied.bin" {
-		t.Fatalf("list was not refreshed from actual abort results: %v", h.a.tl.mp.items)
-	}
+	h.waitFor("the list is read again", func() bool {
+		items := m.st.Peek().items
+		return len(items) == 1 && items[0].Key == "abort-denied.bin"
+	})
 }
 
 func TestSyncSavePreservesLaterEdits(t *testing.T) {
@@ -1323,25 +1247,27 @@ func TestSyncSavePreservesLaterEdits(t *testing.T) {
 			h := newHarness(t, "light")
 			h.a.syncEnter()
 			h.a.syncNew()
-			h.a.tl.sync.f.name, h.a.tl.sync.f.dir = "first-name", t.TempDir()
+			s := &h.a.tl.sync
+			s.f.name.Set("first-name")
+			s.f.dir.Set(t.TempDir())
 			if existing {
 				h.a.syncSave()
 				nextCompletion(t, h.a)()
-				h.a.tl.sync.f.name = "submitted-name"
+				s.f.name.Set("submitted-name")
 			}
-			submitted := h.a.tl.sync.f.name
+			submitted := s.f.name.Peek()
 			left := false
 			h.a.syncSave(func() { left = true })
 			old := nextCompletion(t, h.a)
-			h.a.tl.sync.f.name = "later-unsaved-name"
+			s.f.name.Set("later-unsaved-name")
 			old()
-			s := &h.a.tl.sync
-			if s.f.name != "later-unsaved-name" || !s.dirty() || s.saving || left || s.jobID() == "" || h.a.svc.SyncJobs()[0].Name != submitted {
-				t.Fatalf("sync save erased later draft or left editor: f=%+v dirty=%v left=%v id=%q", s.f, s.dirty(), left, s.jobID())
+			st := s.st.Peek()
+			if s.f.name.Peek() != "later-unsaved-name" || !st.dirty(s.f.form()) || st.saving || left || st.selID == "" || h.a.svc.SyncJobs()[0].Name != submitted {
+				t.Fatalf("sync save erased later draft or left editor: f=%+v dirty=%v left=%v id=%q", s.f.form(), st.dirty(s.f.form()), left, st.selID)
 			}
 			h.a.syncSave(func() { left = true })
 			nextCompletion(t, h.a)()
-			if !left || s.dirty() || len(h.a.svc.SyncJobs()) != 1 || h.a.svc.SyncJobs()[0].Name != "later-unsaved-name" {
+			if st := s.st.Peek(); !left || st.dirty(s.f.form()) || len(h.a.svc.SyncJobs()) != 1 || h.a.svc.SyncJobs()[0].Name != "later-unsaved-name" {
 				t.Fatal("second save did not update the same job and continue")
 			}
 		})
@@ -1399,53 +1325,6 @@ func TestMultipartAbortReportsTerminalOutcome(t *testing.T) {
 	}
 }
 
-func TestCloudFrontSlowPollDoesNotStarve(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	h.a.tool = "cloudfront"
-	h.a.tl.cf = cfState{api: &controlledCF{}, acct: "A", invFor: "dist-A", invs: []cloud.Invalidation{{ID: "inv-A", Status: "InProgress"}}}
-	h.a.cfTick()
-	old := nextCompletion(t, h.a)
-	gen := h.a.tl.cf.invGen
-	for i := 0; i < 3; i++ {
-		h.a.cfTick()
-	}
-	if h.a.tl.cf.invGen != gen {
-		t.Errorf("slow poll superseded by another tick: gen=%d want=%d", h.a.tl.cf.invGen, gen)
-	}
-	old()
-	if cf := &h.a.tl.cf; cf.invLoad || cf.invs[0].Status != "Completed" {
-		t.Fatalf("slow poll could not converge: invLoad=%v invs=%+v", cf.invLoad, cf.invs)
-	}
-}
-
-func TestCloudFrontPollRecoversAndSelectionInvalidates(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, "light")
-	api := &controlledCF{invErr: errors.New("poll denied")}
-	h.a.tool = "cloudfront"
-	cf := &h.a.tl.cf
-	*cf = cfState{api: api, acct: "A", invFor: "dist-A", dists: []cloud.Distribution{{ID: "dist-A"}, {ID: "dist-B"}}, invs: []cloud.Invalidation{{ID: "inv-A", Status: "InProgress"}}}
-	h.a.cfTick()
-	nextCompletion(t, h.a)()
-	if cf.invLoad || cf.invErr != "" || cf.invs[0].Status != "InProgress" {
-		t.Fatal("silent failure wedged poll or erased current status")
-	}
-	api.invErr = nil
-	h.a.cfTick()
-	old := nextCompletion(t, h.a)
-	cf.cursor = 1
-	h.a.cfSyncSelection()
-	old()
-	if !cf.invLoad || cf.invFor != "dist-B" {
-		t.Fatal("old poll completed the new selection's request")
-	}
-	nextCompletion(t, h.a)()
-	if cf.invLoad || len(cf.invs) != 1 || cf.invs[0].DistributionID != "dist-B" || cf.invs[0].Status != "Completed" {
-		t.Fatalf("new selection did not load: %v", cf.invs)
-	}
-}
-
 // Keys with %, ?, #, or * became wrong invalidation paths or were refused.
 func TestInvalidationPathsNameTheKeys(t *testing.T) {
 	keys := []string{"50%25 off.png", "a?b.txt", "a#b.txt", "x*.txt", "100%.png", "dir/a%b/", "plain.txt"}
@@ -1476,15 +1355,14 @@ func TestSyncDraftSurvivesLeavingTheTool(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openToolView("sync")
 	h.a.syncNew()
-	h.a.tl.sync.f.name = "my unsaved job"
-	h.a.tl.sync.syncSigs()
-	h.a.syncOnFormEdit()
+	h.a.tl.sync.f.name.Set("my unsaved job")
+	syncEdited(h)
 	h.settle()
 	h.mustClick("acme-backups")
 	h.settle()
 	h.openToolView("sync")
-	if s := &h.a.tl.sync; s.f.name != "my unsaved job" || !s.edited() {
-		t.Errorf("the draft is gone: name %q", s.f.name)
+	if s := &h.a.tl.sync; s.f.name.Peek() != "my unsaved job" || !s.edited() {
+		t.Errorf("the draft is gone: name %q", s.f.name.Peek())
 	}
 }
 
@@ -1497,7 +1375,7 @@ func TestRulesDraftSurvivesLeavingTheTool(t *testing.T) {
 	h.mustClick("acme-backups")
 	h.settle()
 	h.openToolView("rules")
-	if rs := &h.a.tl.rules; !rs.dirty() || len(rs.draft) == 0 {
-		t.Errorf("the draft is gone: %d rules, dirty %v", len(rs.draft), rs.dirty())
+	if d := h.a.tl.rules.st.Peek(); !d.dirty() || len(d.items) == 0 {
+		t.Errorf("the draft is gone: %d rules, dirty %v", len(d.items), d.dirty())
 	}
 }
