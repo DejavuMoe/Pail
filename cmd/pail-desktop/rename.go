@@ -162,7 +162,6 @@ func (a *app) renameInput(e Entry) {
 			a.commitRename(true)
 		})
 		in.Key("rename-in").Label(func() string {
-			a.langRev.Get()
 			return locales.RenameLabel()
 		}).AutoFocus().Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
 		in.OnChange(func() {

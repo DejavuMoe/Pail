@@ -379,7 +379,6 @@ func (a *app) paletteDialog() {
 			a.cmdRev.Get()
 			a.navRev.Get()
 			a.listingRev.Get()
-			a.langRev.Get()
 			a.themeSig.Get()
 			q := querySig.Get()
 			sc := scopeSig.Get()
@@ -482,7 +481,6 @@ func (a *app) paletteDialog() {
 			})
 			in := ui.TextInputBase(querySig).
 				Placeholder(func() string {
-					a.langRev.Get()
 					if sc := scopeSig.Get(); sc != "" {
 						return choiceTitle(locales.In(i18n.Locale()), sc)
 					}
@@ -497,7 +495,7 @@ func (a *app) paletteDialog() {
 				})
 			inputEl = in
 			in.Key("palette-input").
-				Label(func() string { a.langRev.Get(); return locales.PaletteLabel() }).
+				Label(func() string { return locales.PaletteLabel() }).
 				Style(style.FontSize(sizeBody), style.Grow(1), style.MinWidth(0)).
 				AutoFocus().
 				OnKey(func(ev ui.KeyEvent) bool {
@@ -528,7 +526,7 @@ func (a *app) paletteDialog() {
 					}
 					return false
 				})
-			ui.DynamicOn(a.langRev.Get, func(uint64) {
+			inLanguage(func() {
 				keycap(locales.PaletteEsc())
 			})
 		})
@@ -590,7 +588,6 @@ func (a *app) paletteDialog() {
 			})
 		}, func() {
 			ui.Text(func() string {
-				a.langRev.Get()
 				return locales.PaletteNoMatch()
 			}).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.TextMuted), style.Padding(24, 16), style.TextAlign(style.Center), style.NoShrink(true))
 		})

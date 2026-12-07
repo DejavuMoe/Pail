@@ -143,12 +143,10 @@ func (a *app) deleteDialog() {
 	d := &a.del
 	dialog(a.delOpenSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		return locales.DialogsDeleteTitle(locales.CommonItems(len(d.keys)))
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				fieldRow(locales.CommonAccount(), a.account().Name, false)
 				fieldRow(locales.CommonBucket(), d.loc.Bucket, false)
@@ -178,7 +176,6 @@ func (a *app) deleteDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			confirmButtons(dangerButton, locales.DialogsDeleteButton(locales.CommonItems(len(d.keys))), d.state == delCounting, a.closeDelete, a.confirmDelete)
 		})
 	})
@@ -187,7 +184,6 @@ func (a *app) deleteDialog() {
 // folderDialog creates a folder with inline validation.
 func (a *app) folderDialog() {
 	dialog(a.newFolderSig, func() string {
-		a.langRev.Get()
 		return locales.DialogsNewFolder()
 	}, func() {
 		nameSig := ui.NewSignal(a.folderDlg.name)
@@ -195,13 +191,11 @@ func (a *app) folderDialog() {
 			nameSig.Set(a.folderDlg.name)
 		})
 		ui.Dynamic(func() {
-			a.langRev.Get()
 			sc := a.scopeSig.Get()
 			fieldRow(locales.DialogsIn(), sc.Bucket+"/"+sc.Prefix, true)
 		})
 		errText := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			name := strings.TrimSpace(nameSig.Get())
 			if name != "" {
 				if e := a.folderError(name); e != "" {
@@ -226,7 +220,7 @@ func (a *app) folderDialog() {
 			ui.Text(errText).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger), s.Height(16))
 		})
 	}, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			confirmButtons(primaryButton, locales.CommonCreate(), func() bool {
 				a.dlgRev.Get()
 				name := strings.TrimSpace(a.folderDlg.name)
@@ -242,12 +236,10 @@ func (a *app) confirmDialog() {
 	cf := &a.confirm
 	dialog(a.confirmOpenSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		return cf.title
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if len(cf.rows) > 0 {
 				ui.Column().Style(s.Gap(8)).Children(func() {
 					for _, r := range cf.rows {
@@ -262,7 +254,6 @@ func (a *app) confirmDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			solid := primaryButton
 			if cf.danger {
 				solid = dangerButton

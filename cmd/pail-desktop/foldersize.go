@@ -273,7 +273,6 @@ func (a *app) folderSizeCell(e Entry, dropKeySig *ui.Signal[string], realTheme *
 	box.Tooltip(func() string {
 		a.sizeRev.Get()
 		a.scopeSig.Get()
-		a.langRev.Get()
 		fs := a.folderSizeOf(e.Key)
 		switch {
 		case fs == nil:
@@ -306,7 +305,6 @@ func (a *app) folderSizeCell(e Entry, dropKeySig *ui.Signal[string], realTheme *
 			switch kind {
 			case sizeKindNone:
 				ui.Text(func() string {
-					a.langRev.Get()
 					return locales.ObjectsSizeUnknown()
 				}).Style(
 					style.FontSize(sizeSecondary),
@@ -339,7 +337,6 @@ func (a *app) folderSizeCell(e Entry, dropKeySig *ui.Signal[string], realTheme *
 			case sizeKindFailed:
 				ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
 				ui.Text(func() string {
-					a.langRev.Get()
 					return locales.ObjectsSizeFailed()
 				}).Style(
 					style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger),

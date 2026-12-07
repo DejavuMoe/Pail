@@ -606,7 +606,6 @@ func (a *app) securitySection() {
 		ui.Dynamic(func() {
 			a.toolRev.Get()
 			a.navRev.Get()
-			a.langRev.Get()
 			if u.keyringDown && !a.vaultMode() {
 				warnNotice(locales.VaultNoKeychain())
 			}
@@ -716,7 +715,6 @@ func (a *app) lockIndicator() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.toolRev.Get()
-			a.langRev.Get()
 			unlocked := a.vu.state.Unlocked
 			icon, text, tip := "lock", locales.VaultLocked(), locales.VaultLockedTip()
 			if unlocked {
@@ -797,11 +795,10 @@ func (a *app) pwFooter(d *pwDialog, busyText, action func() string, cancel, subm
 			return d.busy
 		}, func() {
 			loadingLine(func() string {
-				a.langRev.Get()
 				return busyText()
 			})
 		})
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			busy := func() bool {
 				a.dlgRev.Get()
 				return d.busy
@@ -836,7 +833,6 @@ func (a *app) createVaultDialog() {
 	})
 	dialog(openSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if d.existing {
 			return locales.VaultExistingTitle()
 		}
@@ -850,13 +846,11 @@ func (a *app) createVaultDialog() {
 		})
 		pe := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			p, _ := d.createProblems()
 			return p
 		}
 		ce := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			_, c := d.createProblems()
 			return c
 		}
@@ -911,7 +905,6 @@ func (a *app) toKeychainDialog() {
 		d.open = on
 	})
 	dialog(openSig, func() string {
-		a.langRev.Get()
 		return locales.VaultToKeychainTitle()
 	}, func() {
 		pwSig := ui.NewSignal(d.pw)
@@ -954,7 +947,6 @@ func (a *app) changePasswordDialog() {
 		d.open = on
 	})
 	dialog(openSig, func() string {
-		a.langRev.Get()
 		return locales.VaultChangeTitle()
 	}, func() {
 		oldSig := ui.NewSignal(d.old)
@@ -967,7 +959,6 @@ func (a *app) changePasswordDialog() {
 		})
 		oldErr := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if d.err != "" {
 				return d.err
 			}
@@ -978,13 +969,11 @@ func (a *app) changePasswordDialog() {
 		}
 		pe := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			p, _ := newPasswordProblems(d.pw, d.pw2, d.tried)
 			return p
 		}
 		ce := func() string {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			_, c := newPasswordProblems(d.pw, d.pw2, d.tried)
 			return c
 		}
@@ -1028,7 +1017,6 @@ func (a *app) unlockDialog() {
 		d.open = on
 	})
 	dialog(openSig, func() string {
-		a.langRev.Get()
 		return locales.VaultUnlockTitle()
 	}, func() {
 		pwSig := ui.NewSignal(d.pw)
@@ -1091,7 +1079,6 @@ func (a *app) resetDialog() {
 		r.open = on
 	})
 	dialog(openSig, func() string {
-		a.langRev.Get()
 		return locales.VaultResetTitle()
 	}, func() {
 		typedSig := ui.NewSignal(r.typed)
@@ -1100,7 +1087,6 @@ func (a *app) resetDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(s.Gap(4)).Children(func() {
 				ui.Text(locales.VaultResetLine1()).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 				mutedText(locales.VaultResetLine2())
@@ -1138,7 +1124,6 @@ func (a *app) resetDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if r.err != "" {
 				resultLine("circle-alert", s.Palette.Danger, r.err)
 			}

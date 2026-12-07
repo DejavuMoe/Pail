@@ -51,11 +51,9 @@ func (a *app) transferCounts() {
 	cmd := a.cmd("transfers")
 	b := ui.ButtonBase().Key("transfers").
 		Label(func() string {
-			a.langRev.Get()
 			return cmd.text()
 		}).
 		Tooltip(func() string {
-			a.langRev.Get()
 			return cmd.tooltip()
 		}).
 		Expanded(a.transfersOpenSig).
@@ -105,7 +103,6 @@ func (a *app) tookIndicator() {
 	ui.Show(hasOps, func() {
 		tipMemo := ui.NewMemo(func() string {
 			a.opsRev.Get()
-			a.langRev.Get()
 			if a.took.what != "" {
 				return a.took.tip()
 			}
@@ -121,7 +118,6 @@ func (a *app) tookIndicator() {
 		b := ui.ButtonBase().Key("took").
 			Label(tipMemo).
 			Tooltip(func() string {
-				a.langRev.Get()
 				return tipMemo.Get() + " · " + locales.StatusbarRecentHint()
 			}).
 			Expanded(a.opsOpenSig).
@@ -154,7 +150,6 @@ func (a *app) statusBrowse(dot func()) {
 	ui.Show(hasBucket, func() {
 		itemsMemo := ui.NewMemo(func() string {
 			a.listingRev.Get()
-			a.langRev.Get()
 			items := locales.CommonItems(len(a.rows))
 			if a.searchSig.Get() != "" {
 				items = locales.StatusbarItemsOf(len(a.rows), groupInt(len(a.raw)))
@@ -169,7 +164,6 @@ func (a *app) statusBrowse(dot func()) {
 		// same; the status bar names a single choice only. A folder has no size
 		// to give.
 		selMemo := ui.NewMemo(func() string {
-			a.langRev.Get()
 			switch folders, files, bytes := a.selectedInfo(); {
 			case files == 1 && folders == 0:
 				return locales.StatusbarSelected("1", humanBytes(bytes))

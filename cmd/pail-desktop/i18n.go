@@ -10,6 +10,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 )
 
 // Languages: the messages live in locales/*.json and the typed functions in
@@ -140,6 +141,16 @@ func (a *app) flushLanguage() {
 			}
 		}
 	})
+}
+
+// inLanguage makes fn's elements, and makes them anew as the language
+// changes, and only then. MyGo says again in place what a body shows as it
+// was said (ui.Text(locales.Title())) and reruns the bindings, memos and
+// effects that said a message; a body that makes something else of its
+// messages (joins or formats them, keeps them in a struct) and runs in a
+// Dynamic, a Show branch or a dialog is made anew here.
+func inLanguage(fn func()) {
+	ui.DynamicOn(i18n.Locale, func(string) { fn() })
 }
 
 // languageItems is the native menu's Language submenu: radio items, each

@@ -301,7 +301,6 @@ func (a *app) updatesSection() {
 			})
 			ui.Dynamic(func() {
 				a.toolRev.Get()
-				a.langRev.Get()
 				a.updateStatusRow(a.svc.Settings().Updates.LastCheck)
 			})
 			a.settingsRow(locales.UpdatesChanges(), "", func() {
@@ -314,7 +313,6 @@ func (a *app) updatesSection() {
 		}, func() {
 			ui.Text(func() string {
 				a.toolRev.Get()
-				a.langRev.Get()
 				if a.upd.unsupported == nil {
 					return ""
 				}

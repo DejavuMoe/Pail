@@ -141,7 +141,6 @@ type app struct {
 	dlgRev     *ui.Signal[uint64]
 	toolRev    *ui.Signal[uint64]
 	cmdRev     *ui.Signal[uint64]
-	langRev    *ui.Signal[uint64]
 
 	// Dialog open signals paired with the dialog structs below (all initialized
 	// in newApp so modalOpen and ui.DialogBase never dereference a nil signal).
@@ -468,7 +467,6 @@ func newApp(svc *core.Service, opts options) *app {
 		dlgRev:           revSig(),
 		toolRev:          revSig(),
 		cmdRev:           revSig(),
-		langRev:          revSig(),
 
 		delOpenSig:      sigOf(false),
 		newFolderSig:    sigOf(false),
@@ -701,18 +699,6 @@ func (a *app) notifyTool() {
 func (a *app) notifyCmd() {
 	bumpRev(a.cmdRev)
 	a.syncMenu()
-}
-
-func (a *app) notifyLang() {
-	bumpRev(a.langRev)
-	bumpRev(a.navRev)
-	bumpRev(a.listingRev)
-	bumpRev(a.headRev)
-	bumpRev(a.tasksRev)
-	bumpRev(a.opsRev)
-	bumpRev(a.toolRev)
-	bumpRev(a.dlgRev)
-	a.notifyCmd()
 }
 
 // Pane, tab, and theme setters keep struct fields and reactive signals in sync.

@@ -261,7 +261,6 @@ func (a *app) objects() {
 				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
 					ui.Spinner().Style(style.Width(22), style.Height(22))
 					mutedText(func() string {
-						a.langRev.Get()
 						return locales.ObjectsLoading(a.bucketLabel(a.scopeSig.Get().Bucket))
 					})
 				})
@@ -289,7 +288,6 @@ func (a *app) objects() {
 			).PassThrough(true).Children(func() {
 				ui.Icon(icons.Get("upload")).Style(style.FontSize(24), style.TextColor(style.Palette.Accent))
 				ui.Text(func() string {
-					a.langRev.Get()
 					sc := a.scopeSig.Get()
 					return locales.ObjectsDropToUpload(a.bucketLabel(sc.Bucket) + "/" + sc.Prefix)
 				}).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text))
@@ -303,12 +301,9 @@ func (a *app) table() {
 	readTheme := themeReader()
 	realTheme := ui.NewMemo(readTheme)
 
-	type tableColsKey struct {
-		tier int
-		lang uint64
-	}
+	type tableColsKey struct{ tier int }
 	ui.DynamicOn(func() tableColsKey {
-		return tableColsKey{tier: a.layout().colTier, lang: a.langRev.Get()}
+		return tableColsKey{tier: a.layout().colTier}
 	}, func(ck tableColsKey) {
 		cols := visibleColumns(ck.tier)
 		visIDs := columnIDs(cols)
@@ -496,7 +491,6 @@ func (a *app) table() {
 					RowLabel(func(e Entry) string { return e.Name }).
 					RowHeight(tableRowH).
 					Label(func() string {
-						a.langRev.Get()
 						return locales.ObjectsTable()
 					}).
 					Style(style.Grow(1), style.MinHeight(0))
@@ -632,7 +626,6 @@ func (a *app) dropHint() {
 			fgTok(func(k tokens) style.Color { return k.TextSubtle }),
 		)
 		ui.Text(func() string {
-			a.langRev.Get()
 			return locales.ObjectsDropHint()
 		}).Style(
 			style.FontSize(sizeSecondary),
@@ -705,11 +698,9 @@ func (a *app) selectAllBox() {
 		Checked(func() bool { return stMemo.Get() == checkOn }).
 		AccessMixed(func() bool { return stMemo.Get() == checkMixed }).
 		Label(func() string {
-			a.langRev.Get()
 			return cmd.text()
 		}).
 		Tooltip(func() string {
-			a.langRev.Get()
 			return cmd.tooltip()
 		})
 	box.OnClick(func() {
@@ -754,7 +745,6 @@ func (a *app) openSelected() {
 
 func (a *app) listErrorBanner() {
 	errorBanner(nil, func() string {
-		a.langRev.Get()
 		return locales.ObjectsListFailed(a.scopeSig.Get().Bucket, a.listErrSig.Get())
 	}, a.loadingSig, a.reload)
 }
@@ -762,7 +752,6 @@ func (a *app) listErrorBanner() {
 func (a *app) emptyState() {
 	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
 		ui.Dynamic(func() {
-			a.langRev.Get()
 			del := a.deletedModeSig.Get()
 			search := a.searchSig.Get()
 			name, title, sub := "folder-open", locales.ObjectsEmptyTitle(), locales.ObjectsEmptySub()

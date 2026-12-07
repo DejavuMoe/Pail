@@ -1003,10 +1003,9 @@ func (a *app) syncDiscardDialog() {
 	s := &a.tl.sync
 	dialog(a.syncDiscOpenSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		return locales.SyncDiscardTitle(s.dsc.name)
 	}, nil, func() {
-		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+		inLanguage(func() {
 			buttonRow(func() {
 				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
 					s.dsc.open, s.dsc.then = false, nil

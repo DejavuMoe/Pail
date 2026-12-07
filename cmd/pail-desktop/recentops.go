@@ -190,7 +190,6 @@ func (a *app) recentOpsPopover(anchor ui.Element) {
 			style.Height(panelH),
 			style.Margin(4, 0, 0, 0),
 		).Label(func() string {
-			a.langRev.Get()
 			return locales.RecentOpsTitle()
 		})
 		overlayPanel(panel, overlayPopover)
@@ -198,7 +197,6 @@ func (a *app) recentOpsPopover(anchor ui.Element) {
 
 		ui.Row().Key("ops-head").Style(style.Height(opsHeadH), style.Padding(0, 8, 0, 12), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 			ui.Text(func() string {
-				a.langRev.Get()
 				return locales.RecentOpsTitle()
 			}).Style(style.FontSize(sizeBody), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			ui.Show(func() bool { return len(opsMemo.Get()) > 0 }, func() {
@@ -206,7 +204,7 @@ func (a *app) recentOpsPopover(anchor ui.Element) {
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return len(opsMemo.Get()) > 0 }, func() {
-				ui.DynamicOn(a.langRev.Get, func(uint64) {
+				inLanguage(func() {
 					ghostButton(nil, locales.RecentOpsClear(), locales.RecentOpsClearTip(), false).Style(style.Height(24)).OnClick(a.clearOps)
 				})
 			})
@@ -214,7 +212,6 @@ func (a *app) recentOpsPopover(anchor ui.Element) {
 		hairline().Style(style.NoShrink(true))
 		ui.Dynamic(func() {
 			ops := opsMemo.Get()
-			a.langRev.Get()
 			winH := winSize.Get().Height
 			if len(ops) == 0 {
 				emptyBlock("history", locales.RecentOpsEmpty(), "", 0)

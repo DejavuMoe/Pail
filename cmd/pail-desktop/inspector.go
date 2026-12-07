@@ -5,6 +5,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -33,8 +34,8 @@ func (a *app) inspectorTabBar() {
 			t := t
 			on := func() bool { return a.inspTabSig.Get() == idx }
 			tab := tabs.Tab().
-				Label(func() string { a.langRev.Get(); return t.label() }).
-				Tooltip(func() string { a.langRev.Get(); return t.label() }).
+				Label(func() string { return t.label() }).
+				Tooltip(func() string { return t.label() }).
 				Style(
 					style.Width(28), style.Height(28), style.Radius(RadiusControl),
 					style.Align(style.Center), style.Justify(style.Center),
@@ -77,7 +78,7 @@ func (a *app) inspectorBody() {
 		mode    int
 		key     string
 		inspTab int
-		lang    uint64
+		lang    string
 	}
 	const (
 		modeFolderSummary = iota
@@ -93,7 +94,7 @@ func (a *app) inspectorBody() {
 		a.selSet.Len()
 		del := a.deletedModeSig.Get()
 		tab := a.inspTabSig.Get()
-		lang := a.langRev.Get()
+		lang := i18n.Locale()
 		n := a.selectedCount()
 		key, _ := a.soleSelected()
 		switch {
@@ -118,7 +119,6 @@ func (a *app) inspectorBody() {
 				a.listingRev.Get()
 				a.selSet.Len()
 				a.deletedModeSig.Get()
-				a.langRev.Get()
 				a.deletedInspector()
 			})
 		case modeMultiHeaders:
@@ -128,7 +128,6 @@ func (a *app) inspectorBody() {
 				a.rowsSig.Get()
 				a.listingRev.Get()
 				a.selSet.Len()
-				a.langRev.Get()
 				a.multiSummary()
 			})
 		case modeObject:
@@ -137,7 +136,6 @@ func (a *app) inspectorBody() {
 			ui.Dynamic(func() {
 				a.rowsSig.Get()
 				a.listingRev.Get()
-				a.langRev.Get()
 				idx, ok := a.byKey[k.key]
 				if !ok || idx < 0 || idx >= len(a.rows) {
 					return
@@ -151,7 +149,6 @@ func (a *app) inspectorBody() {
 				a.listingRev.Get()
 				a.loadingSig.Get()
 				a.navRev.Get()
-				a.langRev.Get()
 				a.currentFolderSummary()
 			})
 		}
@@ -223,7 +220,6 @@ func (a *app) folderOverview(e Entry) {
 func (a *app) folderSizeDetail(e Entry) {
 	ui.Dynamic(func() {
 		a.sizeRev.Get()
-		a.langRev.Get()
 		fs := a.folderSizeOf(e.Key)
 		switch {
 		case fs != nil && fs.state == sizeReady:
@@ -271,7 +267,6 @@ func (a *app) objectTabs(key string, inspTab int) {
 					ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.NoShrink(true), style.Margin(1, 0, 1, 0))
 					ui.Text(func() string {
 						a.headRev.Get()
-						a.langRev.Get()
 						return locales.InspectorLoadFailed(a.headErr)
 					}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
 				})
@@ -295,7 +290,6 @@ func (a *app) objectTabs(key string, inspTab int) {
 				a.headRev.Get()
 				a.scopeSig.Get()
 				a.navRev.Get()
-				a.langRev.Get()
 				a.overviewTab(e)
 			})
 		case 1:

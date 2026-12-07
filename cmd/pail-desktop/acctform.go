@@ -551,7 +551,6 @@ func (a *app) accountDialog() {
 	}
 	dialogWHead(a.afOpenSig, func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if f.editing != "" {
 			return locales.AcctTitleEdit()
 		}
@@ -617,7 +616,6 @@ func (a *app) accountFields() {
 
 	errsMemo := ui.NewMemoFunc(func() map[string]string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if !f.tried {
 			return nil
 		}
@@ -642,7 +640,6 @@ func (a *app) accountFields() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			a.linkNotice()
 		})
 	})
@@ -676,7 +673,6 @@ func (a *app) accountFields() {
 	})
 	regionPh := func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if credsSig.Get() == core.CredProfile || credsSig.Get() == core.CredDefault {
 			if r := f.selectedProfileRegion(); r != "" {
 				return locales.AcctRegionFromProfile(r)
@@ -789,7 +785,6 @@ func (a *app) accountFields() {
 			}, func() {
 				selectBoxDetailFn(locales.AcctProfile(), profilePickSig, func() []choiceDetail {
 					a.dlgRev.Get()
-					a.langRev.Get()
 					return f.profileChoices()
 				}, locales.CommonChoose(), 0).OnChange(func() {
 					f.profilePick = profilePickSig.Peek()
@@ -905,7 +900,6 @@ func (a *app) accountFooter() {
 	})
 	ui.Dynamic(func() {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		testState := f.test
 		if (testState == testOK || testState == testFailed) && f.sig() != f.testSig {
 			testState = testIdle

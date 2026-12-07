@@ -177,7 +177,6 @@ func (a *app) signedDialog() {
 	openSig := dlgOpenSig(f.open, &f.openSig)
 	ui.Watch(openSig.Get, func(on, _ bool) { f.open = on })
 	dialogW(openSig, func() string {
-		a.langRev.Get()
 		return locales.SignedTitle()
 	}, 480, func() {
 		methodSig := ui.NewSignal(f.method)
@@ -194,7 +193,6 @@ func (a *app) signedDialog() {
 		})
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			ui.Column().Style(style.Gap(8)).Children(func() {
 				fieldRow(locales.CommonAccount(), a.account().Name, false)
 				fieldRow(locales.CommonBucket(), f.loc.Bucket, false)
@@ -216,7 +214,6 @@ func (a *app) signedDialog() {
 	}, func() {
 		ui.Dynamic(func() {
 			a.dlgRev.Get()
-			a.langRev.Get()
 			if f.err != "" {
 				errorLine(f.err)
 			}
@@ -277,7 +274,6 @@ func (a *app) signedOptions(methodSig, expirySig *ui.Signal[int], amountSig *ui.
 	})
 	expErr := func() string {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		_, msg := f.ttl()
 		return msg
 	}
@@ -340,7 +336,6 @@ func (a *app) signedResult() {
 	f := &a.objOps.sg
 	ui.Dynamic(func() {
 		a.dlgRev.Get()
-		a.langRev.Get()
 		if len(f.res) == 0 {
 			return
 		}

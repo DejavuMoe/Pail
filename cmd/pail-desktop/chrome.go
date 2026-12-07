@@ -84,16 +84,13 @@ func installMenu(a *app, goos string, set func(*mygo.Menu), redraw func()) bool 
 func (a *app) barRight() {
 	ui.Show(func() bool { return a.toolSig.Get() == "" }, func() {
 		ui.Dynamic(func() {
-			a.langRev.Get()
 			a.toggleButton("inspector", a.inspectorOpenSig.Get())
 		})
 	})
 	ui.Dynamic(func() {
-		a.langRev.Get()
 		a.toggleButton("transfers", a.transfersOpenSig.Get())
 	})
 	ui.Dynamic(func() {
-		a.langRev.Get()
 		a.moreMenu()
 	})
 }
