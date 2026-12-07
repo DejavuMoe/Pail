@@ -2,34 +2,34 @@
   "comment": "Most bytes each target of a release may weigh: its user archive, its update archive, and the desktop program unpacked. Each is the size of a real release plus 5% headroom, rounded up to 10 KiB. A build over a limit fails verify-release; raise a limit here, in the commit that grows the build on purpose.",
   "targets": {
     "windows/amd64": {
-      "archive": 11294720,
-      "update": 11304960,
-      "desktop": 28098560
+      "archive": 12646400,
+      "update": 12646400,
+      "desktop": 32583680
     },
     "windows/arm64": {
-      "archive": 10045440,
-      "update": 10045440,
-      "desktop": 25098240
+      "archive": 11202560,
+      "update": 11202560,
+      "desktop": 29194240
     },
     "linux/amd64": {
-      "archive": 10864640,
-      "update": 10864640,
-      "desktop": 28170240
+      "archive": 12328960,
+      "update": 12328960,
+      "desktop": 32931840
     },
     "linux/arm64": {
-      "archive": 9789440,
-      "update": 9789440,
-      "desktop": 25538560
+      "archive": 11100160,
+      "update": 11100160,
+      "desktop": 30003200
     },
     "darwin/amd64": {
-      "archive": 10741760,
-      "update": 10741760,
-      "desktop": 27996160
+      "archive": 12093440,
+      "update": 12093440,
+      "desktop": 32532480
     },
     "darwin/arm64": {
-      "archive": 9891840,
-      "update": 9891840,
-      "desktop": 25487360
+      "archive": 11110400,
+      "update": 11110400,
+      "desktop": 29716480
     }
   }
 }

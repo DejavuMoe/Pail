@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"debug/buildinfo"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -42,12 +43,7 @@ func extras(version, osName, arch string, files map[string]archiveFile, requireI
 		return []extra{
 			{base + "-cli.tar.gz", true, func(data []byte) error { return verifyCLIArchive(data, version, arch) }},
 			{base + ".deb", true, func(data []byte) error { return verifyDeb(data, version, arch, files) }},
-			{base + ".rpm", requireInstallers, func(data []byte) error {
-				if len(data) < 1<<20 || !bytes.HasPrefix(data, []byte{0xed, 0xab, 0xee, 0xdb}) {
-					return errors.New("not an RPM package")
-				}
-				return nil
-			}},
+			{base + ".rpm", requireInstallers, verifyRpm},
 		}
 	case "darwin":
 		return []extra{{base + ".dmg", requireDmg, func(data []byte) error {
@@ -153,10 +149,19 @@ func verifyDeb(data []byte, version, arch string, files map[string]archiveFile) 
 	}); err != nil {
 		return fmt.Errorf("control: %w", err)
 	}
-	for _, line := range []string{"Package: pail", "Version: " + strings.Replace(version, "-", "~", 1), "Architecture: " + arch, "Depends: libgtk-3-0t64 | libgtk-3-0"} {
+	for _, line := range []string{
+		"Package: pail",
+		"Version: " + strings.Replace(version, "-", "~", 1),
+		"Architecture: " + arch,
+		"Depends: libgtk-4-1 (>= 4.14)",
+		"Recommends: ca-certificates",
+	} {
 		if !strings.Contains("\n"+control, "\n"+line+"\n") {
 			return fmt.Errorf("control lacks %q", line)
 		}
+	}
+	if strings.Contains(control, "appindicator") {
+		return errors.New("control still references appindicator")
 	}
 	want := map[string]bool{
 		"./opt/pail/pail-desktop": false, "./opt/pail/pail": false, "./opt/pail/LICENSE": false,
@@ -214,6 +219,63 @@ func verifyDeb(data []byte, version, arch string, files map[string]archiveFile) 
 		}
 	}
 	return nil
+}
+
+// verifyRpm checks the RPM package header and dependencies.
+func verifyRpm(data []byte) error {
+	if len(data) < 1<<20 || !bytes.HasPrefix(data, []byte{0xed, 0xab, 0xee, 0xdb}) {
+		return errors.New("not an RPM package")
+	}
+	hdr, err := rpmMainHeaderStore(data)
+	if err != nil {
+		return err
+	}
+	for _, want := range []string{
+		"libgtk-4.so.1()(64bit)",
+		"(gtk4 >= 4.14 or libgtk-4-1 >= 4.14)",
+		"ca-certificates",
+	} {
+		if !bytes.Contains(hdr, append([]byte(want), 0)) {
+			return fmt.Errorf("RPM header lacks %q", want)
+		}
+	}
+	for _, forbidden := range []string{"libgtk-3", "appindicator"} {
+		if bytes.Contains(hdr, []byte(forbidden)) {
+			return fmt.Errorf("RPM header still references %q", forbidden)
+		}
+	}
+	return nil
+}
+
+// rpmMainHeaderStore slices the uncompressed data store of an RPM package's
+// main header (after the 96-byte lead and the 8-byte-aligned signature header).
+func rpmMainHeaderStore(data []byte) ([]byte, error) {
+	rpmHeaderMagic := []byte{0x8e, 0xad, 0xe8, 0x01, 0x00, 0x00, 0x00, 0x00}
+	parseSection := func(off uint64, aligned bool) (store []byte, next uint64, err error) {
+		if off+16 > uint64(len(data)) || !bytes.Equal(data[off:off+8], rpmHeaderMagic) {
+			return nil, 0, errors.New("invalid RPM header")
+		}
+		nindex := uint64(binary.BigEndian.Uint32(data[off+8 : off+12]))
+		hsize := uint64(binary.BigEndian.Uint32(data[off+12 : off+16]))
+		storeStart := off + 16 + nindex*16
+		storeEnd := storeStart + hsize
+		if storeStart < off || storeEnd < storeStart || storeEnd > uint64(len(data)) {
+			return nil, 0, errors.New("truncated RPM header")
+		}
+		next = storeEnd
+		if aligned {
+			if rem := hsize % 8; rem != 0 {
+				next += 8 - rem
+			}
+		}
+		return data[storeStart:storeEnd], next, nil
+	}
+	_, mainOff, err := parseSection(96, true)
+	if err != nil {
+		return nil, err
+	}
+	store, _, err := parseSection(mainOff, false)
+	return store, err
 }
 
 // walkTarGz calls f with each entry of a .tar.gz and its contents.

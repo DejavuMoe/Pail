@@ -108,6 +108,7 @@ jobs:
         run: |
           test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
           go vet -tags pail_demo,pail_pprof ./cmd/pail-desktop
+          go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.2 vet ./cmd/pail-desktop
           node --test scripts/*.test.mjs
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
           sh scripts/test-publish-site.sh

@@ -121,8 +121,8 @@ Version: %s
 Architecture: %s
 Maintainer: %s
 Installed-Size: %d
-Depends: libgtk-3-0t64 | libgtk-3-0
-Recommends: libayatana-appindicator3-1, ca-certificates
+Depends: libgtk-4-1 (>= 4.14)
+Recommends: ca-certificates
 Section: net
 Priority: optional
 Homepage: %s
@@ -209,8 +209,8 @@ Summary: ` + pkgSummary + `
 License: MIT
 URL: ` + pkgHomepage + `
 AutoReqProv: no
-Requires: libgtk-3.so.0()(64bit)
-Recommends: libayatana-appindicator3.so.1()(64bit)
+Requires: libgtk-4.so.1()(64bit)
+Requires: (gtk4 >= 4.14 or libgtk-4-1 >= 4.14)
 Recommends: ca-certificates
 
 %description
