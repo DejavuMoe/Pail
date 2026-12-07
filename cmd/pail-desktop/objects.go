@@ -227,14 +227,13 @@ const (
 func (a *app) objects() {
 	fileDragOver := ui.NewSignal(false)
 	modeMemo := ui.NewMemo(func() objectsViewMode {
-		a.listingRev.Get()
 		err := a.listErrSig.Get()
 		loading := a.loadingSig.Get()
 		rows := a.rowsSig.Get()
 		switch {
 		case err != "" && len(rows) == 0:
 			return objectsModeError
-		case loading && len(a.raw) == 0:
+		case loading && a.rawNSig.Get() == 0:
 			return objectsModeLoading
 		case len(rows) == 0:
 			return objectsModeEmpty
@@ -300,6 +299,25 @@ func (a *app) table() {
 	readTok := tokensReader()
 	readTheme := themeReader()
 	realTheme := ui.NewMemo(readTheme)
+
+	// The rename, cut and deleted marks of the rows. Other files write them
+	// (mg.ren, mg.clip, mg.del) and announce them with notifyListing; a watch
+	// turns them into answers per key, so that a mark that moves wakes the
+	// rows it is about rather than every row.
+	renKey := ui.NewMemo(func() string {
+		a.listingRev.Get()
+		return a.mg.ren.key
+	})
+	renaming := ui.NewSelector[string](renKey)
+	cut, deleted := ui.NewSet[string](), ui.NewSet[string]()
+	// While no row is marked, as most of the time, a row asks only this: its
+	// own answers are made once there is something to ask about.
+	anyMark := ui.NewMemo(func() bool { return cut.Len() > 0 || deleted.Len() > 0 })
+	ui.Watch(func() uint64 {
+		a.scopeSig.Get()
+		a.deletedModeSig.Get()
+		return a.listingRev.Get()
+	}, func(_, _ uint64) { a.markRows(cut, deleted) })
 
 	type tableColsKey struct{ tier int }
 	ui.DynamicOn(func() tableColsKey {
@@ -386,20 +404,9 @@ func (a *app) table() {
 			case "check":
 				a.rowCheck(e, everyBox, hoverSel, realTheme, text.label, checkEls)
 			case "name":
-				deletedMemo := ui.NewMemo(func() bool {
-					a.listingRev.Get()
-					a.deletedModeSig.Get()
-					return a.isDeletedRow(e.Key)
-				})
-				fadedMemo := ui.NewMemo(func() bool {
-					a.listingRev.Get()
-					a.deletedModeSig.Get()
-					return a.isDeletedRow(e.Key) || a.isCutRow(e.Key)
-				})
-				renamingMemo := ui.NewMemo(func() bool {
-					a.listingRev.Get()
-					return a.mg.ren.key == e.Key
-				})
+				deletedMemo := ui.NewMemo(func() bool { return anyMark.Get() && deleted.Has(e.Key) })
+				fadedMemo := ui.NewMemo(func() bool { return anyMark.Get() && (deleted.Has(e.Key) || cut.Has(e.Key)) })
+				renamingMemo := ui.NewMemo(func() bool { return renKey.Get() != "" && renaming.Is(e.Key) })
 				cell := ui.Row().Key("name").Style(
 					style.Height(18), style.Gap(8), style.MinWidth(0), style.Align(style.Center),
 					style.When(func() bool { return dropSel.Is(e.Key) },
@@ -581,10 +588,11 @@ func (a *app) dropHintRoom() float32 {
 	if a.bodyHMemo != nil {
 		bh = a.bodyHMemo.Get()
 	}
-	if a.listingRev != nil {
-		a.listingRev.Get()
+	rows := a.rows
+	if a.rowsSig != nil {
+		rows = a.rowsSig.Get()
 	}
-	room := bh - topBarH - pathBarH - tableBodyTop - float32(len(a.rows))*tableRowH
+	room := bh - topBarH - pathBarH - tableBodyTop - float32(len(rows))*tableRowH
 	if a.selectedCount() >= 2 {
 		room -= selBarH
 	}
@@ -595,10 +603,7 @@ func (a *app) dropHintRoom() float32 {
 // hint: nothing loading, no filter, no deleted view, a failed page leaves the
 // banner in the way, and uploads possible here.
 func (a *app) dropHintShown() bool {
-	if a.listingRev != nil {
-		a.listingRev.Get()
-	}
-	if a.loading || a.search != "" || a.mg.del.on || a.listErr != "" || len(a.rows) == 0 {
+	if a.loadingSig.Get() || a.searchSig.Get() != "" || a.deletedModeSig.Get() || a.listErrSig.Get() != "" || len(a.rowsSig.Get()) == 0 {
 		return false
 	}
 	if cmd := a.cmd("upload.files"); cmd == nil || !a.cmdOn(cmd) {
@@ -613,8 +618,7 @@ func (a *app) dropHint() {
 	ui.Row().Key("drophint").Style(
 		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
 		style.Top(func() float32 {
-			a.listingRev.Get()
-			return tableBodyTop + float32(len(a.rows))*tableRowH
+			return tableBodyTop + float32(len(a.rowsSig.Get()))*tableRowH
 		}),
 		style.Align(style.Center), style.Justify(style.Center), style.Gap(6),
 	).PassThrough(true).Children(func() {
@@ -684,8 +688,7 @@ func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[s
 func (a *app) selectAllBox() {
 	cmd := a.cmd("selectall")
 	stMemo := ui.NewMemo(func() checkState {
-		a.listingRev.Get()
-		return selectAllState(a.selectedCount(), len(a.rows))
+		return selectAllState(a.selectedCount(), len(a.rowsSig.Get()))
 	})
 	box := ui.Row().Key("selectall").Group().Style(
 		style.Position(style.Absolute), style.Top(0), style.Left(0),
@@ -763,8 +766,7 @@ func (a *app) emptyState() {
 				ghostButton(nil, locales.ObjectsClearFilter(), locales.ObjectsClearFilter(), false).
 					Style(style.Margin(12, 0, 0, 0)).
 					OnClick(func() {
-						a.search = ""
-						a.searchSig.Set("")
+						a.setSearch("")
 						a.rebuildRows()
 					})
 			}
@@ -870,4 +872,24 @@ func b2f(b bool) float32 {
 		return 1
 	}
 	return 0
+}
+
+// markRows makes cut the rows of the open folder that wait to be moved and
+// deleted those the deleted view marks: Replace wakes the rows that came or
+// went alone.
+func (a *app) markRows(cut, deleted *ui.Set[string]) {
+	var keys []string
+	if c := a.mg.clip; c.cut && c.loc == a.scope {
+		keys = c.keys
+	}
+	cut.Replace(keys...)
+	keys = keys[:0:0]
+	if a.mg.del.on {
+		for k, on := range a.mg.del.keys {
+			if on {
+				keys = append(keys, k)
+			}
+		}
+	}
+	deleted.Replace(keys...)
 }

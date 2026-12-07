@@ -220,6 +220,18 @@ func (a *app) paletteEntries() []palEntry {
 	return out
 }
 
+// samePalEntries is the equality of the palette's list: the same rows, saying
+// the same. run is left out: a row that says the same runs the same command
+// or opens the same bucket, through a closure made anew each time.
+func samePalEntries(x, y []palEntry) bool {
+	return slices.EqualFunc(x, y, func(p, q palEntry) bool {
+		p.run, q.run = nil, nil
+		return p.label == q.label && p.english == q.english && p.group == q.group && p.heading == q.heading &&
+			p.hay == q.hay && p.shortcut == q.shortcut && p.icon == q.icon && p.enabled == q.enabled &&
+			p.current == q.current && p.choice == q.choice && p.picker == q.picker && p.detail == q.detail && p.name == q.name
+	})
+}
+
 // searchText joins the words a query is matched against.
 func searchText(parts ...string) string { return strings.ToLower(strings.Join(parts, " ")) }
 
@@ -377,13 +389,16 @@ func (a *app) paletteDialog() {
 
 		entriesMemo := ui.NewMemoFunc(func() []palEntry {
 			a.cmdMemo.Get()
-			a.navRev.Get()
-			a.listingRev.Get()
+			a.bucketsSig.Get() // the buckets, their aliases and the open one
+			a.accountsSig.Get()
+			a.accountIDSig.Get()
+			a.scopeSig.Get()
+			a.toolSig.Get()
 			a.themeSig.Get()
 			q := querySig.Get()
 			sc := scopeSig.Get()
 			return filterPalette(paletteScoped(a.paletteEntries(), sc, q), q)
-		}, nil)
+		}, samePalEntries)
 
 		var rowEls []ui.Element
 		var inputEl *ui.TextInputElement

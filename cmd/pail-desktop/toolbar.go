@@ -51,8 +51,6 @@ func (a *app) topBarRow[L ui.StringValue](label L, left, right func()) {
 // come and go with them. The group being last, its appearing moves nothing.
 func (a *app) toolbarCommands() {
 	hasSel := ui.NewMemo(func() bool {
-		a.listingRev.Get()
-		a.selSet.Len()
 		return a.selectedCount() > 0
 	})
 	hasPaste := ui.NewMemo(func() bool {

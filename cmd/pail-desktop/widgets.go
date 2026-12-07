@@ -71,6 +71,16 @@ func loadingLine[V ui.StringValue](v V) {
 	})
 }
 
+// busySpinner is a spinner of size that stays made while there is nothing to
+// wait for: busy unfolds it (Collapse) rather than making it, so that a busy
+// mark coming and going makes no node, and folded it paints nothing, so it
+// asks for no frame. inset is the room it keeps on either side while shown.
+func busySpinner(busy func() bool, size, inset float32) {
+	ui.Box().Style(s.Collapse(func() bool { return !busy() })).Children(func() {
+		ui.Spinner().Style(s.Width(size), s.Height(size), s.Margin(0, inset, 0, inset))
+	})
+}
+
 // mono switches an element to the monospace family (keys, ETags, version ids).
 func mono(e ui.Element) ui.Element { return e.Style(s.Font("monospace")) }
 

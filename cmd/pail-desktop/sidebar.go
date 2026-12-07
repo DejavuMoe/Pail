@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
@@ -49,9 +50,8 @@ func (a *app) accountButton() {
 	acctMemo := ui.NewMemoFunc(func() Account {
 		a.accountsSig.Get()
 		a.accountIDSig.Get()
-		a.navRev.Get()
 		return a.account()
-	}, nil)
+	}, func(x, y Account) bool { return reflect.DeepEqual(x, y) })
 	nameSub := ui.NewMemo(func() [2]string {
 		ac := acctMemo.Get()
 		name, sub := ac.Name, ac.Region
@@ -169,7 +169,7 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 		isDisabled = func() bool { return false }
 	}
 	on := ui.NewMemo(func() bool {
-		return !isDisabled() && a.navSelSig.Get() == id
+		return !isDisabled() && a.isNavSel(id)
 	})
 	row := ui.ButtonBase().Key(id).Label(name).Disabled(isDisabled).Checked(on).Style(
 		s.Height(28), s.Margin(0, 8), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusControl), s.Align(s.Center),
@@ -202,14 +202,14 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 		if isDisabled() {
 			return
 		}
-		a.navSel = id
-		a.navSelSig.Set(id)
+		a.setNavSel(id)
 		a.navigate()
 	})
 	return row
 }
 
 func (a *app) bucketList() {
+	// The box writes bucketFilterSig; the twin is for the files that read it.
 	ui.Watch(a.bucketFilterSig.Get, func(v, _ string) {
 		a.bucketFilter = v
 	})
@@ -221,7 +221,10 @@ func (a *app) bucketList() {
 	filteredBuckets := ui.NewMemoFunc(func() []Bucket {
 		bs := a.bucketsSig.Get()
 		filter := strings.ToLower(strings.TrimSpace(a.bucketFilterSig.Get()))
-		a.navRev.Get()
+		if filter != "" {
+			a.accountsSig.Get() // the aliases matched (bucketLabel)
+			a.accountIDSig.Get()
+		}
 		if filter == "" {
 			return bs
 		}
@@ -236,7 +239,7 @@ func (a *app) bucketList() {
 			}
 		}
 		return out
-	}, nil)
+	}, sameBuckets)
 
 	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
 		sidebarLabel(func() string {
@@ -244,9 +247,7 @@ func (a *app) bucketList() {
 		}, func() int {
 			return len(a.bucketsSig.Get())
 		}, func() {
-			ui.Show(a.bucketsLoadSig, func() {
-				ui.Spinner().Style(s.Width(12), s.Height(12))
-			})
+			busySpinner(a.bucketsLoadSig.Get, 12, 0)
 			ui.Show(hasAccount, func() {
 				inLanguage(func() {
 					iconButton(icons.Get("plus"), locales.SidebarNewBucket()).OnClick(func() {
@@ -263,8 +264,8 @@ func (a *app) bucketList() {
 		})
 		ui.Show(func() bool { return a.bucketsErrSig.Get() != "" }, func() {
 			ui.Dynamic(func() {
-				a.bucketsErrSig.Get()
-				a.navRev.Get()
+				a.bucketsErrSig.Get() // bucketsFix is written with it
+				a.accountsSig.Get()
 				ui.Column().Style(
 					s.Margin(0, 8, 8, 8), s.Padding(8), s.Gap(6), s.Radius(RadiusControl),
 					s.Background(s.Palette.Danger.Alpha(0.10)),
@@ -306,7 +307,8 @@ func (a *app) bucketList() {
 					prefix := b.Prefix
 					bRegion := b.Region
 					labelFn := func() string {
-						a.navRev.Get()
+						a.accountsSig.Get() // the alias (bucketLabel)
+						a.accountIDSig.Get()
 						label := a.bucketLabel(name)
 						if prefix != "" && label == name {
 							// Several folders of buckets tell apart by their paths; an
@@ -321,7 +323,8 @@ func (a *app) bucketList() {
 						return rowRegion(bRegion, a.account().Region)
 					}
 					tipFn := func() string {
-						a.navRev.Get()
+						a.accountsSig.Get()
+						a.accountIDSig.Get()
 						tip := a.bucketTip(name)
 						if bRegion != "" {
 							tip += " · " + bRegion

@@ -12,14 +12,16 @@ import (
 
 // refreshAccounts re-reads the saved accounts and keeps the selection valid.
 func (a *app) refreshAccounts() {
-	a.accounts = a.svc.Accounts()
+	if acs := a.svc.Accounts(); !sameAccounts(acs, a.accounts) {
+		a.setAccounts(acs)
+		a.navMoved()
+	}
 	if a.account().ID == "" {
 		a.selectAccount("")
 		if len(a.accounts) > 0 {
 			a.selectAccount(a.accounts[0].ID)
 		}
 	}
-	a.notifyNav()
 }
 
 // selectAccount makes id the current account and loads its buckets.
@@ -27,17 +29,20 @@ func (a *app) selectAccount(id string) {
 	if id == a.accountID && id != "" {
 		return
 	}
-	a.accountID = id
-	a.scope = Scope{AccountID: id}
-	a.navSel, a.tool = "", ""
-	a.buckets, a.bucketsErr = nil, ""
+	a.setAccountID(id)
+	a.setScope(Scope{AccountID: id})
+	a.setNavSel("")
+	a.setTool("")
+	a.setBuckets(nil)
+	a.setBucketsErr("")
 	a.mg.del = deletedMode{} // deleted items are of a bucket of the account left
+	a.deletedModeSig.Set(false)
 	a.accountSwitched()
 	a.clearListing()
 	a.bucketsGen++
-	a.bucketsLoad = false
-	a.notifyTool()
-	a.notifyNav()
+	a.setBucketsLoad(false)
+	bumpRev(a.toolRev)
+	a.navMoved()
 	if id != "" {
 		a.loadBuckets(true)
 	}
@@ -52,14 +57,19 @@ func (a *app) loadBuckets(openFirst bool) {
 	}
 	a.bucketsGen++
 	gen := a.bucketsGen
-	a.bucketsLoad, a.bucketsErr, a.bucketsFix = true, "", fixRetry
+	a.bucketsFix = fixRetry
 	if a.account().SecretMissing { // nothing to connect with until the secret is entered
-		a.bucketsLoad, a.buckets = false, nil // none of them can be opened without it
-		a.bucketsErr, a.bucketsFix = locales.StateBucketsSecretMissing(), fixSecret
-		a.notifyNav()
+		a.bucketsFix = fixSecret
+		a.setBucketsLoad(false)
+		a.setBuckets(nil) // none of them can be opened without it
+		a.setBucketsErr(locales.StateBucketsSecretMissing())
+		a.navMoved()
 		return
 	}
-	a.notifyNav()
+	// The buckets shown stay while they load again: an answer that brings the
+	// same ones changes nothing on screen but the busy mark.
+	a.setBucketsLoad(true)
+	a.setBucketsErr("")
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	began, acct := time.Now(), a.account()
 	a.bg(func() func() {
@@ -70,10 +80,10 @@ func (a *app) loadBuckets(openFirst bool) {
 			if gen != a.bucketsGen {
 				return
 			}
-			a.bucketsLoad = false
+			a.setBucketsLoad(false)
 			op := opEntry{what: tookBuckets, ran: true, d: took, account: id, accountName: acct.Name}
 			if err != nil {
-				a.bucketsErr = a.noteErr(err, "buckets", func() {
+				msg := a.noteErr(err, "buckets", func() {
 					if a.accountID == id {
 						a.loadBuckets(openFirst)
 					}
@@ -84,14 +94,17 @@ func (a *app) loadBuckets(openFirst bool) {
 				case cannotListBuckets(err) && len(acct.Buckets) == 0:
 					a.bucketsFix = fixNameBuckets // the key may not list buckets: offer to name them
 				}
-				op.state, op.err = opFailed, a.bucketsErr
+				a.setBucketsErr(msg)
+				op.state, op.err = opFailed, msg
 				a.noteOp(op)
-				a.notifyNav()
+				a.navMoved()
 				return
 			}
-			a.buckets = bs
+			if !sameBuckets(bs, a.buckets) {
+				a.setBuckets(bs)
+				a.navMoved()
+			}
 			a.noteOp(op)
-			a.notifyNav()
 			if openFirst && len(bs) > 0 && a.scope.Bucket == "" && a.tool == "" {
 				a.openBucket(bs[0].Name)
 			}
@@ -105,16 +118,18 @@ func (a *app) clearListing() {
 	}
 	a.listGen++
 	a.setRaw(nil, nil, false)
-	a.rows, a.byKey = nil, nil
-	a.vc.srt = sortedCache{}
+	a.srt = sortedCache{}
 	a.rawGen++
-	a.rowsGen++
-	a.loading, a.listErr, a.rowsDirty = false, "", false
+	a.byKey = nil // what setRows compares against: the empty rows are installed anew
+	a.setRows(nil, nil)
+	put(a.rawNSig, 0)
+	a.setLoading(false)
+	a.setListErr("")
+	a.rowsDirty = false
 	a.selectAfter = ""
 	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
-	a.notifyListing()
 }
 
 // cannotListBuckets reports the refusal a key without s3:ListAllMyBuckets gets
@@ -148,19 +163,19 @@ func (a *app) homeFolder() string {
 }
 
 func (a *app) openBucket(name string) {
-	a.tool = ""
+	a.setTool("")
 	a.objOps.flat = false
-	a.navSel = "b:" + name
-	a.notifyTool()
-	a.notifyNav()
+	a.flatSig.Set(false)
+	a.setNavSel("b:" + name)
+	bumpRev(a.toolRev)
 	a.openScope(a.bucketRoot(name))
 }
 
 // openScope navigates to scope (a folder or the bucket root).
 func (a *app) openScope(s Scope) {
-	a.scope = s
-	a.search = ""
-	a.notifyNav()
+	a.setScope(s)
+	a.setSearch("")
+	a.navMoved()
 	a.clearListing()
 	a.listScope()
 }

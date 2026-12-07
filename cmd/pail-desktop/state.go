@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -73,8 +74,41 @@ func sameSlice[E any](a, b []E) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-// revSig creates a revision counter signal whose updates always notify readers.
-func revSig() *ui.Signal[uint64] { return ui.NewSignalFunc(uint64(0), nil) }
+// revSig creates a revision counter signal; each bump is a new value, so it
+// wakes its readers every time.
+func revSig() *ui.Signal[uint64] { return ui.NewSignal(uint64(0)) }
+
+// sameEntries is the equality of rowsSig: the same rows in the same order,
+// field for field, so that a listing that came back as it was wakes nothing.
+func sameEntries(x, y []Entry) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	if len(x) == 0 || &x[0] == &y[0] {
+		return true
+	}
+	for i := range x {
+		p, q := &x[i], &y[i]
+		if p.Key != q.Key || p.Name != q.Name || p.Folder != q.Folder || p.Size != q.Size ||
+			p.StorageClass != q.StorageClass || p.ETag != q.ETag || !p.Modified.Equal(q.Modified) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameBuckets is the equality of bucketsSig: the same buckets, field for field.
+func sameBuckets(x, y []Bucket) bool {
+	return slices.EqualFunc(x, y, func(p, q Bucket) bool {
+		return p.Name == q.Name && p.Region == q.Region && p.Prefix == q.Prefix && p.Created.Equal(q.Created)
+	})
+}
+
+// sameAccounts is the equality of accountsSig: the same accounts, every
+// setting compared (there are few of them, and an account holds slices).
+func sameAccounts(x, y []Account) bool {
+	return len(x) == len(y) && (len(x) == 0 || &x[0] == &y[0] || reflect.DeepEqual(x, y))
+}
 
 // bumpRev increments a revision signal if non-nil.
 func bumpRev(sig *ui.Signal[uint64]) {
@@ -292,13 +326,17 @@ type appNav struct {
 	searchEl        ui.Element // path bar search/filter input
 	crumbEl         ui.Element // the last breadcrumb: where Esc in the filter goes
 	filter          pathFilter // the folder filter of a compact path bar (pathbar.go)
-	navSel          string     // sidebar choice: "b:<bucket>" or "t:<tool>"
+	filterSig       *ui.Signal[pathFilter]
+	navSel          string // sidebar choice: "b:<bucket>" or "t:<tool>"
 	navSelSig       *ui.Signal[string]
 	navMark         markGroup // the fill of the sidebar's current row (currentFill)
 	tool            string    // "" when the object browser shows
 	toolSig         *ui.Signal[string]
 	scope           Scope
 	scopeSig        *ui.Signal[Scope]
+	// navIs tells each sidebar row whether it is the current one, waking the
+	// two rows whose answer changed; it is made with the view (shell.go).
+	navIs *ui.Selector[string]
 }
 
 // appListing is the open folder: what was loaded, and the rows the table
@@ -315,6 +353,7 @@ type appListing struct {
 	rawSettled bool
 	rows       []Entry // filtered and sorted, what the table shows
 	rowsSig    *ui.Signal[[]Entry]
+	rawNSig    *ui.Signal[int] // len(raw) as of the last rebuild of the rows
 	byKey      map[string]int
 	rowsDirty  bool
 	sizeDirty  bool // a folder size arrived while the rows are sorted by size
@@ -343,6 +382,8 @@ type appListing struct {
 	sortBySig       *ui.Signal[[]ui.SortOrder]
 	tableLayoutSig  *ui.Signal[ui.TableLayout]
 	rowsTable       *ui.TableElement[Entry, string]
+	srt             sortedCache            // the whole listing in sort order (rebuildRows)
+	sortBySeen      []ui.SortOrder         // the sort the rows were last rebuilt in
 	sizes           *ui.Store[folderSizes] // the folder sizes asked for (foldersize.go)
 	sizeWork        sizeWork               // the walks behind them, which no view shows
 }
@@ -518,18 +559,20 @@ func newApp(svc *core.Service, opts options) *app {
 			progressSet: func(mygo.ProgressBar) {},
 		},
 		appNav: appNav{
-			accountsSig:     ui.NewSignalFunc([]Account(nil), sameSlice[Account]),
+			accountsSig:     ui.NewSignalFunc([]Account(nil), sameAccounts),
 			accountIDSig:    sigOf(""),
-			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), sameSlice[Bucket]),
+			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), sameBuckets),
 			bucketsLoadSig:  sigOf(false),
 			bucketsErrSig:   sigOf(""),
 			bucketFilterSig: sigOf(""),
 			navSelSig:       sigOf(""),
+			filterSig:       sigOf(pathFilter{}),
 			toolSig:         sigOf(""),
 			scopeSig:        sigOf(Scope{}),
 		},
 		appListing: appListing{
-			rowsSig:        ui.NewSignalFunc([]Entry(nil), nil),
+			rowsSig:        ui.NewSignalFunc([]Entry(nil), sameEntries),
+			rawNSig:        sigOf(0),
 			loadingSig:     sigOf(false),
 			flatSig:        sigOf(false),
 			deletedModeSig: sigOf(false),
@@ -595,11 +638,10 @@ func newApp(svc *core.Service, opts options) *app {
 	a.tray.quitIdle = st.QuitWhenIdle
 	a.unsub = svc.Subscribe(a.onEvent)
 	a.setTasks(svc.Tasks())
-	a.accounts = svc.Accounts()
+	a.setAccounts(svc.Accounts())
 	if len(a.accounts) > 0 {
-		a.accountID = a.accounts[0].ID
+		a.setAccountID(a.accounts[0].ID)
 	}
-	a.notifyNav()
 	if opts.tool != "" {
 		a.openTool(opts.tool)
 	}
@@ -648,11 +690,7 @@ func (a *app) drain() {
 	a.autoTransfers()
 	a.transfersOpenSig.Set(a.transfersOpen)
 	if a.rowsDue() {
-		prevGen := a.rowsGen
-		a.rebuildRows()
-		if a.rowsGen != prevGen {
-			a.notifyListing()
-		}
+		a.rebuildRows() // publishes the rows once, and only when they changed (setRows)
 	}
 	a.syncProgress()
 	a.syncTray()
@@ -721,6 +759,72 @@ func (a *app) notifyTool() {
 	a.navSelSig.Set(a.navSel)
 	bumpRev(a.toolRev)
 }
+
+// ---- where the user is and the open folder: one setter per field -------------------------
+//
+// Each setter writes the plain twin that other files still read, then the
+// signal the views follow, so that what runs on the Set sees both agree.
+// notifyNav, notifyListing and notifyTool stay for the files that write the
+// twins themselves; the twins and those bridges go in Wave 3. navMoved and
+// listingMoved wake the views that still follow navRev and listingRev, once
+// per change of where the user is or of the listing.
+
+func (a *app) setAccounts(v []Account) { a.accounts = v; put(a.accountsSig, v) }
+func (a *app) setAccountID(id string)  { a.accountID = id; put(a.accountIDSig, id) }
+func (a *app) setBuckets(v []Bucket)   { a.buckets = v; put(a.bucketsSig, v) }
+func (a *app) setBucketsLoad(on bool)  { a.bucketsLoad = on; put(a.bucketsLoadSig, on) }
+func (a *app) setBucketsErr(s string)  { a.bucketsErr = s; put(a.bucketsErrSig, s) }
+func (a *app) setNavSel(id string)     { a.navSel = id; put(a.navSelSig, id) }
+func (a *app) setScope(sc Scope)       { a.scope = sc; put(a.scopeSig, sc) }
+func (a *app) setSearch(q string)      { a.search = q; put(a.searchSig, q) }
+func (a *app) setLoading(on bool)      { a.loading = on; put(a.loadingSig, on) }
+func (a *app) setListErr(s string)     { a.listErr = s; put(a.listErrSig, s) }
+func (a *app) setFilter(f pathFilter)  { a.filter = f; put(a.filterSig, f) }
+
+// isNavSel reports whether id ("b:<bucket>", "t:<tool>") is the sidebar's
+// current row, following that answer alone while the view is mounted.
+func (a *app) isNavSel(id string) bool {
+	if a.navIs != nil {
+		return a.navIs.Is(id)
+	}
+	return a.navSelSig.Get() == id
+}
+
+// put sets sig to v; the apps tests build bare have no signals.
+func put[T any](sig *ui.Signal[T], v T) {
+	if sig != nil {
+		sig.Set(v)
+	}
+}
+
+// setTool shows the tool id ("" for the object browser) and has the tool
+// views follow it (toolSync).
+func (a *app) setTool(id string) {
+	a.tool = id
+	put(a.toolSig, id)
+	if a.tl.active != id {
+		a.toolSync()
+	}
+}
+
+// setRows installs rows and their index as what the table shows. Rows that
+// match the shown ones field for field keep the shown slice, its index and
+// rowsGen: the table, the memos over the rows and the kept row texts see no
+// change, and nothing is published.
+func (a *app) setRows(rows []Entry, byKey map[string]int) {
+	if a.byKey != nil && sameEntries(rows, a.rows) {
+		return
+	}
+	a.rows, a.byKey = rows, byKey
+	a.rowsGen++
+	if a.rowsSig != nil {
+		a.rowsSig.Set(rows)
+		a.listingMoved()
+	}
+}
+
+func (a *app) navMoved()     { bumpRev(a.navRev) }
+func (a *app) listingMoved() { bumpRev(a.listingRev) }
 
 // Pane, tab, and theme setters keep struct fields and reactive signals in sync.
 func (a *app) setInspectorOpen(on bool) {
