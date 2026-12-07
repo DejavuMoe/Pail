@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/url"
 	"path"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -263,50 +262,9 @@ func (s *Service) kmsReadOnlyReason(ctx context.Context, c *storage.Client, buck
 	return ""
 }
 
-// Preview reads up to maxBytes from the start of an object. truncated reports
-// that the object is larger. It uses a ranged GET and also copes with servers
-// that ignore Range.
-func (s *Service) Preview(ctx context.Context, loc Location, key, versionID string, maxBytes int64) (data []byte, truncated bool, err error) {
-	const op = "Preview"
-	if key == "" {
-		return nil, false, invalid(op, "key is required")
-	}
-	if maxBytes <= 0 {
-		return nil, false, invalid(op, "maxBytes must be positive")
-	}
-	c, err := s.bucketClient(ctx, op, loc)
-	if err != nil {
-		return nil, false, err
-	}
-	in := &s3.GetObjectInput{Bucket: aws.String(loc.Bucket), Key: aws.String(key), Range: aws.String("bytes=0-" + strconv.FormatInt(maxBytes-1, 10))}
-	if versionID != "" {
-		in.VersionId = aws.String(versionID)
-	}
-	out, err := c.S3().GetObject(ctx, in)
-	if err != nil {
-		if storage.ErrorCode(err) == "InvalidRange" {
-			return []byte{}, false, nil // empty object
-		}
-		return nil, false, classify(op, err)
-	}
-	defer out.Body.Close()
-	data, err = io.ReadAll(io.LimitReader(out.Body, maxBytes+1))
-	if err != nil {
-		return nil, false, classify(op, err)
-	}
-	if int64(len(data)) > maxBytes {
-		return data[:maxBytes], true, nil
-	}
-	if total, ok := contentRangeTotal(aws.ToString(out.ContentRange)); ok && total > int64(len(data)) {
-		truncated = true
-	}
-	return data, truncated, nil
-}
-
 // OpenObject starts reading an object (or version) from its first byte and
 // returns the body with the object's size (-1 when the server does not say).
-// The caller must close the reader. Nothing is buffered: it is meant for
-// streaming large objects, where Preview would hold them in memory.
+// The caller must close the reader. Nothing is buffered.
 func (s *Service) OpenObject(ctx context.Context, loc Location, key, versionID string) (io.ReadCloser, int64, error) {
 	const op = "OpenObject"
 	if key == "" {
@@ -329,16 +287,6 @@ func (s *Service) OpenObject(ctx context.Context, loc Location, key, versionID s
 		size = *out.ContentLength
 	}
 	return out.Body, size, nil
-}
-
-// contentRangeTotal parses the total of "bytes 0-99/1234".
-func contentRangeTotal(v string) (int64, bool) {
-	i := strings.LastIndexByte(v, '/')
-	if i < 0 {
-		return 0, false
-	}
-	n, err := strconv.ParseInt(v[i+1:], 10, 64)
-	return n, err == nil
 }
 
 // PresignURL returns a signed URL valid for ttl (at most 7 days). method is

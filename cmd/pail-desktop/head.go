@@ -15,7 +15,6 @@ func (a *app) resetHead() {
 	}
 	a.headGen++
 	a.headKey, a.headState, a.headErr = "", loadNone, ""
-	a.resetPreview()
 	a.mg.tags = tagsForm{}
 	// The Permissions and Versions tabs describe the same object as the head:
 	// another object (perhaps of the same name in another bucket) or a new
@@ -73,12 +72,11 @@ func (a *app) headDrafts() bool {
 
 // refreshHead reads the details on show again without starting the forms over:
 // when they arrive, the Headers and Tags forms take them as their base and
-// keep their edits on top. What has no edits (preview, permissions, versions)
+// keep their edits on top. What has no edits (permissions, versions)
 // loads again as after any other change of the object.
 func (a *app) refreshHead() {
 	a.headSeq++
 	seq, gen, key, scope := a.headSeq, a.headGen, a.headKey, a.scope
-	a.resetPreview()
 	a.mg.acl = aclForm{gen: a.mg.acl.gen + 1}
 	a.mg.vers = versionsForm{gen: a.mg.vers.gen + 1}
 	a.bg(func() func() {

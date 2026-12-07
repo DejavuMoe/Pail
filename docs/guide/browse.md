@@ -1,6 +1,6 @@
-# Browse and preview
+# Browse
 
-The sidebar lists the accounts and buckets you can open, the object table shows the folder you are in, and the inspector on the right shows details and a preview of what you select. This page covers moving between folders, selecting objects and reading them without downloading.
+The sidebar lists the accounts and buckets you can open, the object table shows the folder you are in, and the inspector on the right shows details of what you select. This page covers moving between folders, selecting objects and inspecting them.
 
 ## The window
 
@@ -91,38 +91,16 @@ The inspector shows what is selected:
 
 - nothing: the current folder, with its number of items, folders and objects, their size, the region and the account;
 - one folder: its prefix and URI, and its size once calculated;
-- one object: six tabs, described below;
+- one object: five tabs, described below;
 - several items: their number and size.
 
 When folders are among the selected items, or in the current folder, the sum is labelled **Size of objects**. It counts only the objects, because S3 stores no size for a folder.
 
-The tabs of one object are **Overview**, **Headers**, **Tags**, **Permissions**, **Versions** and **Preview**. Headers, tags and permissions are described in [Object properties](objects.md), versions in [Versions](versions.md).
+The tabs of one object are **Overview**, **Headers**, **Tags**, **Permissions** and **Versions**. Headers, tags and permissions are described in [Object properties](objects.md), versions in [Versions](versions.md).
 
 ### Overview
 
 **Overview** shows the key, size, modification time, content type, ETag, storage class and encryption of the object, and its version ID in a bucket with versioning. When they apply, it also shows the object lock, the legal hold, and the state of a restore from an archive. Buttons beside the fields copy the key, the URI, the URL, the CDN URL and the version ID.
-
-### Preview
-
-**Preview** reads the start of the object and shows it without saving a file.
-
-| Kind | Shown as |
-| --- | --- |
-| JSON | Indented text. |
-| CSV, TSV | A table of the first 200 rows. |
-| XML, text | Text. Markdown, YAML, logs and source files count as text. |
-| Image | PNG, JPEG, GIF or WebP, up to 8 MiB. |
-| Other | A hex dump of the first 4 KiB. |
-
-Pail decides by the file extension and the content type. A file without an extension whose first bytes read as text is shown as text. Text previews stop after the first 1 MiB; the note under the preview says when the object goes on.
-
-To look closer at an image, zoom up to 8 times:
-
-- pinch on a touchpad;
-- hold `Ctrl` and turn the mouse wheel;
-- use **Zoom in** and **Zoom out**.
-
-Drag or scroll a zoomed image to move it. Double-click it to fit the panel again.
 
 ## Copying keys and links
 

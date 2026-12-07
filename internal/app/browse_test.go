@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"sort"
 	"strings"
@@ -382,43 +381,6 @@ func TestHeadReadOnlyReasons(t *testing.T) {
 	}
 }
 
-func TestPreview(t *testing.T) {
-	e := newS3Env(t)
-	e.srv.CreateBucket("b", true)
-	e.srv.PutObject("b", "big", []byte("0123456789"), "", nil)
-	e.srv.PutObject("b", "empty", nil, "", nil)
-	v1 := e.srv.PutObject("b", "v", []byte("first"), "", nil)
-	e.srv.PutObject("b", "v", []byte("second"), "", nil)
-	ctx := testCtx(t)
-	loc := e.loc("b", "")
-
-	data, trunc, err := e.s.Preview(ctx, loc, "big", "", 4)
-	if err != nil || string(data) != "0123" || !trunc {
-		t.Fatalf("%q %v %v", data, trunc, err)
-	}
-	data, trunc, err = e.s.Preview(ctx, loc, "big", "", 10)
-	if err != nil || string(data) != "0123456789" || trunc {
-		t.Fatalf("exact fit: %q %v %v", data, trunc, err)
-	}
-	data, trunc, err = e.s.Preview(ctx, loc, "big", "", 1<<20)
-	if err != nil || string(data) != "0123456789" || trunc {
-		t.Fatalf("below limit: %q %v %v", data, trunc, err)
-	}
-	data, trunc, err = e.s.Preview(ctx, loc, "empty", "", 100)
-	if err != nil || len(data) != 0 || trunc {
-		t.Fatalf("empty object: %q %v %v", data, trunc, err)
-	}
-	if data, _, err := e.s.Preview(ctx, loc, "v", v1, 100); err != nil || string(data) != "first" {
-		t.Fatalf("version: %q %v", data, err)
-	}
-	if _, _, err := e.s.Preview(ctx, loc, "missing", "", 10); !IsKind(err, ErrNotFound) {
-		t.Fatalf("missing: %v", err)
-	}
-	if _, _, err := e.s.Preview(ctx, loc, "big", "", 0); !IsKind(err, ErrInvalid) {
-		t.Fatalf("zero limit: %v", err)
-	}
-}
-
 func TestOpenObject(t *testing.T) {
 	e := newS3Env(t)
 	e.srv.CreateBucket("b", true)
@@ -452,38 +414,6 @@ func TestOpenObject(t *testing.T) {
 	}
 	if _, _, err := e.s.OpenObject(ctx, loc, "", ""); !IsKind(err, ErrInvalid) {
 		t.Fatalf("empty key: %v", err)
-	}
-}
-
-func TestPreviewServerIgnoringRange(t *testing.T) {
-	body := strings.Repeat("x", 100)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
-		fmt.Fprint(w, body) // always 200, whole object
-	}))
-	defer srv.Close()
-	s := newTestService(t, nil)
-	a, _ := s.SaveAccount(staticAccount("norange", srv.URL), &Secrets{SecretAccessKey: "s"})
-	data, trunc, err := s.Preview(testCtx(t), Location{AccountID: a.ID, Bucket: "b"}, "k", "", 10)
-	if err != nil || len(data) != 10 || !trunc {
-		t.Fatalf("%d bytes trunc=%v err=%v", len(data), trunc, err)
-	}
-	data, trunc, err = s.Preview(testCtx(t), Location{AccountID: a.ID, Bucket: "b"}, "k", "", 100)
-	if err != nil || len(data) != 100 || trunc {
-		t.Fatalf("%d bytes trunc=%v err=%v", len(data), trunc, err)
-	}
-}
-
-func TestContentRangeTotal(t *testing.T) {
-	for in, want := range map[string]int64{"bytes 0-99/1234": 1234, "bytes 0-0/1": 1} {
-		if n, ok := contentRangeTotal(in); !ok || n != want {
-			t.Errorf("%q: %d %v", in, n, ok)
-		}
-	}
-	for _, in := range []string{"", "bytes 0-99/*", "garbage"} {
-		if _, ok := contentRangeTotal(in); ok {
-			t.Errorf("%q should not parse", in)
-		}
 	}
 }
 

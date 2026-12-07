@@ -13,10 +13,9 @@ import (
 // buffers of a transfer need more than it, which costs more than the memory
 // saved. What it adds are the moments when much of the heap has just become
 // garbage that nothing would hand back to the system for minutes: the window
-// going to the tray (its renderer, frames and caches), a large listing
-// replaced, a large picture taken off the Preview tab. Then the heap is
-// collected and its free pages go back to the system at once
-// (debug.FreeOSMemory), off the UI thread.
+// going to the tray (its renderer, frames and caches), or a large listing
+// replaced. Then the heap is collected and its free pages go back to the system
+// at once (debug.FreeOSMemory), off the UI thread.
 //
 // What counts as large follows the heap: drops add up until they reach a
 // quarter of what the last collection found live, and at least minDrop. A

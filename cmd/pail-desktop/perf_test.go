@@ -1,13 +1,7 @@
 package main
 
 import (
-	"bytes"
-	"encoding/binary"
 	"fmt"
-	"hash/crc32"
-	"image"
-	"image/jpeg"
-	"runtime"
 	"testing"
 	"time"
 
@@ -304,76 +298,7 @@ func TestMenuPredicatesDoNotWalkTheSelection(t *testing.T) {
 	}
 }
 
-// ---- preview ----------------------------------------------------------------------------------------
-
-// pngHeader is just enough PNG for image.DecodeConfig: the signature and an
-// IHDR of the given size, no pixels.
-func pngHeader(w, h uint32) []byte {
-	var b bytes.Buffer
-	b.WriteString("\x89PNG\r\n\x1a\n")
-	ihdr := make([]byte, 13)
-	binary.BigEndian.PutUint32(ihdr[0:], w)
-	binary.BigEndian.PutUint32(ihdr[4:], h)
-	ihdr[8], ihdr[9] = 8, 6 // 8 bits, RGBA
-	_ = binary.Write(&b, binary.BigEndian, uint32(len(ihdr)))
-	chunk := append([]byte("IHDR"), ihdr...)
-	b.Write(chunk)
-	_ = binary.Write(&b, binary.BigEndian, crc32.ChecksumIEEE(chunk))
-	return b.Bytes()
-}
-
-func TestPreviewRefusesPicturesWithTooManyPixels(t *testing.T) {
-	t.Parallel()
-	res := renderPreview("image", "big.png", "image/png", false, pngHeader(9000, 9000), false, maxImagePreview)
-	if !res.huge || res.img != nil || res.bad {
-		t.Fatalf("an 81-megapixel picture: %+v", res)
-	}
-	// Within the budget it goes on to the decoder (which rejects this stub).
-	res = renderPreview("image", "ok.png", "image/png", false, pngHeader(4000, 4000), false, maxImagePreview)
-	if res.huge || !res.bad {
-		t.Fatalf("a 16-megapixel header: %+v", res)
-	}
-}
-
-// A picture of more than scaleImagePixels is kept at scaleImageSide on its
-// longer side; the panel still states its own size.
-func TestPreviewScalesDownLargePictures(t *testing.T) {
-	t.Parallel()
-	res := renderPreview("image", "photo.jpg", "image/jpeg", false, benchPhoto(t, 5000, 4000), false, maxImagePreview)
-	if res.img == nil || res.w != 5000 || res.h != 4000 {
-		t.Fatalf("a 20-megapixel photo: %+v", res)
-	}
-	if w, h := res.img.Size(); w != scaleImageSide || h != 4000*scaleImageSide/5000 {
-		t.Fatalf("kept at %d×%d, want %d wide", w, h, scaleImageSide)
-	}
-	// Within the budget a picture keeps its pixels.
-	res = renderPreview("image", "small.jpg", "image/jpeg", false, benchPhoto(t, 1200, 800), false, maxImagePreview)
-	if w, h := res.img.Size(); w != 1200 || h != 800 || res.w != 1200 || res.h != 800 {
-		t.Fatalf("a small photo: %dx%d, stated %dx%d", w, h, res.w, res.h)
-	}
-	// A photo its camera turned shows upright: so does its size.
-	turned := ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 30, 40)))
-	if w, h := uprightSize(4000, 3000, turned); w != 3000 || h != 4000 {
-		t.Fatalf("a turned photo states %dx%d", w, h)
-	}
-	if w, h := uprightSize(3000, 4000, turned); w != 3000 || h != 4000 {
-		t.Fatalf("an upright photo states %dx%d", w, h)
-	}
-}
-
-func TestPreviewResultIsMadeOffTheUIThread(t *testing.T) {
-	t.Parallel()
-	res := renderPreview("json", "a.json", "application/json", false, []byte(`{"a":[1,2,3]}`), false, previewLimit)
-	if res.ed == nil || res.body.kind != "json" || res.body.text == `{"a":[1,2,3]}` {
-		t.Fatalf("json preview: %+v", res.body)
-	}
-	res = renderPreview("csv", "a.csv", "text/csv", false, []byte("a,b\n1,2\n"), false, previewLimit)
-	if res.ed != nil || len(res.body.rows) != 2 || len(res.colW) != 2 {
-		t.Fatalf("csv preview: %+v", res)
-	}
-}
-
-// ---- frames and pictures (benchmarks) ------------------------------------------------------------
+// ---- frames (benchmarks) ------------------------------------------------------------------------
 
 // benchTable is the app over the demo account with n more objects in the open
 // folder and its table drawn, for the frame benchmarks: what a frame costs is
@@ -452,56 +377,6 @@ func BenchmarkObjectTableFrame(b *testing.B) {
 			i++
 		}
 	})
-}
-
-// benchPhoto is a JPEG of w×h pixels, a smooth picture as a camera's.
-func benchPhoto(b testing.TB, w, h int) []byte {
-	b.Helper()
-	img := image.NewYCbCr(image.Rect(0, 0, w, h), image.YCbCrSubsampleRatio420)
-	for y := range h {
-		for x := range w {
-			img.Y[y*img.YStride+x] = uint8((x/7 + y/5) & 0xff)
-		}
-	}
-	for y := range h / 2 {
-		for x := range w / 2 {
-			img.Cb[y*img.CStride+x], img.Cr[y*img.CStride+x] = uint8(x*255/(w/2)), uint8(y*255/(h/2))
-		}
-	}
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 70}); err != nil {
-		b.Fatal(err)
-	}
-	if out.Len() > maxImagePreview {
-		b.Fatalf("the picture is %d bytes, over the preview's %d", out.Len(), maxImagePreview)
-	}
-	return out.Bytes()
-}
-
-// BenchmarkPreviewLargeImage decodes a 24-megapixel photo for the Preview
-// tab. retained-MB is the heap the result keeps once collected: what the
-// inspector holds for as long as it shows the picture.
-func BenchmarkPreviewLargeImage(b *testing.B) {
-	data := benchPhoto(b, 6000, 4000)
-	var res previewResult
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		res = renderPreview("image", "photo.jpg", "image/jpeg", false, data, false, maxImagePreview)
-		if res.img == nil {
-			b.Fatalf("the photo did not decode: %+v", res)
-		}
-	}
-	b.StopTimer()
-	var before, after runtime.MemStats
-	res = previewResult{}
-	runtime.GC()
-	runtime.ReadMemStats(&before)
-	res = renderPreview("image", "photo.jpg", "image/jpeg", false, data, false, maxImagePreview)
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	b.ReportMetric(float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/(1<<20), "retained-MB")
-	runtime.KeepAlive(res)
 }
 
 // ---- the object table's text --------------------------------------------------------------------
