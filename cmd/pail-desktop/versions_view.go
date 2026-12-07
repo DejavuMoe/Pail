@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
@@ -13,14 +14,131 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// versionsForm is the Versions tab of a single object.
-type versionsForm struct {
+// The version lists are paged by the service, and a service that never ends a
+// listing (a cursor that comes back, or one that goes on and on) must not keep
+// a request for ever: a listing stops at these many pages, and says so.
+const (
+	versionPageCap = 200  // pages of one object's versions
+	deletedPageCap = 1000 // pages of a folder's versions, to find what was deleted
+)
+
+var (
+	errVersionsLoop = errors.New("the service repeated a page position of the versions list, so the list was stopped")
+	errVersionsCap  = errors.New("the versions list is too long to read: it was stopped after the first pages")
+)
+
+// versionsTarget is what the versions read asks: the one object that is chosen,
+// in the folder the table shows. The zero target (nothing chosen, several, a
+// folder, deleted items listed) reads nothing.
+type versionsTarget struct {
+	scope Scope
 	key   string
-	gen   int
-	state loadPhase
+}
+
+// versionsAnswer is what the read brings: the versions of target.
+type versionsAnswer struct {
+	target versionsTarget
+	rows   []core.Version
+}
+
+// versionsData is what the Versions tab shows.
+type versionsData struct {
+	phase loadPhase
 	rows  []core.Version
 	err   string
-	sel   map[string]bool // version IDs chosen for a group action
+	sel   map[string]bool // version IDs chosen for a group action; replaced, never edited
+}
+
+// versionsSource is the target of the versions read, read tracked.
+func (a *app) versionsSource() versionsTarget {
+	sc := a.scopeSig.Get()
+	if a.deletedModeSig.Get() || len(a.selectedKeys()) != 1 {
+		return versionsTarget{}
+	}
+	ks := a.selectedKeys()
+	if len(ks) != 1 || strings.HasSuffix(ks[0], "/") {
+		return versionsTarget{}
+	}
+	return versionsTarget{scope: sc, key: ks[0]}
+}
+
+// versionsForm is the Versions tab of a single object. The read goes with the
+// tab: it is made when the tab is built and ends, with any request on its way,
+// when the tab goes.
+type versionsForm struct {
+	st   *ui.Store[versionsData]
+	read viewRead[versionsAnswer]
+	live bool
+	// state, rows and key mirror the store for tests that wait for the tab
+	// (Wave 3 deletes them).
+	state loadPhase
+	rows  []core.Version
+	key   string
+}
+
+func (f *versionsForm) s() *ui.Store[versionsData] {
+	if f.st == nil {
+		f.st = ui.NewStore(versionsData{})
+	}
+	return f.st
+}
+
+func (f *versionsForm) update(fn func(d *versionsData)) {
+	f.s().Update(fn)
+	d := f.st.Peek()
+	f.state, f.rows = d.phase, d.rows
+}
+
+func (f *versionsForm) data() versionsData { return f.s().Peek() }
+
+// reset empties the tab, as when the folder is left.
+func (f *versionsForm) reset() {
+	f.key = ""
+	f.update(func(d *versionsData) { *d = versionsData{} })
+}
+
+// again reads the versions anew, keeping what is on show until they land.
+func (f *versionsForm) again() {
+	if !f.live || f.data().phase == loadNone {
+		return
+	}
+	f.read.refresh()
+}
+
+// setSel chooses exactly the versions ids (none: nil).
+func (f *versionsForm) setSel(ids map[string]bool) {
+	f.update(func(d *versionsData) { d.sel = ids })
+}
+
+// toggle chooses a version that is not, and drops one that is.
+func (f *versionsForm) toggle(id string) {
+	f.update(func(d *versionsData) {
+		n := make(map[string]bool, len(d.sel)+1)
+		for k := range d.sel {
+			n[k] = true
+		}
+		if n[id] {
+			delete(n, id)
+		} else {
+			n[id] = true
+		}
+		if len(n) == 0 {
+			n = nil
+		}
+		d.sel = n
+	})
+}
+
+// onlyChosen is the version chosen for key when exactly one is.
+func (f *versionsForm) onlyChosen(key string) (string, bool) {
+	d := f.data()
+	if f.key != key || len(d.sel) != 1 {
+		return "", false
+	}
+	for id := range d.sel {
+		return id, true
+	}
+	return "", false
 }
 
 // keyMarkerBefore returns a key marker that sorts just below key, so listing
@@ -36,22 +154,50 @@ func keyMarkerBefore(key string) string {
 	return key[:len(key)-1] + string(rune(last-1))
 }
 
+// versionCursor is the position a page of versions starts at.
+type versionCursor struct{ key, version string }
+
+// walkVersions pages through a version list from (km, vm), handing each page to
+// visit, which returns true when it has seen enough. A position asked for twice
+// means the service does not move on (errVersionsLoop); a list still going after
+// limit pages is stopped (errVersionsCap): neither is passed off as the whole
+// list.
+func walkVersions(page func(km, vm string) (core.VersionPage, error), km, vm string, limit int, visit func(core.VersionPage) bool) error {
+	seen := map[versionCursor]bool{}
+	for pages := 0; pages < limit; pages++ {
+		seen[versionCursor{km, vm}] = true
+		pg, err := page(km, vm)
+		if err != nil {
+			return err
+		}
+		if visit(pg) || (pg.NextKeyMarker == "" && pg.NextVersionMarker == "") {
+			return nil
+		}
+		next := versionCursor{pg.NextKeyMarker, pg.NextVersionMarker}
+		if seen[next] {
+			return errVersionsLoop
+		}
+		km, vm = next.key, next.version
+	}
+	return errVersionsCap
+}
+
 // listKeyVersions pages through ListVersions for one key. The service lists a
 // folder, so the key's folder is listed from just before the key and the paging
-// stops at the first key past it.
+// stops at the first key past it. A position asked for twice means the service
+// does not move on (errVersionsLoop); a list that is still going after
+// versionPageCap pages is stopped (errVersionsCap): neither is passed off as the
+// whole list.
 func (a *app) listKeyVersions(ctx context.Context, loc Scope, key string) ([]core.Version, error) {
 	dir := ""
 	if i := strings.LastIndexByte(key, '/'); i >= 0 {
 		dir = key[:i+1]
 	}
 	l := Scope{AccountID: loc.AccountID, Bucket: loc.Bucket, Prefix: dir}
-	km, vm := keyMarkerBefore(key), ""
 	var out []core.Version
-	for pages := 0; pages < 200; pages++ {
-		pg, err := a.svc.ListVersions(ctx, l, km, vm)
-		if err != nil {
-			return nil, err
-		}
+	err := walkVersions(func(km, vm string) (core.VersionPage, error) {
+		return a.svc.ListVersions(ctx, l, km, vm)
+	}, keyMarkerBefore(key), "", versionPageCap, func(pg core.VersionPage) bool {
 		beyond := false
 		for _, v := range pg.Versions {
 			switch {
@@ -61,10 +207,10 @@ func (a *app) listKeyVersions(ctx context.Context, loc Scope, key string) ([]cor
 				beyond = true
 			}
 		}
-		if beyond || (pg.NextKeyMarker == "" && pg.NextVersionMarker == "") {
-			break
-		}
-		km, vm = pg.NextKeyMarker, pg.NextVersionMarker
+		return beyond
+	})
+	if err != nil {
+		return nil, err
 	}
 	slices.SortStableFunc(out, func(x, y core.Version) int {
 		if x.Latest != y.Latest {
@@ -78,128 +224,168 @@ func (a *app) listKeyVersions(ctx context.Context, loc Scope, key string) ([]cor
 	return out, nil
 }
 
-// ensureVersions loads the versions of the selected object when the tab opens.
-func (a *app) ensureVersions() {
-	f := &a.mg.vers
-	keys := a.selectedKeys()
-	if a.inspTab != 4 || len(keys) != 1 || strings.HasSuffix(keys[0], "/") || a.mg.del.on {
-		return
-	}
-	key := keys[0]
-	if f.key == key && f.state != loadNone {
-		return
-	}
-	*f = versionsForm{key: key, state: loadBusy, gen: f.gen + 1}
-	a.notifyHead()
-	gen, loc := f.gen, a.scope
-	a.bg(func() func() {
-		ctx, cancel := a.timeout(60 * time.Second)
-		defer cancel()
-		rows, err := a.listKeyVersions(ctx, loc, key)
-		return func() {
-			f := &a.mg.vers
-			if f.gen != gen {
-				return
-			}
-			if err != nil {
-				f.state, f.err = loadFailed, plainError(err, locales.VersionsListWhat())
-				a.notifyHead()
-				return
-			}
-			f.state, f.rows = loadReady, rows
-			a.notifyHead()
+// mount makes the versions read for the tab being built, and has the tab
+// follow it: it starts over for each object chosen, at once, and takes the
+// answer as it lands.
+func (f *versionsForm) mount(a *app) {
+	r := viewAsync(a, 60*time.Second, a.versionsSource, func(ctx context.Context, t versionsTarget) (versionsAnswer, error) {
+		if t.key == "" {
+			return versionsAnswer{}, nil
 		}
+		rows, err := a.listKeyVersions(ctx, t.scope, t.key)
+		return versionsAnswer{target: t, rows: rows}, err
 	})
+	f.read, f.live = r, true
+	ui.OnCleanup(func() {
+		f.live = false
+		f.read = viewRead[versionsAnswer]{}
+	})
+	ui.Watch(a.versionsSource, func(t, _ versionsTarget) {
+		same := t.key != "" && f.key == t.key && f.data().rows != nil
+		f.key = t.key
+		f.update(func(d *versionsData) {
+			if same {
+				// The tab was made again for the object it showed (the body is
+				// rebuilt when the listing reloads): what was chosen stays.
+				d.phase = loadBusy
+				return
+			}
+			*d = versionsData{}
+			if t.key != "" {
+				d.phase = loadBusy
+			}
+		})
+	})
+	ui.WatchFunc(func() landed[versionsAnswer] { return r.x.Get() }, func(l, _ landed[versionsAnswer]) {
+		cur := ui.Untrack(a.versionsSource)
+		if cur.key == "" || (l.err == nil && l.val.target != cur) {
+			return // an answer for an object that is not the one chosen now
+		}
+		if l.err != nil {
+			f.update(func(d *versionsData) {
+				d.phase, d.err = loadFailed, plainError(l.err, locales.VersionsListWhat())
+			})
+			return
+		}
+		f.update(func(d *versionsData) {
+			d.phase, d.rows, d.err = loadReady, l.val.rows, ""
+			// A version that is gone is no longer chosen.
+			if len(d.sel) > 0 {
+				keep := map[string]bool{}
+				for _, v := range d.rows {
+					if d.sel[v.VersionID] {
+						keep[v.VersionID] = true
+					}
+				}
+				if len(keep) == 0 {
+					keep = nil
+				}
+				d.sel = keep
+			}
+		})
+	}, func(x, y landed[versionsAnswer]) bool { return x.n == y.n })
 }
 
+// refreshVersions reads the versions of the tab again.
 func (a *app) refreshVersions() {
-	a.mg.vers.state = loadNone
-	a.notifyHead()
-	a.ensureVersions()
+	f := &a.mg.vers
+	if !f.live {
+		return
+	}
+	f.update(func(d *versionsData) { d.phase = loadBusy })
+	f.read.refresh()
 }
 
 // versionsShow reports whether the Versions tab lists the versions of key in
 // loc: an action on the versions of one object refreshes only its own list.
 func (a *app) versionsShow(loc Scope, key string) bool {
-	return loc.AccountID == a.scope.AccountID && loc.Bucket == a.scope.Bucket && a.mg.vers.key == key
+	t := ui.Untrack(a.versionsSource)
+	return a.mg.vers.live && t.key == key && loc.AccountID == t.scope.AccountID && loc.Bucket == t.scope.Bucket
 }
+
+// versionsKind is the shape of the Versions tab.
+type versionsKind uint8
+
+const (
+	versionsLoading versionsKind = iota
+	versionsFailed
+	versionsEmpty
+	versionsList
+)
 
 // versionsTab lists every version of the selected object.
 func (a *app) versionsTab() {
-	type verKey struct {
-		tab   int
-		key   string
-		state loadPhase
-		del   bool
-	}
-	ui.Watch(func() verKey {
-		a.headRev.Get()
-		a.listingRev.Get()
-		a.selSet.Len()
-		key, ok := a.soleSelected()
-		if !ok {
-			key = ""
+	f := &a.mg.vers
+	f.mount(a)
+	st := f.s()
+	kind := st.Select(func(d *versionsData) versionsKind {
+		switch {
+		case d.phase == loadFailed:
+			return versionsFailed
+		case d.phase != loadReady:
+			return versionsLoading
+		case len(d.rows) == 0:
+			return versionsEmpty
 		}
-		return verKey{
-			tab:   a.inspTabSig.Get(),
-			key:   key,
-			state: a.mg.vers.state,
-			del:   a.deletedModeSig.Get(),
-		}
-	}, func(_, _ verKey) {
-		a.ensureVersions()
+		return versionsList
 	})
+	ui.DynamicOn(kind.Get, func(k versionsKind) {
+		switch k {
+		case versionsLoading:
+			loadingLine(locales.VersionsLoading)
+		case versionsFailed:
+			errorLine(st.Select(func(d *versionsData) string { return d.err }).Get)
+			retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start))
+			retry.Label(locales.CommonRetry)
+			retry.Tooltip(locales.CommonRetry)
+			retry.OnClick(a.refreshVersions)
+		case versionsEmpty:
+			emptyBound("history", locales.VersionsNone, 200)
+		default:
+			a.versionsBody(f)
+		}
+	})
+}
 
-	ui.Dynamic(func() {
-		a.headRev.Get()
-		f := &a.mg.vers
-		switch f.state {
-		case loadNone, loadBusy:
-			loadingLine(locales.VersionsLoading())
-			return
-		case loadFailed:
-			errorLine(f.err)
-			ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start)).OnClick(a.refreshVersions)
-			return
+// versionsBody is the list of versions with its group actions.
+func (a *app) versionsBody(f *versionsForm) {
+	st := f.s()
+	chosen := st.Select(func(d *versionsData) int { return len(d.sel) })
+	real := st.Select(func(d *versionsData) int {
+		n := 0
+		for _, r := range d.rows {
+			if d.sel[r.VersionID] && !r.DeleteMarker {
+				n++
+			}
 		}
-		if len(f.rows) == 0 {
-			emptyBlock("history", locales.VersionsNone(), "", 200)
-			return
-		}
-		loc := a.scope
-		ui.Column().Style(s.Gap(8)).Children(func() {
-			if n := len(f.sel); n > 0 {
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.Text(locales.VersionsSelected(n)).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text), s.Grow(1))
-					refs := a.selectedVersionRefs()
-					real := 0
-					for _, r := range f.rows {
-						if f.sel[r.VersionID] && !r.DeleteMarker {
-							real++
-						}
-					}
-					if real > 0 {
-						iconButton(iconOf("download"), locales.VersionsDownloadChosen()).OnClick(func() {
-							a.downloadVersions(loc, a.downloadableRefs())
-						})
-					}
-					iconButton(iconOf("trash-2"), locales.VersionsDeleteChosen()).OnClick(func() {
-						a.askDeleteVersions(loc, refs)
+		return n
+	})
+	loc := func() Scope { return ui.Untrack(a.versionsSource).scope }
+	ui.Column().Style(s.Gap(8)).Children(func() {
+		ui.Show(func() bool { return chosen.Get() > 0 }, func() {
+			ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return locales.VersionsSelected(chosen.Get()) }).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text), s.Grow(1))
+				ui.Show(func() bool { return real.Get() > 0 }, func() {
+					boundIconButton("download", locales.VersionsDownloadChosen).OnClick(func() {
+						a.downloadVersions(loc(), a.downloadableRefs())
 					})
 				})
-			}
-			for _, v := range f.rows {
-				a.versionRow(loc, v)
-			}
+				boundIconButton("trash-2", locales.VersionsDeleteChosen).OnClick(func() {
+					a.askDeleteVersions(loc(), a.selectedVersionRefs())
+				})
+			})
+		})
+		ui.ForStore(st.Field(func(d *versionsData) *[]core.Version { return &d.rows }), func(v core.Version) string { return v.VersionID }, func(row *ui.Store[core.Version]) {
+			a.versionRow(f, row)
 		})
 	})
 }
 
 func (a *app) selectedVersionRefs() []core.ObjectRef {
-	f := &a.mg.vers
+	d := a.mg.vers.data()
 	var out []core.ObjectRef
-	for _, v := range f.rows {
-		if f.sel[v.VersionID] {
+	for _, v := range d.rows {
+		if d.sel[v.VersionID] {
 			out = append(out, core.ObjectRef{Key: v.Key, VersionID: v.VersionID})
 		}
 	}
@@ -207,79 +393,69 @@ func (a *app) selectedVersionRefs() []core.ObjectRef {
 }
 
 func (a *app) downloadableRefs() []core.ObjectRef {
-	f := &a.mg.vers
+	d := a.mg.vers.data()
 	var out []core.ObjectRef
-	for _, v := range f.rows {
-		if f.sel[v.VersionID] && !v.DeleteMarker {
+	for _, v := range d.rows {
+		if d.sel[v.VersionID] && !v.DeleteMarker {
 			out = append(out, core.ObjectRef{Key: v.Key, VersionID: v.VersionID})
 		}
 	}
 	return out
 }
 
-func (a *app) versionRow(loc Scope, v core.Version) {
-	f := &a.mg.vers
-	on := f.sel[v.VersionID]
-	ref := core.ObjectRef{Key: v.Key, VersionID: v.VersionID}
-	row := ui.ButtonBase().Key("ver:"+v.VersionID).
-		Label(locales.VersionsVersionLabel(shortVersion(v.VersionID))).
+// versionRow is the row of one version. A version's size, time and marker do
+// not change; only whether it is the latest, and whether it is chosen, do.
+func (a *app) versionRow(f *versionsForm, row *ui.Store[core.Version]) {
+	v := row.Peek()
+	vid := v.VersionID
+	loc := func() Scope { return ui.Untrack(a.versionsSource).scope }
+	ref := core.ObjectRef{Key: v.Key, VersionID: vid}
+	latest := row.Select(func(x *core.Version) bool { return x.Latest })
+	on := f.s().Select(func(d *versionsData) bool { return d.sel[vid] })
+	btn := ui.ButtonBase().Key("ver:"+vid).
+		Label(func() string { return locales.VersionsVersionLabel(shortVersion(vid)) }).
 		Checked(on).
 		Style(
 			s.Padding(4, 8), s.Radius(RadiusControl), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
 			s.Checked(s.Background(s.Palette.Selection)),
 		)
-	row.Children(func() {
+	btn.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				col := s.Palette.Text
 				if v.DeleteMarker {
 					col = s.Palette.TextMuted
 					ui.Icon(iconOf("trash-x")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+					ui.Text(locales.VersionsDeleteMarker).Style(s.FontSize(sizeBody), s.TextColor(col), s.SingleLine(true))
+				} else {
+					ui.Text(func() string { return humanBytes(v.Size) }).Style(s.FontSize(sizeBody), s.TextColor(col), s.SingleLine(true))
 				}
-				text := humanBytes(v.Size)
-				if v.DeleteMarker {
-					text = locales.VersionsDeleteMarker()
-				}
-				ui.Text(text).Style(s.FontSize(sizeBody), s.TextColor(col), s.SingleLine(true))
-				if v.Latest {
-					badge(locales.VersionsLatest())
-				}
+				ui.Show(latest, func() { badge(locales.VersionsLatest) })
 			})
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.Text(formatTime(v.Modified)).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true))
-				mono(ui.Text(shortVersion(v.VersionID)).Style(s.FontSize(sizeLabel), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true)))
+				ui.Text(func() string { return formatTime(v.Modified) }).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true))
+				mono(ui.Text(shortVersion(vid)).Style(s.FontSize(sizeLabel), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true)))
 			})
 		})
 		if !v.DeleteMarker {
-			iconButton(iconOf("download"), locales.VersionsDownloadThis()).OnClick(func() {
-				a.downloadVersions(loc, []core.ObjectRef{ref})
+			boundIconButton("download", locales.VersionsDownloadThis).OnClick(func() {
+				a.downloadVersions(loc(), []core.ObjectRef{ref})
 			})
-			iconButton(iconOf("link"), locales.VersionsSignedFor()).OnClick(func() {
-				a.openSigned([]string{v.Key}, v.VersionID)
+			boundIconButton("link", locales.VersionsSignedFor).OnClick(func() {
+				a.openSigned([]string{v.Key}, vid)
 			})
-			if !v.Latest {
-				iconButton(iconOf("undo-2"), locales.VersionsRestoreThis()).OnClick(func() {
-					a.restoreVersion(loc, ref)
+			ui.Show(func() bool { return !latest.Get() }, func() {
+				boundIconButton("undo-2", locales.VersionsRestoreThis).OnClick(func() {
+					a.restoreVersion(loc(), ref)
 				})
-			}
+			})
 		}
-		iconButton(iconOf("trash-2"), locales.VersionsDeleteThis()).OnClick(func() {
-			a.askDeleteVersions(loc, []core.ObjectRef{ref})
+		boundIconButton("trash-2", locales.VersionsDeleteThis).OnClick(func() {
+			a.askDeleteVersions(loc(), []core.ObjectRef{ref})
 		})
 	})
-	vid := v.VersionID
-	row.OnClick(func() {
-		if f.sel == nil {
-			f.sel = map[string]bool{}
-		}
-		if f.sel[vid] {
-			delete(f.sel, vid)
-		} else {
-			f.sel[vid] = true
-		}
-		a.notifyHead()
-	})
+	btn.OnClick(func() { f.toggle(vid) })
 }
 
 // downloadVersions saves specific versions into the download folder.
@@ -373,7 +549,7 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 							keys = append(keys, r.Key)
 						}
 						if slices.ContainsFunc(keys, func(k string) bool { return a.versionsShow(loc, k) }) {
-							a.mg.vers.sel = nil
+							a.mg.vers.setSel(nil)
 							a.refreshVersions()
 						}
 						a.headTouched(loc, false, keys...)
@@ -383,7 +559,7 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 			})
 		},
 	}
-	a.notifyDlg()
+	a.setConfirmOpen(true)
 }
 
 // ---- deleted items ------------------------------------------------------------------------
@@ -505,12 +681,9 @@ func (a *app) collectDeleted(ctx context.Context, scope Scope) ([]core.Entry, er
 	}
 	keys := map[string]*info{}
 	var order []string
-	km, vm := "", ""
-	for pages := 0; pages < 1000; pages++ {
-		pg, err := a.svc.ListVersions(ctx, scope, km, vm)
-		if err != nil {
-			return nil, err
-		}
+	err := walkVersions(func(km, vm string) (core.VersionPage, error) {
+		return a.svc.ListVersions(ctx, scope, km, vm)
+	}, "", "", deletedPageCap, func(pg core.VersionPage) bool {
 		for _, v := range pg.Versions {
 			if strings.HasSuffix(v.Key, "/") {
 				continue
@@ -531,10 +704,10 @@ func (a *app) collectDeleted(ctx context.Context, scope Scope) ([]core.Entry, er
 				in.size, in.class, in.hasSize = v.Size, v.StorageClass, true
 			}
 		}
-		if pg.NextKeyMarker == "" && pg.NextVersionMarker == "" {
-			break
-		}
-		km, vm = pg.NextKeyMarker, pg.NextVersionMarker
+		return false
+	})
+	if err != nil {
+		return nil, err
 	}
 	for _, k := range order {
 		in := keys[k]
@@ -569,6 +742,10 @@ func (a *app) restoreAll() {
 }
 
 func (a *app) submitRestore(sel core.Selection, loc Scope) {
+	// What is chosen, and where, when the restore starts: its end clears that
+	// choice, and leaves alone any other the user made, or any other folder
+	// they went to, while it ran.
+	scope0, sig0 := a.scope, a.selectionSig()
 	a.bg(func() func() {
 		id, err := a.svc.RestoreDeleted(sel)
 		return func() {
@@ -588,7 +765,9 @@ func (a *app) submitRestore(sel core.Selection, loc Scope) {
 				default:
 					a.toast(locales.VersionsRestoredItems(sum.ok))
 				}
-				a.selSet.Clear()
+				if a.scope == scope0 && a.selectionSig() == sig0 {
+					a.selSet.Clear()
+				}
 				a.reloadSame(loc)
 			})
 		}
@@ -625,22 +804,24 @@ func ghostToggle(icon *ui.SVG, label, tip string, on, disabled, iconOnly bool) u
 	})
 }
 
-// deletedInspector is the detail panel while deleted items are listed.
-func (a *app) deletedInspector() {
-	keys := a.selectedKeys()
-	if len(keys) == 1 && !strings.HasSuffix(keys[0], "/") {
-		idx, ok := a.byKey[keys[0]]
-		if ok && idx >= 0 && idx < len(a.rows) {
-			e := a.rows[idx]
-			a.header("trash-2", e.Name, locales.VersionsDeletedLabel())
-			kvTable([]KV{{locales.VersionsDeletedLabel(), formatTime(e.Modified)}, {locales.CommonSize(), humanBytes(e.Size)}, {locales.CommonKey(), e.Key}}, false,
-				kvCopy{}, kvCopy{}, kvCopy{locales.InspectorCopyKey(), locales.InspectorCopiedKey()})
-		}
+// deletedInspector is the detail panel while deleted items are listed: key is
+// the one object chosen, "" for a folder or several.
+func (a *app) deletedInspector(key string) {
+	if key != "" && !strings.HasSuffix(key, "/") {
+		ent := a.entryMemo(key)
+		headerLine("trash-2", func() string { return ent.Get().Name }, locales.VersionsDeletedLabel)
+		kvTable(
+			kvEntry{label: locales.VersionsDeletedLabel, value: func() string { return formatTime(ent.Get().Modified) }},
+			kvEntry{label: locales.CommonSize, value: func() string { return humanBytes(ent.Get().Size) }},
+			kvEntry{label: locales.CommonKey, value: func() string { return ent.Get().Key }, cp: kvCopy{locales.InspectorCopyKey, locales.InspectorCopiedKey}},
+		)
 	} else {
-		a.header("trash-2", locales.CommonItems(len(keys)), locales.VersionsDeletedItems())
+		headerLine("trash-2", func() string { return locales.CommonItems(a.selectedCount()) }, locales.VersionsDeletedItems)
 	}
 	ui.Row().Style(s.Gap(8)).Children(func() {
-		secondaryButton(locales.CommonRestore(), false).OnClick(func() {
+		restore := secondaryButton(locales.CommonRestore(), false)
+		restore.Label(locales.CommonRestore)
+		restore.OnClick(func() {
 			a.restoreSelected()
 		})
 	})

@@ -14,7 +14,11 @@ type clipData struct {
 	loc  Scope
 	keys []string
 	cut  bool
+	gen  uint64 // which copy or cut this is: each one takes the next (clipSeq)
 }
+
+// clipSeq numbers the copies and cuts (UI thread only).
+var clipSeq uint64
 
 func (c clipData) has() bool { return len(c.keys) > 0 }
 
@@ -37,8 +41,9 @@ func (a *app) copySelection(cut bool) {
 	if len(keys) == 0 {
 		return
 	}
-	a.mg.clip = clipData{loc: a.scope, keys: keys, cut: cut}
-	if a.listingRev != nil {
+	clipSeq++
+	a.mg.clip = clipData{loc: a.scope, keys: keys, cut: cut, gen: clipSeq}
+	if a.rowsSig != nil {
 		a.notifyListing()
 	}
 }
@@ -62,9 +67,10 @@ func (a *app) paste() {
 }
 
 // transferKeys copies or moves keys of src into the folder dest. clearClip
-// empties the clipboard once a move was queued.
+// empties the clipboard it was started from once a move was queued.
 func (a *app) transferKeys(src Scope, keys []string, dest Scope, move, clearClip bool) {
 	opt := core.CopyOptions{Conflict: a.svc.Settings().Conflict, Move: move}
+	gen := a.mg.clip.gen // the clipboard this transfer was started from
 	a.bg(func() func() {
 		id, err := a.svc.Copy(core.Selection{Location: src, Keys: keys}, dest, opt)
 		return func() {
@@ -72,9 +78,11 @@ func (a *app) transferKeys(src Scope, keys []string, dest Scope, move, clearClip
 				a.toast(copyFailedText(move, humanError(err)))
 				return
 			}
-			if clearClip {
+			// Only the clipboard the move was started from is emptied: a copy or
+			// cut made while it ran is the user's, and stays.
+			if clearClip && a.mg.clip.gen == gen {
 				a.mg.clip = clipData{}
-				if a.listingRev != nil {
+				if a.rowsSig != nil {
 					a.notifyListing()
 				}
 			}

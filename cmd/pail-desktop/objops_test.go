@@ -126,8 +126,8 @@ func TestChangeStorageClassOfTheSelection(t *testing.T) {
 	h.mustHave("One Zone-IA", "Intelligent-Tiering", "Glacier IR", "Glacier", "Deep Archive", "Reduced Redundancy", "Other…")
 	h.snap("class-select-light")
 	h.mustClick("Standard-IA")
-	if h.a.objOps.rw.class != "STANDARD_IA" {
-		t.Fatalf("class = %q", h.a.objOps.rw.class)
+	if h.a.objOps.rw.data().class != "STANDARD_IA" {
+		t.Fatalf("class = %q", h.a.objOps.rw.data().class)
 	}
 	h.mustClick("Apply")
 	h.waitTask("Set storage class STANDARD_IA on 2 items", core.StatusSucceeded)
@@ -166,8 +166,7 @@ func TestChangeStorageClassOfAFolderCountsFirst(t *testing.T) {
 	h.mustHave(plural(want.Objects, "object", "objects") + " · " + humanBytes(want.Bytes))
 	h.mustNotHave("Counting…")
 
-	h.a.objOps.rw.class = "GLACIER_IR"
-	h.a.notifyDlg()
+	h.a.objOps.rw.update(func(f *rewriteData) { f.class = "GLACIER_IR" })
 	h.mustClick("Apply")
 	h.waitTask("Set storage class GLACIER_IR on reports", core.StatusSucceeded)
 	for _, k := range []string{"reports/2026-Q1-financials.pdf", "reports/customers-export.csv", "reports/exports/2026-10-17.csv"} {
@@ -204,8 +203,7 @@ func TestChangeStorageClassOfAWholeBucketFromTheBucketMenu(t *testing.T) {
 	h.settle()
 	h.mustHave("Change storage class", "Whole bucket", "acme-media-archive", "3 objects")
 	h.snap("class-bucket-light")
-	h.a.objOps.rw.class = "DEEP_ARCHIVE"
-	h.a.notifyDlg()
+	h.a.objOps.rw.update(func(f *rewriteData) { f.class = "DEEP_ARCHIVE" })
 	h.mustClick("Apply")
 	h.waitTask("Set storage class DEEP_ARCHIVE on everything in acme-media-archive", core.StatusSucceeded)
 	for _, k := range []string{"2024/shoot-a/IMG_0001.jpg", "2024/shoot-a/IMG_0002.jpg", "2024/shoot-b/clip.mp4"} {
@@ -221,20 +219,18 @@ func TestStorageClassFreeTextForCompatibleProviders(t *testing.T) {
 	h.mustClick("manifest.json")
 	h.a.run("storageclass", "test")
 	h.settle()
-	h.a.objOps.rw.class = customClass
-	h.a.objOps.rw.custom = "cold storage"
-	h.a.notifyDlg()
+	h.a.objOps.rw.update(func(f *rewriteData) { f.class = customClass })
+	h.a.objOps.rw.update(func(f *rewriteData) { f.custom = "cold storage" })
 	h.tt.Frame()
 	h.mustHave("Use capital letters, digits and underscores")
 	if h.a.rewriteValid() {
 		t.Fatal("a class name with a space was accepted")
 	}
 	h.snap("class-custom-light")
-	h.a.objOps.rw.custom = "cold_tier"
-	h.a.notifyDlg()
+	h.a.objOps.rw.update(func(f *rewriteData) { f.custom = "cold_tier" })
 	h.tt.Frame()
-	if !h.a.rewriteValid() || h.a.objOps.rw.classValue() != "COLD_TIER" {
-		t.Fatalf("free text class = %q valid=%v", h.a.objOps.rw.classValue(), h.a.rewriteValid())
+	if !h.a.rewriteValid() || h.a.objOps.rw.data().classValue() != "COLD_TIER" {
+		t.Fatalf("free text class = %q valid=%v", h.a.objOps.rw.data().classValue(), h.a.rewriteValid())
 	}
 }
 
@@ -259,8 +255,8 @@ func TestChangeEncryptionAES256AndNone(t *testing.T) {
 	h.rightClickChoose("manifest.json", "Change encryption…")
 	h.mustHave("Change encryption", "None", "SSE-S3", "SSE-KMS", "SSE-C", "1 object · 303 B", "Apply")
 	h.snapBoth("encryption")
-	if h.a.objOps.rw.mode != 1 {
-		t.Fatalf("the dialog starts on mode %d, want SSE-S3", h.a.objOps.rw.mode)
+	if h.a.objOps.rw.data().mode != 1 {
+		t.Fatalf("the dialog starts on mode %d, want SSE-S3", h.a.objOps.rw.data().mode)
 	}
 	h.mustClick("Apply")
 	h.waitToast("Encryption set to SSE-S3 on 1 object")
@@ -311,12 +307,12 @@ func TestSSECIsDisabledOverHTTPWithAReason(t *testing.T) {
 	h.mustHave("SSE-C needs an https endpoint")
 	h.tt.Click("SSE-C")
 	h.settle()
-	if h.a.objOps.rw.mode == encSSEC {
+	if h.a.objOps.rw.data().mode == encSSEC {
 		t.Fatal("SSE-C was chosen on an http endpoint")
 	}
 	h.snap("encryption-ssec-http-light")
-	h.a.objOps.rw.mode = encSSEC // even forced, the dialog does not submit it
-	h.a.objOps.rw.keyRef = "sse-key"
+	h.a.objOps.rw.update(func(f *rewriteData) { f.mode = encSSEC }) // even forced, the dialog does not submit it
+	h.a.objOps.rw.update(func(f *rewriteData) { f.keyRef = "sse-key" })
 	if h.a.rewriteValid() {
 		t.Fatal("SSE-C accepted over http")
 	}
@@ -371,9 +367,8 @@ func TestCopyContentsToAnotherBucket(t *testing.T) {
 	if got := h.a.destChoices("acme-media-archive"); len(got) != 6 {
 		t.Fatalf("target buckets = %v (every bucket but the source)", got)
 	}
-	h.a.objOps.bc.dest = "acme-backups"
-	h.a.objOps.bc.prefix = "mirror"
-	h.a.notifyDlg()
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.dest = "acme-backups" })
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.prefix = "mirror" })
 	h.tt.Frame()
 	h.snapBoth("copy-contents")
 	h.mustClick("Copy contents")
@@ -387,7 +382,7 @@ func TestCopyContentsToAnotherBucket(t *testing.T) {
 		t.Errorf("a copy left %d objects in the source", n)
 	}
 	// Running it again with the default policy (rename) never overwrites.
-	if h.a.objOps.bc.open {
+	if h.a.objOps.bc.isOpen() {
 		t.Error("the dialog stayed open after the copy started")
 	}
 }
@@ -397,16 +392,15 @@ func TestCopyContentsRefusesBadPrefixAndNeedsATarget(t *testing.T) {
 	h := newRawHarness(t, "light", true)
 	h.a.openBucketCopy("acme-media-archive", false)
 	h.settle()
-	f := &h.a.objOps.bc
-	f.prefix = "a//b"
-	h.a.notifyDlg()
+	bc := &h.a.objOps.bc
+	bc.update(func(f *bucketCopyData) { f.prefix = "a//b" })
 	h.tt.Frame()
 	h.mustHave("No empty folder names")
-	if f.canSubmit() {
+	if bc.data().canSubmit() {
 		t.Error("a prefix with an empty folder name was accepted")
 	}
-	f.prefix = " /backup/nightly "
-	if got := f.destScope("acct").Prefix; got != "backup/nightly/" {
+	bc.update(func(f *bucketCopyData) { f.prefix = " /backup/nightly " })
+	if got := bc.data().destScope("acct").Prefix; got != "backup/nightly/" {
 		t.Errorf("normalised prefix = %q", got)
 	}
 	if normPrefix("/") != "" || normPrefix("") != "" || normPrefix("x/") != "x/" {
@@ -421,9 +415,8 @@ func TestMoveContentsNeedsTheExtraConfirmation(t *testing.T) {
 	h.rightClickChoose("acme-website", "Move contents to…")
 	h.mustHave("Move contents to…", "Continue")
 	h.mustNotHave("Move everything")
-	h.a.objOps.bc.dest = "acme-logs"
-	h.a.objOps.bc.prefix = "site/"
-	h.a.notifyDlg()
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.dest = "acme-logs" })
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.prefix = "site/" })
 	h.mustClick("Continue")
 	h.mustHave("Move everything in acme-website?", "To", "acme-logs/site/", "Each object is deleted from acme-website once it is copied. This cannot be undone.",
 		"Back", "Move everything")
@@ -482,12 +475,11 @@ func TestSignedURLPresets(t *testing.T) {
 	for label, want := range map[string]string{"15 min": "900", "1 day": "86400", "7 days": "604800", "1 hour": "3600"} {
 		h.mustClick(label)
 		h.mustClick("Generate")
-		h.waitFor("signed "+label, func() bool { return len(h.a.objOps.sg.res) == 1 })
-		if got := expiresOf(t, h.a.objOps.sg.res[0].URL); got != want {
+		h.waitFor("signed "+label, func() bool { return len(h.a.objOps.sg.data().res) == 1 })
+		if got := expiresOf(t, h.a.objOps.sg.data().res[0].URL); got != want {
 			t.Errorf("%s signs X-Amz-Expires=%s, want %s", label, got, want)
 		}
-		h.a.objOps.sg.res = nil // back to the options
-		h.a.notifyDlg()
+		h.a.objOps.sg.update(func(f *signedData) { f.res = nil }) // back to the options
 		h.tt.Frame()
 	}
 }
@@ -497,22 +489,22 @@ func TestSignedURLResultCopiesAndShowsExpiry(t *testing.T) {
 	h := newHarness(t, "light")
 	h.openSignedFor("manifest.json")
 	h.mustClick("Generate")
-	h.waitFor("result", func() bool { return len(h.a.objOps.sg.res) == 1 })
+	h.waitFor("result", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
 	h.mustHave("Copy public URL", "Close", "GET · expires ", "valid for 1 hour")
 	h.snapBoth("signed-result")
-	if time.Until(h.a.objOps.sg.expires) < 59*time.Minute || time.Until(h.a.objOps.sg.expires) > time.Hour {
-		t.Errorf("expires %v", h.a.objOps.sg.expires)
+	if time.Until(h.a.objOps.sg.data().expires) < 59*time.Minute || time.Until(h.a.objOps.sg.data().expires) > time.Hour {
+		t.Errorf("expires %v", h.a.objOps.sg.data().expires)
 	}
 	h.clickBeside("Close", 20) // Copy
 	h.waitFor("copied", func() bool { return strings.Contains(h.tt.Clipboard(), "X-Amz-Signature") })
-	if got := h.tt.Clipboard(); got != h.a.objOps.sg.res[0].URL {
+	if got := h.tt.Clipboard(); got != h.a.objOps.sg.data().res[0].URL {
 		t.Errorf("clipboard %q", got)
 	}
 	h.mustClick("Copy public URL")
 	if got, want := h.tt.Clipboard(), h.env.Srv.URL+"/acme-assets/manifest.json"; got != want {
 		t.Errorf("public URL copied %q, want %q", got, want)
 	}
-	res, err := http.Get(h.a.objOps.sg.res[0].URL)
+	res, err := http.Get(h.a.objOps.sg.data().res[0].URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,11 +522,10 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 	h.mustHave("Minutes", "Hours", "Days")
 	check := func(amount string, unit int, wantTTL time.Duration, wantErr string) {
 		t.Helper()
-		f := &h.a.objOps.sg
-		f.amount, f.unit = amount, unit
-		h.a.notifyDlg()
+		sg := &h.a.objOps.sg
+		sg.update(func(f *signedData) { f.amount, f.unit = amount, unit })
 		h.tt.Frame()
-		ttl, msg := f.ttl()
+		ttl, msg := sg.data().ttl()
 		if ttl != wantTTL || msg != wantErr {
 			t.Errorf("custom %q unit %d = %v %q, want %v %q", amount, unit, ttl, msg, wantTTL, wantErr)
 		}
@@ -555,26 +546,24 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 	check("36", 1, 36*time.Hour, "")
 
 	// An invalid amount cannot be generated; a valid one signs it.
-	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "8", 2
-	h.a.notifyDlg()
+	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "8", 2 })
 	h.tt.Frame()
 	h.a.generateSigned()
 	h.settle()
-	if len(h.a.objOps.sg.res) != 0 {
+	if len(h.a.objOps.sg.data().res) != 0 {
 		t.Fatal("generated with an invalid expiry")
 	}
 	h.snap("signed-custom-invalid-light")
-	h.a.objOps.sg.amount, h.a.objOps.sg.unit = "", 1
-	h.a.notifyDlg()
+	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "", 1 })
 	h.tt.Frame()
 	h.tt.Type("36") // the amount field has the keyboard
 	h.settle()
-	if h.a.objOps.sg.amount != "36" {
-		t.Fatalf("typed amount = %q", h.a.objOps.sg.amount)
+	if h.a.objOps.sg.data().amount != "36" {
+		t.Fatalf("typed amount = %q", h.a.objOps.sg.data().amount)
 	}
 	h.mustClick("Generate")
-	h.waitFor("custom signed", func() bool { return len(h.a.objOps.sg.res) == 1 })
-	if got := expiresOf(t, h.a.objOps.sg.res[0].URL); got != "129600" {
+	h.waitFor("custom signed", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
+	if got := expiresOf(t, h.a.objOps.sg.data().res[0].URL); got != "129600" {
 		t.Errorf("36 hours = X-Amz-Expires=%s", got)
 	}
 	h.mustHave("valid for 36 hours")
@@ -588,9 +577,9 @@ func TestSignedURLPutUploads(t *testing.T) {
 	h.mustClick("PUT")
 	h.mustNotHave("Version ID (optional)") // a PUT URL cannot name a version
 	h.mustClick("Generate")
-	h.waitFor("put url", func() bool { return len(h.a.objOps.sg.res) == 1 })
+	h.waitFor("put url", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
 	h.mustHave("PUT · expires ")
-	req, _ := http.NewRequest(http.MethodPut, h.a.objOps.sg.res[0].URL, strings.NewReader("replaced through a signed URL"))
+	req, _ := http.NewRequest(http.MethodPut, h.a.objOps.sg.data().res[0].URL, strings.NewReader("replaced through a signed URL"))
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -617,35 +606,31 @@ func TestSignedURLVersionIDIsPrefilledFromTheVersionsTab(t *testing.T) {
 		t.Fatalf("seed has %d versions", len(vs))
 	}
 	// A version chosen in the tab is prefilled in the dialog the command opens.
-	h.a.mg.vers.sel = map[string]bool{vs[1].VersionID: true} // the row's click, whose short id is the same on every row of the test server
-	h.a.notifyHead()
+	h.a.mg.vers.setSel(map[string]bool{vs[1].VersionID: true}) // the row's click, whose short id is the same on every row of the test server
 	h.tt.Frame()
 	h.a.run("copysigned", "test")
 	h.settle()
-	if h.a.objOps.sg.version != vs[1].VersionID {
-		t.Fatalf("version field = %q, want %q", h.a.objOps.sg.version, vs[1].VersionID)
+	if h.a.objOps.sg.data().version != vs[1].VersionID {
+		t.Fatalf("version field = %q, want %q", h.a.objOps.sg.data().version, vs[1].VersionID)
 	}
 	h.snap("signed-version-light")
 	h.mustClick("Generate")
-	h.waitFor("versioned url", func() bool { return len(h.a.objOps.sg.res) == 1 })
-	if u := h.a.objOps.sg.res[0].URL; !strings.Contains(u, "versionId="+vs[1].VersionID) {
+	h.waitFor("versioned url", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
+	if u := h.a.objOps.sg.data().res[0].URL; !strings.Contains(u, "versionId="+vs[1].VersionID) {
 		t.Errorf("signed URL lacks the version: %s", u)
 	}
 	h.mustClick("Close")
-	if h.a.objOps.sg.open {
+	if h.a.objOps.sg.isOpen() {
 		t.Fatal("Close left the dialog open")
 	}
 
 	// The row's own button opens the dialog for that very version.
-	h.a.mg.vers.sel = nil
-	sig := h.a.objOps.sg.openSig
-	h.a.objOps.sg = signedForm{openSig: sig}
-	h.a.notifyDlg()
-	h.a.notifyHead()
+	h.a.mg.vers.setSel(nil)
+	h.a.objOps.sg.update(func(f *signedData) { *f = signedData{} })
 	h.tt.Frame() // the "1 version selected" bar is gone and the rows moved up
 	h.mustClick("Signed URL for this version")
-	if !h.a.objOps.sg.open || h.a.objOps.sg.version != vs[0].VersionID {
-		t.Errorf("row button prefilled %q, want the latest %q", h.a.objOps.sg.version, vs[0].VersionID)
+	if !h.a.objOps.sg.isOpen() || h.a.objOps.sg.data().version != vs[0].VersionID {
+		t.Errorf("row button prefilled %q, want the latest %q", h.a.objOps.sg.data().version, vs[0].VersionID)
 	}
 }
 
@@ -662,7 +647,7 @@ func TestSignedURLForSeveralObjects(t *testing.T) {
 	h.mustHave("Objects", "2 objects")
 	h.mustNotHave("Version ID (optional)")
 	h.mustClick("Generate")
-	h.waitFor("two urls", func() bool { return len(h.a.objOps.sg.res) == 2 })
+	h.waitFor("two urls", func() bool { return len(h.a.objOps.sg.data().res) == 2 })
 	h.mustHave("manifest.json", "README.txt", "Copy all", "Copy public URL")
 	h.snapBoth("signed-multi")
 	h.clickBeside("Close", 20)
@@ -671,8 +656,7 @@ func TestSignedURLForSeveralObjects(t *testing.T) {
 		t.Errorf("copied %q", lines)
 	}
 	// A folder in the selection is not an object: nothing to sign for it alone.
-	h.a.objOps.sg.open = false
-	h.a.notifyDlg()
+	h.a.objOps.sg.close()
 	h.a.selSet.Clear()
 	h.mustClick("assets")
 	if h.a.enabled(h.a.cmd("copysigned")) {
@@ -907,12 +891,11 @@ func TestLateSignedURLStaysOutOfANewDialog(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openSigned([]string{"README.txt"}, "")
 	h.a.generateSigned()
-	h.a.objOps.sg.open = false
-	h.a.notifyDlg()
+	h.a.objOps.sg.close()
 	h.a.openSigned([]string{"manifest.json"}, "")
 	h.waitFor("idle", func() bool { return h.a.idle() })
 	h.settle()
-	f := &h.a.objOps.sg
+	f := h.a.objOps.sg.data()
 	if len(f.res) > 0 || f.busy {
 		t.Errorf("the manifest.json dialog shows %+v (busy %v)", f.res, f.busy)
 	}
@@ -929,7 +912,7 @@ func TestN1RenameKeepsOtherSelectionAndDraft(t *testing.T) {
 	h.a.commitRename(true)
 	waitStarted(t, started)
 	p := h.chooseForHeaders("README.txt")
-	p.hdrSet[hdrCacheControl], p.hdrVal[hdrCacheControl] = true, "no-store"
+	p.setHdr(hdrCacheControl, "no-store")
 	release()
 	h.waitToast("Renamed to manifest-2.json")
 	h.waitFollows()
@@ -939,8 +922,8 @@ func TestN1RenameKeepsOtherSelectionAndDraft(t *testing.T) {
 	if k, one := h.a.soleSelected(); !one || k != "README.txt" {
 		t.Errorf("selection moved to %q", k)
 	}
-	if h.a.headKey != "README.txt" || !p.hdrSet[hdrCacheControl] || !p.dirty() {
-		t.Fatalf("README.txt's draft lost: headKey=%q set=%v", h.a.headKey, p.hdrSet)
+	if h.a.headKey != "README.txt" || !p.hdrSet(hdrCacheControl) || !p.dirty() {
+		t.Fatalf("README.txt's draft lost: headKey=%q %+v", h.a.headKey, p.data().hdr)
 	}
 }
 

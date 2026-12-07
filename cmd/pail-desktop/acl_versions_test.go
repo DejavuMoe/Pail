@@ -627,8 +627,7 @@ func TestVersionsTabFollowsANewVersion(t *testing.T) {
 	h.waitFor("versions", func() bool { return h.a.mg.vers.state == loadReady })
 	n := len(h.a.mg.vers.rows)
 	h.env.Srv.PutObject(demoVersioned, "notes.txt", []byte("v-next"), "text/plain", nil)
-	h.a.headKey = "" // what a save of the headers does
-	h.a.ensureHead()
+	h.a.refreshHead() // what a save of the headers does
 	h.waitFor("one more version", func() bool { return h.a.mg.vers.state == loadReady && len(h.a.mg.vers.rows) == n+1 })
 }
 

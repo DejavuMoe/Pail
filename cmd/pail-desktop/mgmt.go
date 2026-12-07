@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 
@@ -18,22 +19,91 @@ import (
 // dialogs. It is the single field the shared app struct carries for them.
 type mgmt struct {
 	follows []follow
-	ver     map[string]*verInfo
+	// ver is the cached versioning of the buckets (versioning below), read
+	// through versioningOf; verSeq numbers the reads sent.
+	ver    *ui.Signal[*verTable]
+	verSeq uint64
 
+	head  headState
 	props propsForm
-	tags  tagsForm
-	acl   aclForm
-	vers  versionsForm
-	del   deletedMode
-	clip  clipData
-	ren   renameState
-	nb    newBucketForm
-	db    deleteBucketForm
-	eb    emptyBucketForm
-	bs    bucketSettings
+	// multi is the details read of the Headers tab of several objects, made
+	// with the tab (mountMulti); multiLive says it is.
+	multi     viewRead[multiAnswer]
+	multiLive bool
+	tags      tagsForm
+	acl       aclForm
+	vers      versionsForm
+	del       deletedMode
+	clip      clipData
+	ren       renameState
+	nb        newBucketForm
+	db        deleteBucketForm
+	eb        emptyBucketForm
+	bs        bucketSettings
 
 	dropKey string // the folder row rows are being dragged over
 }
+
+// dlgForm is what one of the object dialogs keeps: whether it is open (the
+// signal ui.DialogBase closes on Escape and backdrop clicks) and its form,
+// created on first use. formID numbers the openings: a completion that was
+// asked by one opening is applied only to that one's form.
+type dlgForm[F any] struct {
+	open   *ui.Signal[bool]
+	st     *ui.Store[F]
+	formID uint64
+	est    estCounter // the count of the objects in scope, for the dialogs that show one
+}
+
+// init makes the signal and the store the first time.
+func (d *dlgForm[F]) init() {
+	if d.st == nil {
+		d.open = ui.NewSignal(false)
+		var zero F
+		d.st = ui.NewStore(zero)
+	}
+}
+
+// formSel is a binding on one comparable part of a dialog's form.
+func formSel[F any, R comparable](d *dlgForm[F], fn func(*F) R) func() R {
+	d.init()
+	return d.st.Select(fn).Get
+}
+
+// update edits the form.
+func (d *dlgForm[F]) update(fn func(f *F)) {
+	d.init()
+	d.st.Update(fn)
+}
+
+// data is the form as it stands.
+func (d *dlgForm[F]) data() F {
+	d.init()
+	return d.st.Peek()
+}
+
+// close closes the dialog and drops the count it has on its way.
+func (d *dlgForm[F]) close() {
+	d.est.stop()
+	if d.open != nil {
+		d.open.Set(false)
+	}
+}
+
+// isOpen reports whether the dialog is open (untracked).
+func (d *dlgForm[F]) isOpen() bool { return d.open != nil && d.open.Peek() }
+
+// show opens the dialog on form, and returns the id of this opening.
+func (d *dlgForm[F]) show(form F) uint64 {
+	d.init()
+	d.formID++
+	d.st.Set(form)
+	d.open.Set(true)
+	return d.formID
+}
+
+// current reports whether id is the opening that is open now.
+func (d *dlgForm[F]) current(id uint64) bool { return d.isOpen() && d.formID == id }
 
 // follow calls fn once the queued task id has finished.
 type follow struct {
@@ -105,7 +175,7 @@ func (a *app) bulkSummary(t Task) bulkSummary {
 }
 
 // mgFrame installs reactive watchers for task follow-ups, cached bucket
-// versioning, and dialog open signal synchronization.
+// versioning, and the open flags of the dialogs of other tracks.
 func (a *app) mgFrame() {
 	ui.Watch(a.tasksRev.Get, func(_, _ uint64) {
 		a.pollFollows()
@@ -124,6 +194,9 @@ func (a *app) mgFrame() {
 			a.ensureVersioning(t.acct, t.bucket)
 		}
 	})
+	// The bucket, vault, link and tool dialogs still keep their open flag in a
+	// plain field that dlgRev announces; this carries it to their signals until
+	// they are converted (Wave 3 deletes it with dlgSyncOpen).
 	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
 		a.syncOwnedDialogs()
 	})
@@ -148,10 +221,6 @@ func (a *app) syncOwnedDialogs() {
 	dlgSyncOpen(a.mg.db.open, &a.mg.db.openSig)
 	dlgSyncOpen(a.mg.eb.open, &a.mg.eb.openSig)
 	dlgSyncOpen(a.mg.bs.open, &a.mg.bs.openSig)
-	dlgSyncOpen(a.objOps.rw.open, &a.objOps.rw.openSig)
-	dlgSyncOpen(a.objOps.bc.open, &a.objOps.bc.openSig)
-	dlgSyncOpen(a.objOps.sg.open, &a.objOps.sg.openSig)
-	dlgSyncOpen(a.objOps.ar.open, &a.objOps.ar.openSig)
 	dlgSyncOpen(a.links.share.open, &a.links.share.openSig)
 	dlgSyncOpen(a.links.paste.open, &a.links.paste.openSig)
 	dlgSyncOpen(a.tl.secrets.open, &a.tl.secrets.openSig)
@@ -175,22 +244,51 @@ func (a *app) mgModalOpen() bool {
 // so that the window's shortcut keys leave the keyboard to it.
 func (a *app) mgTyping() bool {
 	m := &a.mg
-	return m.props.edit.id != "" || m.tags.edit.id != "" || m.ren.key != ""
+	return m.props.edit.active() || m.tags.edit.active() || m.ren.key != ""
 }
 
 // ---- cached bucket versioning ----------------------------------------------------------
 
+// verInfo is what the cache holds of one bucket: the state of its read and the
+// answer. seq numbers the read that owns the entry: the answer of an older one
+// (the entry was dropped, or read again, since) is not taken.
 type verInfo struct {
 	state  loadPhase // loadFailed: could not be read, so the status is unknown
 	status string
+	seq    uint64
 }
 
+// verTable is one snapshot of the cache, replaced whole on every change.
+type verTable struct{ m map[string]verInfo }
+
 func verKey(acct, bucket string) string { return acct + "|" + bucket }
+
+// verSig is the signal of the cache; readers that ask versioningOf inside a
+// binding follow it.
+func (m *mgmt) verSig() *ui.Signal[*verTable] {
+	if m.ver == nil {
+		m.ver = ui.NewSignal(&verTable{})
+	}
+	return m.ver
+}
+
+// setVer replaces or (with drop) removes the entry of k.
+func (m *mgmt) setVer(k string, v verInfo, drop bool) {
+	sig := m.verSig()
+	next := make(map[string]verInfo, len(sig.Peek().m)+1)
+	maps.Copy(next, sig.Peek().m)
+	if drop {
+		delete(next, k)
+	} else {
+		next[k] = v
+	}
+	sig.Set(&verTable{m: next})
+}
 
 // versioningOf returns the cached versioning status of a bucket ("Enabled",
 // "Suspended" or "") and whether it is known.
 func (a *app) versioningOf(acct, bucket string) (string, bool) {
-	if v := a.mg.ver[verKey(acct, bucket)]; v != nil && v.state == loadReady {
+	if v, ok := a.mg.verSig().Get().m[verKey(acct, bucket)]; ok && v.state == loadReady {
 		return v.status, true
 	}
 	return "", false
@@ -202,37 +300,43 @@ func (a *app) versioned(acct, bucket string) bool {
 	return st == "Enabled" || st == "Suspended"
 }
 
+// ensureVersioning reads the versioning of a bucket unless it is known or being
+// read. A read that failed is made again by the next call, so that a
+// transient failure does not leave the status unknown for good.
 func (a *app) ensureVersioning(acct, bucket string) {
 	if acct == "" || bucket == "" {
 		return
 	}
-	if a.mg.ver == nil {
-		a.mg.ver = map[string]*verInfo{}
-	}
 	k := verKey(acct, bucket)
-	if a.mg.ver[k] != nil {
+	if cur, ok := a.mg.verSig().Peek().m[k]; ok && cur.state != loadFailed {
 		return
 	}
-	a.mg.ver[k] = &verInfo{state: loadBusy}
+	a.mg.verSeq++
+	seq := a.mg.verSeq
+	a.mg.setVer(k, verInfo{state: loadBusy, seq: seq}, false)
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
 		js, err := a.svc.GetBucketConfig(ctx, acct, bucket, core.ConfigVersioning)
 		return func() {
+			if cur, ok := a.mg.verSig().Peek().m[k]; !ok || cur.seq != seq {
+				return // dropped (invalidateVersioning) or read again since
+			}
 			if err != nil {
-				a.mg.ver[k] = &verInfo{state: loadFailed}
+				a.mg.setVer(k, verInfo{state: loadFailed, seq: seq}, false)
 				return
 			}
-			a.mg.ver[k] = &verInfo{state: loadReady, status: parseVersioning(js)}
-			a.notifyHead()
-			a.notifyDlg()
+			a.mg.setVer(k, verInfo{state: loadReady, status: parseVersioning(js), seq: seq}, false)
 		}
 	})
 }
 
+// invalidateVersioning forgets the cached status of a bucket whose
+// configuration changed; a read still on its way is not taken.
 func (a *app) invalidateVersioning(acct, bucket string) {
-	delete(a.mg.ver, verKey(acct, bucket))
-	a.notifyHead()
+	if _, ok := a.mg.verSig().Peek().m[verKey(acct, bucket)]; ok {
+		a.mg.setVer(verKey(acct, bucket), verInfo{}, true)
+	}
 }
 
 func parseVersioning(js string) string {
@@ -243,33 +347,55 @@ func parseVersioning(js string) string {
 
 // ---- small shared widgets --------------------------------------------------------------
 
-// inlineEdit is the one text field that is being edited in place in a view.
+// inlineEdit is the one text field that is being edited in place in a view: the
+// id of the field and the text typed in it. Both are signals, made on first use.
 type inlineEdit struct {
-	id       string
-	draft    string
-	idSig    *ui.Signal[string]
-	draftSig *ui.Signal[string]
+	id, draft *ui.Signal[string]
 }
 
+func (e *inlineEdit) init() {
+	if e.id == nil {
+		e.id, e.draft = ui.NewSignal(""), ui.NewSignal("")
+	}
+}
+
+// start opens field id on draft.
 func (e *inlineEdit) start(id, draft string) {
-	e.id, e.draft = id, draft
-	setSig(&e.idSig, id)
-	setSig(&e.draftSig, draft)
+	e.init()
+	e.draft.Set(draft)
+	e.id.Set(id)
 }
 
+// stop closes the field.
 func (e *inlineEdit) stop() {
-	e.id = ""
-	setSig(&e.idSig, "")
+	if e.id != nil {
+		e.id.Set("")
+	}
 }
 
-func (e *inlineEdit) reset() inlineEdit {
-	idSig := setSig(&e.idSig, "")
-	draftSig := setSig(&e.draftSig, "")
-	return inlineEdit{idSig: idSig, draftSig: draftSig}
+// cur is the id of the open field, "" for none (untracked).
+func (e *inlineEdit) cur() string {
+	if e.id == nil {
+		return ""
+	}
+	return e.id.Peek()
 }
 
-func (e *inlineEdit) on(id string) bool {
-	return ensureSig(&e.idSig, e.id).Get() == id
+// active reports whether a field is open (untracked).
+func (e *inlineEdit) active() bool { return e.cur() != "" }
+
+// text is what is typed in the open field (untracked).
+func (e *inlineEdit) text() string {
+	if e.draft == nil {
+		return ""
+	}
+	return e.draft.Peek()
+}
+
+// is reports, tracked, whether field id is the open one.
+func (e *inlineEdit) is(id string) func() bool {
+	e.init()
+	return func() bool { return e.id.Get() == id }
 }
 
 // inlineInput draws the edit field and invokes onDone when the edit ends,
@@ -277,8 +403,8 @@ func (e *inlineEdit) on(id string) bool {
 // or discarded (Escape).
 func inlineInput(e *inlineEdit, label, placeholder string, o inputOpts, onDone func(draft string, keep bool)) {
 	o.focus = true
-	draftSig := ensureSig(&e.draftSig, e.draft)
-	editID := e.id
+	e.init()
+	editID := e.id.Peek()
 	done := false
 	finish := func(keep bool) {
 		if done {
@@ -286,13 +412,10 @@ func inlineInput(e *inlineEdit, label, placeholder string, o inputOpts, onDone f
 		}
 		done = true
 		if onDone != nil {
-			onDone(draftSig.Peek(), keep)
+			onDone(e.draft.Peek(), keep)
 		}
 	}
-	in := inputBox(draftSig, label, placeholder, o)
-	in.OnChange(func() {
-		e.draft = draftSig.Peek()
-	})
+	in := inputBox(e.draft, label, placeholder, o)
 	in.OnSubmit(func() {
 		finish(true)
 	})
@@ -305,43 +428,49 @@ func inlineInput(e *inlineEdit, label, placeholder string, o inputOpts, onDone f
 			hadFocus = true
 			return
 		}
-		if hadFocus && e.id == editID {
+		if hadFocus && e.id.Peek() == editID {
 			finish(true)
 		}
 	})
 }
 
 // valueButton is a click-to-edit value: plain text that gains a hover fill when
-// it can be edited.
-func valueButton(key, text string, subtle, monospace, editable bool, tip string) ui.Element {
-	label := tip
-	if !editable {
-		label = text
+// it can be edited. Its text, look and tip are read as they change, so the
+// button is made once however its row's value moves.
+func valueButton(key string, text func() string, subtle func() bool, monospace bool, editable func() bool, tip func() string) ui.Element {
+	label := func() string {
+		if editable() {
+			return tip()
+		}
+		return text()
 	}
-	attrs := []style.Attr{
+	readTok := tokensReader()
+	b := ui.ButtonBase().Key(key).Label(label).Style(
 		style.Height(24), style.Padding(0, 6), style.Margin(0, 0, 0, -6),
 		style.Radius(RadiusControl), style.Align(style.Center), style.Justify(style.Start),
 		style.MinWidth(0),
-	}
-	if editable {
-		attrs = append(attrs, style.Hover(style.Background(style.Palette.SurfaceHover)))
-	}
-	b := ui.ButtonBase().Key(key).Label(label).Style(attrs...).Disabled(!editable)
-	if tip != "" && editable {
-		b.Tooltip(tip)
-	} else if !editable {
-		tipIfCut(b, text)
-	}
+		style.When(editable, style.Hover(style.Background(style.Palette.SurfaceHover))),
+	).Disabled(func() bool { return !editable() })
+	b.Tooltip(func() string {
+		if editable() {
+			return tip()
+		}
+		return ""
+	})
 	return b.Children(func() {
 		sz := sizeBody
 		if monospace {
 			sz = sizeSecondary
 		}
-		colAttr := style.TextColor(style.Palette.Text)
-		if subtle {
-			colAttr = fgTok(func(k tokens) style.Color { return k.TextSubtle })
-		}
-		t := ui.Text(text).Style(style.FontSize(sz), colAttr, style.SingleLine(true), style.MinWidth(0))
+		t := ui.Text(text).Style(
+			style.FontSize(sz), style.SingleLine(true), style.MinWidth(0),
+			style.TextColor(func() style.Color {
+				if subtle() {
+					return readTok().TextSubtle
+				}
+				return readTok().Text
+			}),
+		)
 		if monospace {
 			mono(t)
 		}
@@ -349,8 +478,12 @@ func valueButton(key, text string, subtle, monospace, editable bool, tip string)
 }
 
 // badge is a small neutral pill ("Latest", "Deleted").
-func badge(label string) ui.Element {
-	return ui.Box().Key("badge:"+label).Style(
+func badge[V ui.StringValue](label V) ui.Element {
+	key := "badge"
+	if str, ok := any(label).(string); ok {
+		key += ":" + str
+	}
+	return ui.Box().Key(key).Style(
 		style.Padding(1, 6), style.Radius(RadiusSmall),
 		bgTok(func(k tokens) style.Color { return k.ActiveFill }),
 		style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center),
@@ -359,14 +492,12 @@ func badge(label string) ui.Element {
 	})
 }
 
-// noteLine is a muted one-line note with an optional leading icon.
-func noteLine(s string) {
-	mutedText(s).Style(style.SingleLine(true))
-}
-
 // errorLine is a danger icon with a wrapping message.
-func errorLine(msg string) {
-	resultLine("circle-alert", style.Palette.Danger, msg)
+func errorLine[V ui.StringValue](msg V) {
+	ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+		ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.NoShrink(true), style.Margin(1, 0, 1, 0))
+		ui.Text(msg).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
+	})
 }
 
 // plainError words a service error for a dialog: the three kinds the design
@@ -427,4 +558,12 @@ func iconOf(name string) *ui.SVG { return icons.Get(name) }
 func (a *app) uiTurn() {
 	a.drain()
 	a.pollFollows()
+}
+
+// emptyBound is emptyBlock whose title follows the language.
+func emptyBound(icon string, title func() string, height float32) {
+	ui.Column().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(4), style.Height(height)).Children(func() {
+		ui.Icon(iconOf(icon)).Style(style.FontSize(32), fgTok(func(k tokens) style.Color { return k.TextSubtle }), style.Margin(4, 0, 4, 0))
+		ui.Text(title).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text))
+	})
 }

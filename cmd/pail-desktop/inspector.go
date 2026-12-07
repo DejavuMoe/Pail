@@ -2,10 +2,11 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
+	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -54,7 +55,8 @@ func (a *app) inspectorTabBar() {
 	})
 }
 
-// inspector is the right-hand detail panel.
+// inspector is the right-hand detail panel. It owns the read of the details of
+// the object chosen: the read is made as the panel is, and goes with it.
 func (a *app) inspector() {
 	root := ui.Column().Style(
 		style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0),
@@ -62,6 +64,7 @@ func (a *app) inspector() {
 		style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1),
 	)
 	root.Children(func() {
+		a.mountHead()
 		a.inspectorTabBar()
 		hairline()
 		paneScroll(func() {
@@ -73,89 +76,78 @@ func (a *app) inspector() {
 	})
 }
 
+// bodyKey is what decides the shape of the inspector's body. What each shape
+// says follows the language and the data in its own bindings, so neither is
+// part of it.
+type bodyKey struct {
+	mode    int
+	key     string
+	inspTab int
+}
+
+const (
+	modeFolderSummary = iota
+	modeDeleted
+	modeMultiHeaders
+	modeMultiSummary
+	modeObject
+	modeFolder
+)
+
 func (a *app) inspectorBody() {
-	type bodyKey struct {
-		mode    int
-		key     string
-		inspTab int
-		lang    string
-	}
-	const (
-		modeFolderSummary = iota
-		modeDeleted
-		modeMultiHeaders
-		modeMultiSummary
-		modeObject
-		modeFolder
-	)
 	ui.DynamicOn(func() bodyKey {
 		a.rowsSig.Get()
-		a.listingRev.Get()
-		a.selSet.Len()
 		del := a.deletedModeSig.Get()
 		tab := a.inspTabSig.Get()
-		lang := i18n.Locale()
 		n := a.selectedCount()
 		key, _ := a.soleSelected()
 		switch {
 		case del && n > 0:
-			return bodyKey{mode: modeDeleted, lang: lang}
+			return bodyKey{mode: modeDeleted, key: key}
 		case n > 1 && tab == 1:
-			return bodyKey{mode: modeMultiHeaders, inspTab: tab, lang: lang}
+			return bodyKey{mode: modeMultiHeaders}
 		case n > 1:
-			return bodyKey{mode: modeMultiSummary, lang: lang}
+			return bodyKey{mode: modeMultiSummary}
 		case n == 1 && !strings.HasSuffix(key, "/"):
-			return bodyKey{mode: modeObject, key: key, inspTab: tab, lang: lang}
+			return bodyKey{mode: modeObject, key: key, inspTab: tab}
 		case n == 1:
-			return bodyKey{mode: modeFolder, key: key, lang: lang}
+			return bodyKey{mode: modeFolder, key: key}
 		default:
-			return bodyKey{mode: modeFolderSummary, lang: lang}
+			return bodyKey{mode: modeFolderSummary}
 		}
 	}, func(k bodyKey) {
 		switch k.mode {
 		case modeDeleted:
-			ui.Dynamic(func() {
-				a.rowsSig.Get()
-				a.listingRev.Get()
-				a.selSet.Len()
-				a.deletedModeSig.Get()
-				a.deletedInspector()
-			})
+			a.deletedInspector(k.key)
 		case modeMultiHeaders:
 			a.multiHeaders()
 		case modeMultiSummary:
-			ui.Dynamic(func() {
-				a.rowsSig.Get()
-				a.listingRev.Get()
-				a.selSet.Len()
-				a.multiSummary()
-			})
+			a.multiSummary()
 		case modeObject:
 			a.objectTabs(k.key, k.inspTab)
 		case modeFolder:
-			ui.Dynamic(func() {
-				a.rowsSig.Get()
-				a.listingRev.Get()
-				idx, ok := a.byKey[k.key]
-				if !ok || idx < 0 || idx >= len(a.rows) {
-					return
-				}
-				a.folderOverview(a.rows[idx])
-			})
+			a.folderOverview(k.key)
 		default:
-			ui.Dynamic(func() {
-				a.scopeSig.Get()
-				a.rowsSig.Get()
-				a.listingRev.Get()
-				a.loadingSig.Get()
-				a.navRev.Get()
-				a.currentFolderSummary()
-			})
+			a.currentFolderSummary()
 		}
 	})
 }
 
-func (a *app) header(icon, title, sub string) {
+// entryMemo follows the row of key in the listing: it keeps the last one it
+// saw while the listing is being replaced.
+func (a *app) entryMemo(key string) *ui.Memo[Entry] {
+	var last Entry
+	return ui.NewMemo(func() Entry {
+		a.rowsSig.Get()
+		if idx, ok := a.byKey[key]; ok && idx >= 0 && idx < len(a.rows) {
+			last = a.rows[idx]
+		}
+		return last
+	})
+}
+
+// headerLine is the icon, title and subtitle that open the inspector.
+func headerLine[T, U ui.StringValue](icon string, title T, sub U) {
 	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 		ui.Icon(icons.Get(icon)).Style(style.FontSize(24), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
@@ -165,69 +157,128 @@ func (a *app) header(icon, title, sub string) {
 	})
 }
 
-func (a *app) headerReactive(icon, title string, sub func() string) {
-	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-		ui.Icon(icons.Get(icon)).Style(style.FontSize(24), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
-		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-			ui.Text(title).Style(style.FontSize(14), style.FontWeight(600), style.TextColor(style.Palette.Text), style.SingleLine(true))
-			mutedText(sub).Style(style.SingleLine(true))
-		})
-	})
+// headerBound is headerLine for callers on the app.
+func (a *app) headerBound(icon string, title, sub func() string) { headerLine(icon, title, sub) }
+
+// str is a constant as a binding.
+func str(s string) func() string { return func() string { return s } }
+
+// kvEntry is one row of kvTable: the label and value are bindings. A long value
+// (or one that is mono) takes a line of its own, with a copy button.
+type kvEntry struct {
+	label, value func() string
+	mono         bool   // always on a line of its own
+	cp           kvCopy // the copy button of a long value; zero: the generic one
 }
 
 func (a *app) multiSummary() {
-	folders, files, bytes := a.selectedInfo()
-	a.header("layers", locales.CommonItems(a.selSet.Len())+" · "+humanBytes(bytes), locales.InspectorMultiple())
-	rows := []KV{{locales.InspectorFolders(), groupInt(folders)}, {locales.InspectorObjects(), groupInt(files)}, {sumLabel(folders), humanBytes(bytes)}}
-	kvTable(rows, false)
+	headerLine("layers", func() string {
+		_, _, bytes := a.selectedInfo()
+		return locales.CommonItems(a.selectedCount()) + " · " + humanBytes(bytes)
+	}, locales.InspectorMultiple)
+	kvTable(
+		kvEntry{label: locales.InspectorFolders, value: func() string { f, _, _ := a.selectedInfo(); return groupInt(f) }},
+		kvEntry{label: locales.InspectorObjects, value: func() string { _, n, _ := a.selectedInfo(); return groupInt(n) }},
+		kvEntry{label: func() string { f, _, _ := a.selectedInfo(); return sumLabel(f) }, value: func() string { _, _, b := a.selectedInfo(); return humanBytes(b) }},
+	)
 }
 
 func (a *app) currentFolderSummary() {
-	folders, files, bytes := a.folderSummary()
-	title := a.bucketLabel(a.scope.Bucket)
-	if parts := splitPrefix(a.scope.Prefix); len(parts) > 0 {
-		title = parts[len(parts)-1]
+	totals := ui.NewMemo(func() [3]int64 {
+		f, n, b := a.folderSummary()
+		return [3]int64{int64(f), int64(n), b}
+	})
+	type where struct {
+		region, account string
+		ok              bool
 	}
-	a.header("folder-open", title, locales.InspectorCurrentFolder())
-	rows := []KV{
-		{locales.InspectorItems(), groupInt(folders + files)},
-		{locales.InspectorFolders(), groupInt(folders)},
-		{locales.InspectorObjects(), groupInt(files)},
-		{sumLabel(folders), humanBytes(bytes)},
-	}
-	if b, ok := a.bucket(); ok {
-		if b.Region != "" {
-			rows = append(rows, KV{locales.CommonRegion(), b.Region})
+	loc := ui.NewMemo(func() where {
+		a.scopeSig.Get()
+		a.bucketsSig.Get()
+		a.accountsSig.Get()
+		a.accountIDSig.Get()
+		b, ok := a.bucket()
+		return where{region: b.Region, account: a.account().Name, ok: ok}
+	})
+	headerLine("folder-open", func() string {
+		sc := a.scopeSig.Get()
+		a.bucketsSig.Get()
+		a.accountsSig.Get()
+		a.accountIDSig.Get()
+		title := a.bucketLabel(sc.Bucket)
+		if parts := splitPrefix(sc.Prefix); len(parts) > 0 {
+			title = parts[len(parts)-1]
 		}
-		rows = append(rows, KV{locales.CommonAccount(), a.account().Name})
-	}
-	kvTable(rows, false)
-	if a.loading {
-		mutedText(locales.InspectorStillLoading())
-	}
+		return title
+	}, locales.InspectorCurrentFolder)
+	ui.Column().Style(style.Gap(8)).Children(func() {
+		kvLines(
+			kvEntry{label: locales.InspectorItems, value: func() string { t := totals.Get(); return groupInt(int(t[0] + t[1])) }},
+			kvEntry{label: locales.InspectorFolders, value: func() string { return groupInt(int(totals.Get()[0])) }},
+			kvEntry{label: locales.InspectorObjects, value: func() string { return groupInt(int(totals.Get()[1])) }},
+			kvEntry{label: func() string { return sumLabel(int(totals.Get()[0])) }, value: func() string { return humanBytes(totals.Get()[2]) }},
+		)
+		ui.Show(func() bool { w := loc.Get(); return w.ok && w.region != "" }, func() {
+			kvLines(kvEntry{label: locales.CommonRegion, value: func() string { return loc.Get().region }})
+		})
+		ui.Show(func() bool { return loc.Get().ok }, func() {
+			kvLines(kvEntry{label: locales.CommonAccount, value: func() string { return loc.Get().account }})
+		})
+	})
+	ui.Show(a.loadingSig.Get, func() {
+		mutedText(locales.InspectorStillLoading)
+	})
 }
 
-func (a *app) folderOverview(e Entry) {
-	a.header("folder", e.Name, locales.InspectorFolder())
-	kvTable([]KV{{locales.CommonPrefix(), e.Key}, {locales.InspectorUri(), a.objectURI(e.Key)}}, true,
-		copyField(locales.CommonPrefix()), kvCopy{locales.InspectorCopyUri(), locales.InspectorCopiedUri()})
-	a.folderSizeDetail(e)
+func (a *app) folderOverview(key string) {
+	ent := a.entryMemo(key)
+	headerLine("folder", func() string { return ent.Get().Name }, locales.InspectorFolder)
+	kvTable(
+		kvEntry{label: locales.CommonPrefix, value: func() string { return ent.Get().Key }, mono: true, cp: copyFieldOf(locales.CommonPrefix)},
+		kvEntry{label: locales.InspectorUri, value: func() string { a.scopeSig.Get(); return a.objectURI(ent.Get().Key) }, mono: true,
+			cp: kvCopy{locales.InspectorCopyUri, locales.InspectorCopiedUri}},
+	)
+	a.folderSizeDetail(key)
 }
+
+// folderSizeKind is what the inspector says of a folder's size.
+type folderSizeKind uint8
+
+const (
+	folderSizeAsk folderSizeKind = iota
+	folderSizeBusy
+	folderSizeDone
+)
 
 // folderSizeDetail is a folder's size in the inspector once it is known (with
 // its object count), "Calculating…" while it is walked, and otherwise the
 // Calculate size button (foldersize.go).
-func (a *app) folderSizeDetail(e Entry) {
-	ui.Dynamic(func() {
+func (a *app) folderSizeDetail(key string) {
+	ui.DynamicOn(func() folderSizeKind {
 		a.sizeRev.Get()
-		fs := a.folderSizeOf(e.Key)
+		fs := a.folderSizeOf(key)
 		switch {
 		case fs != nil && fs.state == sizeReady:
-			kvTable([]KV{{locales.CommonSize(), locales.ScopeCountSummary(locales.CommonObjects(fs.est.Objects), humanBytes(fs.est.Bytes))}}, false)
+			return folderSizeDone
 		case fs != nil && (fs.state == sizeQueued || fs.state == sizeRunning):
+			return folderSizeBusy
+		}
+		return folderSizeAsk
+	}, func(k folderSizeKind) {
+		switch k {
+		case folderSizeDone:
+			kvTable(kvEntry{label: locales.CommonSize, value: func() string {
+				a.sizeRev.Get()
+				fs := a.folderSizeOf(key)
+				if fs == nil {
+					return ""
+				}
+				return locales.ScopeCountSummary(locales.CommonObjects(fs.est.Objects), humanBytes(fs.est.Bytes))
+			}})
+		case folderSizeBusy:
 			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				ui.Spinner().Style(style.Width(12), style.Height(12))
-				mutedText(locales.ObjectsSizeCalculating())
+				mutedText(locales.ObjectsSizeCalculating)
 			})
 		default:
 			ui.Row().Children(func() {
@@ -239,154 +290,201 @@ func (a *app) folderSizeDetail(e Entry) {
 	})
 }
 
+// headTabKind is what an object's Overview, Headers and Tags show while the
+// details are read.
+type headTabKind uint8
+
+const (
+	headTabLoading headTabKind = iota
+	headTabFailed
+	headTabReady
+)
+
 // objectTabs shows the tab chosen for the single selected object.
 func (a *app) objectTabs(key string, inspTab int) {
-	idx, ok := a.byKey[key]
-	if !ok || idx < 0 || idx >= len(a.rows) {
-		return
-	}
-	e := a.rows[idx]
+	ent := a.entryMemo(key)
+	view := a.mg.head.s()
+	icon := icons.NameFor(key, false)
+	name := func() string { return ent.Get().Name }
 	// Overview, Headers and Tags need the HEAD answer; the rest only the key.
-	needsHead := inspTab <= 2
-	ui.DynamicOn(func() loadPhase {
-		if !needsHead {
-			return loadReady
-		}
-		a.headRev.Get()
-		return a.headState
-	}, func(phase loadPhase) {
-		if needsHead {
-			switch phase {
-			case loadBusy:
-				a.header(icons.NameFor(e.Key, false), e.Name, humanBytes(e.Size))
-				loadingLine(locales.InspectorLoadingDetails())
-				return
-			case loadFailed:
-				a.header(icons.NameFor(e.Key, false), e.Name, humanBytes(e.Size))
-				ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
-					ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.NoShrink(true), style.Margin(1, 0, 1, 0))
-					ui.Text(func() string {
-						a.headRev.Get()
-						return locales.InspectorLoadFailed(a.headErr)
-					}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0))
-				})
-				ghostButton(icons.Get("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).OnClick(func() {
-					a.headKey = "" // load again
-					a.ensureHead()
-				})
-				return
-			}
-		}
-		a.headerReactive(icons.NameFor(e.Key, false), e.Name, func() string {
-			a.headRev.Get()
-			if a.headState == loadReady && a.head.ContentType != "" {
-				return a.head.ContentType
-			}
-			return humanBytes(e.Size)
-		})
+	if inspTab > 2 {
+		headerLine(icon, name, func() string { return humanBytes(ent.Get().Size) })
 		switch inspTab {
-		case 0:
-			ui.Dynamic(func() {
-				a.headRev.Get()
-				a.scopeSig.Get()
-				a.navRev.Get()
-				a.overviewTab(e)
-			})
-		case 1:
-			a.headersTab()
-		case 2:
-			a.tagsTab()
 		case 3:
 			a.permissionsTab()
 		case 4:
 			a.versionsTab()
 		}
+		return
+	}
+	kind := view.Select(func(v *headView) headTabKind {
+		switch {
+		case v.phase == loadFailed:
+			return headTabFailed
+		case v.phase == loadReady && v.d.key == key:
+			return headTabReady
+		}
+		return headTabLoading
+	})
+	ui.DynamicOn(kind.Get, func(k headTabKind) {
+		switch k {
+		case headTabLoading:
+			headerLine(icon, name, func() string { return humanBytes(ent.Get().Size) })
+			loadingLine(locales.InspectorLoadingDetails)
+		case headTabFailed:
+			headerLine(icon, name, func() string { return humanBytes(ent.Get().Size) })
+			errorLine(func() string {
+				return locales.InspectorLoadFailed(view.Select(func(v *headView) string { return v.err }).Get())
+			})
+			retry := ghostButton(icons.Get("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false)
+			retry.Label(locales.CommonRetry)
+			retry.Tooltip(locales.CommonRetry)
+			retry.OnClick(a.headRetry)
+		default:
+			ctype := view.Select(func(v *headView) string { return v.d.info.ContentType })
+			headerLine(icon, name, func() string {
+				if ct := ctype.Get(); ct != "" {
+					return ct
+				}
+				return humanBytes(ent.Get().Size)
+			})
+			switch inspTab {
+			case 0:
+				a.overviewTab(key, ent)
+			case 1:
+				a.headersTab()
+			case 2:
+				a.tagsTab()
+			}
+		}
 	})
 }
 
-func (a *app) overviewTab(e Entry) {
-	uri, url := a.objectURI(e.Key), a.objectURL(e.Key)
-	info := a.head
-	size := e.Size
-	if a.headState == loadReady {
-		size = info.Size
+// overviewTab is the Overview of the object key. The details of the read, once
+// in, take the place of what the listing says; each line follows its own.
+func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
+	view := a.mg.head.s()
+	pick := func(fn func(i *core.ObjectInfo) string) *ui.Memo[string] {
+		return view.Select(func(v *headView) string {
+			if v.phase != loadReady || v.d.key != key {
+				return ""
+			}
+			return fn(&v.d.info)
+		})
 	}
+	size := ui.NewMemo(func() int64 {
+		if n := view.Select(func(v *headView) int64 { return v.d.info.Size }).Get(); a.headReadyIn(view, key) {
+			return n
+		}
+		return ent.Get().Size
+	})
+	modified := ui.NewMemo(func() time.Time {
+		if t := view.Select(func(v *headView) time.Time { return v.d.info.Modified }).Get(); a.headReadyIn(view, key) && !t.IsZero() {
+			return t
+		}
+		return ent.Get().Modified
+	})
+	class := ui.NewMemo(func() string {
+		if c := pick(func(i *core.ObjectInfo) string { return i.StorageClass }).Get(); c != "" {
+			return c
+		}
+		return ent.Get().StorageClass
+	})
+	etag := ui.NewMemo(func() string {
+		if e := pick(func(i *core.ObjectInfo) string { return i.ETag }).Get(); e != "" {
+			return e
+		}
+		return ent.Get().ETag
+	})
+	ctype := pick(func(i *core.ObjectInfo) string { return i.ContentType })
+	enc := pick(func(i *core.ObjectInfo) string {
+		if i.SSE == "" {
+			return ""
+		}
+		if i.KMSKeyID != "" {
+			return i.SSE + " · " + i.KMSKeyID
+		}
+		return i.SSE
+	})
+	restore := pick(func(i *core.ObjectInfo) string { return i.Restore })
+	lock := pick(func(i *core.ObjectInfo) string {
+		if i.LockMode == "" {
+			return ""
+		}
+		return i.LockMode + "\x00" + formatTime(i.RetainUntil)
+	})
+	hold := view.Select(func(v *headView) bool { return v.phase == loadReady && v.d.key == key && v.d.info.LegalHold })
+	readOnly := pick(func(i *core.ObjectInfo) string { return i.ReadOnlyReason })
+	versionID := pick(func(i *core.ObjectInfo) string {
+		if i.VersionID == "null" {
+			return ""
+		}
+		return i.VersionID
+	})
+	cdn := ui.NewMemo(func() string { a.scopeSig.Get(); a.accountsSig.Get(); return a.objectCDN(key) })
+	notEmpty := func(m *ui.Memo[string]) func() bool { return func() bool { return m.Get() != "" } }
 	ui.Column().Style(style.Gap(8)).Children(func() {
-		kvRow(locales.CommonSize(), locales.InspectorSizeBytes(humanBytes(size), groupInt(int(size))), false, kvCopy{})
-		mod := e.Modified
-		if a.headState == loadReady && !info.Modified.IsZero() {
-			mod = info.Modified
-		}
-		kvRow(locales.InspectorModified(), formatTime(mod), false, kvCopy{})
-		cls := e.StorageClass
-		if a.headState == loadReady && info.StorageClass != "" {
-			cls = info.StorageClass
-		}
-		kvRow(locales.InspectorStorageClass(), storageLabel(cls), false, kvCopy{})
-		if a.headState == loadReady {
-			if info.ContentType != "" {
-				kvRow(locales.InspectorContentType(), info.ContentType, false, kvCopy{})
-			}
-			if info.SSE != "" {
-				enc := info.SSE
-				if info.KMSKeyID != "" {
-					enc += " · " + info.KMSKeyID
-				}
-				kvRow(locales.InspectorEncryption(), enc, false, kvCopy{})
-			}
-			if info.Restore != "" {
-				kvRow(locales.InspectorRestoreStatus(), restoreStatusText(info.Restore), false, kvCopy{})
-			}
-			if info.LockMode != "" {
-				kvRow(locales.InspectorObjectLock(), locales.InspectorLockUntil(info.LockMode, formatTime(info.RetainUntil)), false, kvCopy{})
-			}
-			if info.LegalHold {
-				kvRow(locales.InspectorLegalHold(), locales.InspectorLegalHoldOn(), false, kvCopy{})
-			}
-			if info.ReadOnlyReason != "" {
-				kvRow(locales.InspectorReadOnly(), info.ReadOnlyReason, false, kvCopy{})
-			}
-		}
-		etag := e.ETag
-		if a.headState == loadReady && info.ETag != "" {
-			etag = info.ETag
-		}
-		kvRow(locales.InspectorEtag(), etag, true, kvCopy{})
-		if a.headState == loadReady && info.VersionID != "" && info.VersionID != "null" {
-			kvRow(locales.InspectorVersionId(), info.VersionID, true, kvCopy{locales.InspectorCopyVersionId(), locales.InspectorCopiedVersionId()})
-		}
-		kvRow(locales.CommonKey(), e.Key, true, kvCopy{locales.InspectorCopyKey(), locales.InspectorCopiedKey()})
-		kvRow(locales.InspectorUri(), uri, true, kvCopy{locales.InspectorCopyUri(), locales.InspectorCopiedUri()})
-		kvRow(locales.InspectorUrl(), url, true, kvCopy{locales.InspectorCopyUrl(), locales.InspectorCopiedUrl()})
-		if cdn := a.objectCDN(e.Key); cdn != "" {
-			kvLong(locales.InspectorCdnUrl(), cdn, func() {
-				copyButton(kvCopy{locales.InspectorCopyCdnUrl(), locales.InspectorCopiedCdnUrl()}, cdn)
-				iconButton(icons.Get("external-link"), locales.InspectorOpenCdnUrl()).OnClick(func() {
-					a.openExternal(cdn)
+		kvRow(locales.CommonSize, func() string {
+			n := size.Get()
+			return locales.InspectorSizeBytes(humanBytes(n), groupInt(int(n)))
+		}, false, kvCopy{})
+		kvRow(locales.InspectorModified, func() string { return formatTime(modified.Get()) }, false, kvCopy{})
+		kvRow(locales.InspectorStorageClass, func() string { return storageLabel(class.Get()) }, false, kvCopy{})
+		ui.Show(notEmpty(ctype), func() { kvRow(locales.InspectorContentType, ctype.Get, false, kvCopy{}) })
+		ui.Show(notEmpty(enc), func() { kvRow(locales.InspectorEncryption, enc.Get, false, kvCopy{}) })
+		ui.Show(notEmpty(restore), func() {
+			kvRow(locales.InspectorRestoreStatus, func() string { return restoreStatusText(restore.Get()) }, false, kvCopy{})
+		})
+		ui.Show(notEmpty(lock), func() {
+			kvRow(locales.InspectorObjectLock, func() string {
+				mode, until, _ := strings.Cut(lock.Get(), "\x00")
+				return locales.InspectorLockUntil(mode, until)
+			}, false, kvCopy{})
+		})
+		ui.Show(hold.Get, func() { kvRow(locales.InspectorLegalHold, locales.InspectorLegalHoldOn, false, kvCopy{}) })
+		ui.Show(notEmpty(readOnly), func() { kvRow(locales.InspectorReadOnly, readOnly.Get, false, kvCopy{}) })
+		kvRow(locales.InspectorEtag, etag.Get, true, kvCopy{})
+		ui.Show(notEmpty(versionID), func() {
+			kvRow(locales.InspectorVersionId, versionID.Get, true, kvCopy{locales.InspectorCopyVersionId, locales.InspectorCopiedVersionId})
+		})
+		kvRow(locales.CommonKey, str(key), true, kvCopy{locales.InspectorCopyKey, locales.InspectorCopiedKey})
+		kvRow(locales.InspectorUri, func() string { a.scopeSig.Get(); return a.objectURI(key) }, true, kvCopy{locales.InspectorCopyUri, locales.InspectorCopiedUri})
+		kvRow(locales.InspectorUrl, func() string { a.scopeSig.Get(); return a.objectURL(key) }, true, kvCopy{locales.InspectorCopyUrl, locales.InspectorCopiedUrl})
+		ui.Show(notEmpty(cdn), func() {
+			kvLong(locales.InspectorCdnUrl, cdn.Get, func() {
+				copyButton(kvCopy{locales.InspectorCopyCdnUrl, locales.InspectorCopiedCdnUrl}, cdn.Get)
+				boundIconButton("external-link", locales.InspectorOpenCdnUrl).OnClick(func() {
+					a.openExternal(ui.Untrack(cdn.Get))
 				})
 			})
-		}
+		})
 	})
+}
+
+// headReadyIn reports, tracked, whether the details of key are in view.
+func (a *app) headReadyIn(view *ui.Store[headView], key string) bool {
+	return view.Select(func(v *headView) bool { return v.phase == loadReady && v.d.key == key }).Get()
 }
 
 // inspectorLabel is a property label: 12px, weight 500, TextMuted (not
 // TextSubtle, so that it is not taken for a placeholder).
-func inspectorLabel(s string) ui.Element {
-	return ui.Text(s).Style(style.FontSize(sizeSecondary), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
+func inspectorLabel[V ui.StringValue](v V) ui.Element {
+	return ui.Text(v).Style(style.FontSize(sizeSecondary), style.FontWeight(500), style.TextColor(style.Palette.TextMuted))
 }
 
 // kvRow is one label/value line. Long identifiers (monospace) take a line
-// of their own with a copy button at the top right.
-func kvRow(label, value string, monospace bool, cp kvCopy) {
+// of their own with a copy button at the top right. Label and value are
+// strings or bindings.
+func kvRow[L, V ui.StringValue](label L, value V, monospace bool, cp kvCopy) {
 	if monospace {
 		kvLong(label, value, func() {
-			if cp.label != "" {
-				copyButton(cp, value)
+			if cp.label != nil {
+				copyButton(cp, func() string { return readStringValue(value) })
 			}
 		})
 		return
 	}
-	ui.Row().Key(label).Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+	ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
 		inspectorLabel(label).Style(style.Width(96), style.NoShrink(true))
 		ui.Text(value).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0)).Selectable()
 	})
@@ -394,8 +492,8 @@ func kvRow(label, value string, monospace bool, cp kvCopy) {
 
 // kvLong is a long value on a line of its own: the label above it with the
 // actions (icon buttons) at the right, the value below in 12px monospace.
-func kvLong(label, value string, actions func()) {
-	ui.Column().Key(label).Style(style.Gap(2)).Children(func() {
+func kvLong[L, V ui.StringValue](label L, value V, actions func()) {
+	ui.Column().Style(style.Gap(2)).Children(func() {
 		ui.Row().Style(style.Height(24), style.Gap(2), style.Align(style.Center)).Children(func() {
 			inspectorLabel(label).Style(style.Grow(1))
 			actions()
@@ -405,52 +503,62 @@ func kvLong(label, value string, actions func()) {
 }
 
 // kvCopy says what a copy button is called and what the toast says after it
-// copied (both in the language of the moment).
-type kvCopy struct{ label, done string }
+// copied (bindings: they follow the language). The zero kvCopy has no button.
+type kvCopy struct{ label, done func() string }
 
-// copyField is the generic copy button of a value called name.
-func copyField(name string) kvCopy {
-	return kvCopy{locales.InspectorCopyField(name), locales.InspectorCopiedField(name)}
+// copyFieldOf is the generic copy button of a value called name.
+func copyFieldOf(name func() string) kvCopy {
+	return kvCopy{
+		func() string { return locales.InspectorCopyField(name()) },
+		func() string { return locales.InspectorCopiedField(name()) },
+	}
 }
 
 // copyButton is a small icon button that copies value and toasts.
-func copyButton(cp kvCopy, value string) {
+func copyButton(cp kvCopy, value func() string) {
 	c := ui.Current()
-	iconButton(icons.Get("copy"), cp.label).OnClick(func() {
-		c.WriteClipboard(value)
-		c.Toast(cp.done)
+	boundIconButton("copy", cp.label).OnClick(func() {
+		c.WriteClipboard(ui.Untrack(value))
+		c.Toast(cp.done())
 	})
 }
 
 // kvTable renders read-only label/value rows: no grid, 8px between rows.
-// Values flagged monospace (or long ones) take their own line.
-// copies[i], when given, names the copy button of a long value in rows[i].
-func kvTable(rows []KV, monospaceValues bool, copies ...kvCopy) {
+// Values flagged mono (or long ones) take their own line.
+func kvTable(rows ...kvEntry) {
 	if len(rows) == 0 {
-		mutedText(locales.CommonNone())
+		mutedText(locales.CommonNone)
 		return
 	}
-	ui.Column().Style(style.Gap(8)).Children(func() {
-		for i, kv := range rows {
-			ui.Column().Key(i).Children(func() {
-				if len(kv.Value) > 28 {
-					cp := copyField(kv.Key)
-					if i < len(copies) && copies[i].label != "" {
-						cp = copies[i]
+	ui.Column().Style(style.Gap(8)).Children(func() { kvLines(rows...) })
+}
+
+// kvLines is the rows of kvTable, without the column around them.
+func kvLines(rows ...kvEntry) {
+	for _, kv := range rows {
+		kv := kv
+		ui.Column().Children(func() {
+			long := func(isLong bool) {
+				if isLong {
+					cp := copyFieldOf(kv.label)
+					if kv.cp.label != nil {
+						cp = kv.cp
 					}
-					kvRow(kv.Key, kv.Value, true, cp)
+					kvRow(kv.label, kv.value, true, cp)
 					return
 				}
 				ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
-					inspectorLabel(kv.Key).Style(style.Width(96), style.NoShrink(true))
-					v := ui.Text(kv.Value).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0)).Selectable()
-					if monospaceValues {
-						mono(v.Style(style.FontSize(sizeSecondary)))
-					}
+					inspectorLabel(kv.label).Style(style.Width(96), style.NoShrink(true))
+					ui.Text(kv.value).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.Grow(1), style.MinWidth(0)).Selectable()
 				})
-			})
-		}
-	})
+			}
+			if kv.mono {
+				long(true)
+				return
+			}
+			ui.DynamicOn(func() bool { return len(kv.value()) > 28 }, long)
+		})
+	}
 }
 
 // sumLabel names a sum of sizes. S3 keeps no size for a folder, so with
