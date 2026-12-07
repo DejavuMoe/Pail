@@ -10,6 +10,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,6 +18,12 @@ import (
 // draft and saved as a whole.
 
 type mimeRow struct{ ext, typ string }
+
+type mimeEntry struct {
+	id     int
+	extSig *ui.Signal[string]
+	typSig *ui.Signal[string]
+}
 
 type mimeState struct {
 	gen      int
@@ -28,7 +35,64 @@ type mimeState struct {
 	err      string
 	saving   bool
 	testName string
-	list     ui.ListState
+
+	// Reactive signals for MyGo 1.0 views.
+	rev         *ui.Signal[uint64]
+	nextID      int
+	entries     []mimeEntry
+	entriesSig  *ui.Signal[[]mimeEntry]
+	addExtSig   *ui.Signal[string]
+	addTypeSig  *ui.Signal[string]
+	testNameSig *ui.Signal[string]
+}
+
+func (m *mimeState) initSigs() {
+	if m.rev == nil {
+		m.rev = revSig()
+	}
+	if len(m.entries) != len(m.rows) {
+		m.rebuildEntries(false)
+	}
+	if m.entriesSig == nil {
+		m.entriesSig = ui.NewSignalFunc(m.entries, nil)
+	}
+	ensureSig(&m.addExtSig, m.addExt)
+	ensureSig(&m.addTypeSig, m.addType)
+	ensureSig(&m.testNameSig, m.testName)
+}
+
+func (m *mimeState) rebuildEntries(notify bool) {
+	m.entries = make([]mimeEntry, len(m.rows))
+	for i, r := range m.rows {
+		m.nextID++
+		m.entries[i] = mimeEntry{
+			id:     m.nextID,
+			extSig: sigOf(r.ext),
+			typSig: sigOf(r.typ),
+		}
+	}
+	if notify && m.entriesSig != nil {
+		m.entriesSig.Set(m.entries)
+	}
+}
+
+func (m *mimeState) indexByID(id int) int {
+	for i, e := range m.entries {
+		if e.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+func (m *mimeState) track() {
+	if m.rev != nil {
+		m.rev.Get()
+	}
+}
+
+func (m *mimeState) bump() {
+	bumpRev(m.rev)
 }
 
 func mimeColumns() []ui.TableColumn {
@@ -93,10 +157,16 @@ func (m *mimeState) draftType(name string) string {
 func (a *app) mimeEnter() {
 	m := &a.tl.mime
 	*m = mimeState{gen: m.gen + 1}
-	a.mimeReload()
+	a.mimeLoadSaved(false)
+	// Create fresh signals on enter (zero OwnedWrites if called during toolView mount).
+	m.initSigs()
 }
 
 func (a *app) mimeReload() {
+	a.mimeLoadSaved(true)
+}
+
+func (a *app) mimeLoadSaved(notify bool) {
 	m := &a.tl.mime
 	m.saved = a.svc.MIMETypes()
 	m.rows = m.rows[:0]
@@ -104,6 +174,10 @@ func (a *app) mimeReload() {
 		m.rows = append(m.rows, mimeRow{e, m.saved[e]})
 	}
 	m.err = ""
+	m.rebuildEntries(notify)
+	if notify {
+		m.bump()
+	}
 }
 
 func (a *app) mimeAdd() {
@@ -112,19 +186,35 @@ func (a *app) mimeAdd() {
 	switch {
 	case ext == "":
 		m.addErr = locales.MimeEnterExt()
+		m.bump()
 		return
 	case typ == "" || !strings.Contains(typ, "/"):
 		m.addErr = locales.MimeEnterType()
+		m.bump()
 		return
 	}
 	for _, r := range m.rows {
 		if normExt(r.ext) == ext {
 			m.addErr = locales.MimeAlreadyListed(ext)
+			m.bump()
 			return
 		}
 	}
 	m.rows = append([]mimeRow{{ext, typ}}, m.rows...)
+	m.nextID++
+	entry := mimeEntry{id: m.nextID, extSig: sigOf(ext), typSig: sigOf(typ)}
+	m.entries = append([]mimeEntry{entry}, m.entries...)
+	if m.entriesSig != nil {
+		m.entriesSig.Set(m.entries)
+	}
 	m.addExt, m.addType, m.addErr = "", "", ""
+	if m.addExtSig != nil {
+		m.addExtSig.Set("")
+	}
+	if m.addTypeSig != nil {
+		m.addTypeSig.Set("")
+	}
+	m.bump()
 }
 
 func (a *app) mimeSave() {
@@ -135,9 +225,11 @@ func (a *app) mimeSave() {
 	t, dup := m.table()
 	if dup != "" {
 		m.err = locales.MimeDuplicate(dup)
+		m.bump()
 		return
 	}
 	m.saving, m.err = true, ""
+	m.bump()
 	gen := m.gen
 	a.bg(func() func() {
 		err := a.svc.SaveMIMETypes(t)
@@ -153,93 +245,155 @@ func (a *app) mimeSave() {
 			m.saving = false
 			if err != nil {
 				m.err = humanError(err)
+				m.bump()
 				return
 			}
 			m.saved = t
 			if !m.dirty() {
 				a.mimeReload()
+			} else {
+				m.bump()
 			}
 			a.toast(locales.MimeSaved())
 		}
 	})
 }
 
-func (a *app) mimeView(c *ui.Context) {
-	k := tk(c)
+func (a *app) mimeView() {
 	m := &a.tl.mime
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Row(c).Padding(12, 16, 8, 16).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
-			ui.Box(c).Width(160).Shrink(0).Children(func() {
-				formFieldHelp(c, locales.MimeExtension(), locales.MimeExtensionHelp(), "", func() {
-					in := inputBox(c, &m.addExt, locales.MimeNewExt(), ".ext", inputOpts{mono: true, invalid: m.addErr != ""})
-					if in.Changed() {
-						m.addErr = ""
-					}
-					if in.Submitted() {
+	m.initSigs()
+	addErrFn := func() string {
+		m.track()
+		return m.addErr
+	}
+	addInvalid := func() bool { return addErrFn() != "" }
+
+	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
+		ui.Row().Style(style.Padding(12, 16, 8, 16), style.Gap(8), style.Align(style.Start), style.NoShrink(true)).Children(func() {
+			ui.Box().Style(style.Width(160), style.NoShrink(true)).Children(func() {
+				formFieldHelp(locales.MimeExtension(), locales.MimeExtensionHelp(), "", func() {
+					in := inputBox(m.addExtSig, locales.MimeNewExt(), ".ext", inputOpts{mono: true, invalidFn: addInvalid})
+					in.OnSubmit(func() {
+						m.addExt = m.addExtSig.Peek()
 						a.mimeAdd()
-					}
+					})
+					in.OnChange(func() {
+						m.addExt = m.addExtSig.Peek()
+						if m.addErr != "" {
+							m.addErr = ""
+							m.bump()
+						}
+					})
 				})
 			})
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				formFieldHelp(c, locales.MimeContentType(), locales.MimeContentTypeHelp(), m.addErr, func() {
-					in := inputBox(c, &m.addType, locales.MimeNewType(), "type/subtype", inputOpts{mono: true, invalid: m.addErr != ""})
-					if in.Changed() {
-						m.addErr = ""
-					}
-					if in.Submitted() {
+			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				formFieldHelp(locales.MimeContentType(), locales.MimeContentTypeHelp(), addErrFn, func() {
+					in := inputBox(m.addTypeSig, locales.MimeNewType(), "type/subtype", inputOpts{mono: true, invalidFn: addInvalid})
+					in.OnSubmit(func() {
+						m.addType = m.addTypeSig.Peek()
 						a.mimeAdd()
-					}
+					})
+					in.OnChange(func() {
+						m.addType = m.addTypeSig.Peek()
+						if m.addErr != "" {
+							m.addErr = ""
+							m.bump()
+						}
+					})
 				})
 			})
-			ui.Box(c).Margin(18, 0, 0, 0).Children(func() {
-				if secondaryButton(c, locales.CommonAdd(), false).Clicked() {
+			ui.Box().Style(style.Margin(18, 0, 0, 0)).Children(func() {
+				secondaryButton(locales.CommonAdd(), false).OnClick(func() {
 					a.mimeAdd()
-				}
+				})
 			})
 		})
-		if len(m.rows) == 0 {
-			emptyBlock(c, "file-type", locales.MimeEmpty(), "", 0)
-		} else {
-			rows := m.rows
-			m.list.Key = func(i int) any { return i }
-			del := -1
-			toolTable(c, &m.list, mimeColumns(), len(rows), func(row, col int) {
+		emptyMemo := ui.NewMemo(func() bool {
+			return len(m.entriesSig.Get()) == 0
+		})
+		ui.Show(emptyMemo, func() {
+			emptyBlock("file-type", locales.MimeEmpty(), "", 0)
+		}, func() {
+			toolTable(m.entriesSig, func(e mimeEntry) int { return e.id }, mimeColumns(), func(e mimeEntry, col int) {
+				rowNum := func() string {
+					if idx := m.indexByID(e.id); idx >= 0 {
+						return strconv.Itoa(idx + 1)
+					}
+					return "1"
+				}
 				switch col {
 				case 0:
-					ui.Box(c.Key("ext")).Height(24).Children(func() {
-						mono(ui.TextInputBase(c.Key("mx"), &rows[row].ext).Label(locales.MimeExtensionN(strconv.Itoa(row + 1))).FontSize(sizeSecondary).Grow(1).MinWidth(0))
+					ui.Box().Key("ext").Style(style.Height(24)).Children(func() {
+						in := ui.TextInputBase(e.extSig)
+						mono(in.Key("mx").Label(func() string {
+							m.track()
+							return locales.MimeExtensionN(rowNum())
+						}).Style(style.FontSize(sizeSecondary), style.Grow(1), style.MinWidth(0))).OnChange(func() {
+							if idx := m.indexByID(e.id); idx >= 0 && idx < len(m.rows) {
+								m.rows[idx].ext = e.extSig.Peek()
+								m.bump()
+							}
+						})
 					})
 				case 1:
-					ui.Box(c.Key("typ")).Height(24).Children(func() {
-						mono(ui.TextInputBase(c.Key("mt"), &rows[row].typ).Label(locales.MimeContentTypeN(strconv.Itoa(row + 1))).FontSize(sizeSecondary).Grow(1).MinWidth(0))
+					ui.Box().Key("typ").Style(style.Height(24)).Children(func() {
+						in := ui.TextInputBase(e.typSig)
+						mono(in.Key("mt").Label(func() string {
+							m.track()
+							return locales.MimeContentTypeN(rowNum())
+						}).Style(style.FontSize(sizeSecondary), style.Grow(1), style.MinWidth(0))).OnChange(func() {
+							if idx := m.indexByID(e.id); idx >= 0 && idx < len(m.rows) {
+								m.rows[idx].typ = e.typSig.Peek()
+								m.bump()
+							}
+						})
 					})
 				case 2:
-					if iconButton(c, icons.Get("trash-2"), locales.MimeDeleteExt(rows[row].ext)).Size(22, 22).Clicked() {
-						del = row
-					}
+					iconButton(icons.Get("trash-2"), locales.MimeDeleteExt(e.extSig.Peek())).
+						Label(func() string { return locales.MimeDeleteExt(e.extSig.Get()) }).
+						Style(style.Width(22), style.Height(22)).
+						OnClick(func() {
+							if idx := m.indexByID(e.id); idx >= 0 {
+								m.rows = slices.Delete(slices.Clone(m.rows), idx, idx+1)
+								m.entries = slices.Delete(slices.Clone(m.entries), idx, idx+1)
+								m.entriesSig.Set(m.entries)
+								m.bump()
+							}
+						})
 				}
-			}).Grow(1).MinHeight(0).Label(locales.MimeTableLabel())
-			if del >= 0 {
-				m.rows = slices.Delete(slices.Clone(m.rows), del, del+1)
-			}
-		}
-		testStrip(c, locales.MimeTest(), locales.MimeTestHelp(), func() {
-			inputBox(c, &m.testName, locales.MimeFileName(), locales.MimeFileName(), inputOpts{width: 260, mono: true})
-			if strings.TrimSpace(m.testName) != "" {
-				ui.Text(c, locales.MimeDraftResult()).FontSize(sizeSecondary).TextColor(k.TextMuted).Shrink(0)
-				mono(ui.Text(c, m.draftType(strings.TrimSpace(m.testName))).FontSize(sizeSecondary).TextColor(k.Text).SingleLine())
-			}
-			ui.Spacer(c)
-			if m.err != "" {
-				ui.Text(c, m.err).FontSize(sizeSecondary).TextColor(k.Danger).SingleLine().MinWidth(0)
-			}
-			dirty := m.dirty()
-			if dirty && ghostButton(c, nil, locales.CommonRevert(), locales.MimeDiscardTip(), m.saving).Clicked() {
-				a.mimeReload()
-			}
-			if primaryButton(c, locales.CommonSave(), !dirty || m.saving).Clicked() {
-				a.mimeSave()
-			}
+			}).Label(locales.MimeTableLabel())
+		})
+		testStrip(locales.MimeTest(), locales.MimeTestHelp(), func() {
+			inputBox(m.testNameSig, locales.MimeFileName(), locales.MimeFileName(), inputOpts{width: 260, mono: true}).OnChange(func() {
+				m.testName = m.testNameSig.Peek()
+				m.bump()
+			})
+			ui.Show(func() bool {
+				m.track()
+				return strings.TrimSpace(m.testNameSig.Get()) != "" || strings.TrimSpace(m.testName) != ""
+			}, func() {
+				ui.Text(locales.MimeDraftResult()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				mono(ui.Text(func() string {
+					m.track()
+					name := m.testNameSig.Get()
+					if name == "" {
+						name = m.testName
+					}
+					return m.draftType(strings.TrimSpace(name))
+				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
+			})
+			ui.Spacer()
+			ui.Show(func() bool { m.track(); return m.err != "" }, func() {
+				ui.Text(func() string { m.track(); return m.err }).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
+			})
+			ui.Show(func() bool { m.track(); return m.dirty() }, func() {
+				ghostButton(nil, locales.CommonRevert(), locales.MimeDiscardTip(), false).
+					Disabled(func() bool { m.track(); return m.saving }).
+					OnClick(func() { a.mimeReload() })
+			})
+			primaryButton(locales.CommonSave(), false).
+				Disabled(func() bool { m.track(); return !m.dirty() || m.saving }).
+				OnClick(func() { a.mimeSave() })
 		})
 	})
 }

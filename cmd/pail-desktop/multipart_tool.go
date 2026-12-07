@@ -9,6 +9,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -23,9 +24,44 @@ type mpState struct {
 	loading        bool
 	err            string
 	gen            int
-	list           ui.ListState
-	sel            ui.Selection[string]
-	cursor         int
+	sel            *ui.Set[string]
+
+	// Reactive signals for MyGo 1.0 views.
+	rev       *ui.Signal[uint64]
+	bucketSig *ui.Signal[string]
+	prefixSig *ui.Signal[string]
+	itemsSig  *ui.Signal[[]core.MultipartUpload]
+}
+
+func (m *mpState) selSet() *ui.Set[string] {
+	if m.sel == nil {
+		m.sel = ui.NewSet[string]()
+	}
+	return m.sel
+}
+
+func (m *mpState) initSigs() {
+	if m.rev == nil {
+		m.rev = revSig()
+	}
+	if m.sel == nil {
+		m.sel = ui.NewSet[string]()
+	}
+	ensureSig(&m.bucketSig, m.bucket)
+	ensureSig(&m.prefixSig, m.prefix)
+	if m.itemsSig == nil {
+		m.itemsSig = ui.NewSignalFunc(m.items, nil)
+	}
+}
+
+func (m *mpState) track() {
+	if m.rev != nil {
+		m.rev.Get()
+	}
+}
+
+func (m *mpState) bump() {
+	bumpRev(m.rev)
 }
 
 func mpColumns() []ui.TableColumn {
@@ -40,14 +76,20 @@ func mpColumns() []ui.TableColumn {
 
 func (a *app) mpEnter() {
 	m := &a.tl.mp
-	*m = mpState{bucket: a.scope.Bucket, prefix: a.scope.Prefix, cursor: -1, gen: m.gen + 1}
+	*m = mpState{bucket: a.scope.Bucket, prefix: a.scope.Prefix, gen: m.gen + 1}
+	// Fresh signals on enter (zero OwnedWrites if called during toolView mount).
+	m.initSigs()
 	if m.bucket != "" {
-		a.mpLoad()
+		a.mpLoadStart(false)
 	}
 }
 
 // mpLoad lists the unfinished uploads of the bucket and prefix.
 func (a *app) mpLoad() {
+	a.mpLoadStart(true)
+}
+
+func (a *app) mpLoadStart(notify bool) {
 	m := &a.tl.mp
 	if m.bucket == "" {
 		return
@@ -56,6 +98,9 @@ func (a *app) mpLoad() {
 	gen := m.gen
 	loc := Scope{AccountID: a.accountID, Bucket: m.bucket, Prefix: strings.TrimSpace(m.prefix)}
 	m.loading, m.err = true, ""
+	if notify {
+		m.bump()
+	}
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(60 * time.Second)
 		defer cancel()
@@ -67,6 +112,7 @@ func (a *app) mpLoad() {
 			m.loading = false
 			if err != nil {
 				m.err = humanError(err)
+				m.bump()
 				return
 			}
 			slices.SortStableFunc(items, func(x, y core.MultipartUpload) int {
@@ -76,20 +122,26 @@ func (a *app) mpLoad() {
 				return x.Initiated.Compare(y.Initiated)
 			})
 			m.loc, m.items, m.loaded = loc, items, true
-			for id := range m.sel.All() { // drop choices that are gone
+			sel := m.selSet()
+			for _, id := range sel.PeekKeys() { // drop choices that are gone
 				if !slices.ContainsFunc(items, func(u core.MultipartUpload) bool { return u.UploadID == id }) {
-					m.sel.Remove(id)
+					sel.Delete(id)
 				}
 			}
+			if m.itemsSig != nil {
+				m.itemsSig.Set(items)
+			}
+			m.bump()
 		}
 	})
 }
 
 // mpSelected returns the chosen uploads in table order.
 func (m *mpState) selected() []core.MultipartUpload {
+	sel := m.selSet()
 	var out []core.MultipartUpload
 	for _, u := range m.items {
-		if m.sel.Has(u.UploadID) {
+		if sel.PeekHas(u.UploadID) {
 			out = append(out, u)
 		}
 	}
@@ -120,13 +172,15 @@ func (a *app) mpAskAbort() {
 						a.toast(locales.MultipartAbortFailed(humanError(err)))
 						return
 					}
-					m.sel.Clear()
-					a.transfersOpen, a.transTab = true, 0
+					m.selSet().Clear()
+					a.setTransfersOpen(true)
+					a.setTransTab(0)
 					a.follow(id, a.mpAborted(loc))
 				}
 			})
 		},
 	}
+	a.setConfirmOpen(true)
 }
 
 // mpAborted is what follows the abort task of the uploads of loc, run by the
@@ -156,77 +210,101 @@ func (a *app) mpAborted(loc Scope) func(Task) {
 	}
 }
 
-func (a *app) mpView(c *ui.Context) {
-	k := tk(c)
+func (a *app) mpView() {
 	m := &a.tl.mp
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		ui.Row(c).Height(48).Padding(0, 16).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			names := make([]string, len(a.buckets))
-			for i, b := range a.buckets {
-				names[i] = b.Name
-			}
-			if opts := plainChoices(names, m.bucket); len(opts) > 0 {
-				if selectBox(c, locales.CommonBucket(), &m.bucket, opts, 220) {
-					m.loaded, m.items = false, nil
-					m.sel.Clear()
-					a.mpLoad()
+	m.initSigs()
+	sel := m.selSet()
+
+	ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
+		ui.Row().Style(s.Height(48), s.Padding(0, 16), s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			ui.Dynamic(func() {
+				bs := a.bucketsSig.Get()
+				names := make([]string, len(bs))
+				for i, b := range bs {
+					names[i] = b.Name
 				}
-			}
-			ui.Box(c).Width(220).Shrink(0).Children(func() {
-				if in := inputBox(c, &m.prefix, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true}); in.Submitted() {
-					a.mpLoad()
+				if opts := plainChoices(names, m.bucketSig.Peek()); len(opts) > 0 {
+					selectBox(locales.CommonBucket(), m.bucketSig, opts, 220).OnChange(func() {
+						m.bucket = m.bucketSig.Peek()
+						m.loaded, m.items = false, nil
+						m.itemsSig.Set(nil)
+						sel.Clear()
+						a.mpLoad()
+					})
 				}
 			})
-			if ghostButton(c, icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), m.bucket == "" || m.loading).Clicked() {
-				a.mpLoad()
+			ui.Box().Style(s.Width(220), s.NoShrink(true)).Children(func() {
+				in := inputBox(m.prefixSig, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true})
+				in.OnSubmit(func() {
+					m.prefix = m.prefixSig.Peek()
+					a.mpLoad()
+				})
+				in.OnChange(func() {
+					m.prefix = m.prefixSig.Peek()
+				})
+			})
+			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
+				Disabled(func() bool { m.track(); return m.bucket == "" || m.loading }).
+				OnClick(func() { a.mpLoad() })
+			ui.Show(func() bool { m.track(); return m.loading }, func() {
+				ui.Spinner().Style(s.Width(14), s.Height(14))
+			})
+			ui.Spacer()
+			helpIcon(locales.MultipartHelp())
+			ui.Show(func() bool { return sel.Len() > 0 }, func() {
+				ui.Text(func() string {
+					return locales.MultipartSelected(strconv.Itoa(sel.Len()))
+				}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+			})
+			secondaryButton(locales.MultipartAbort(), false).
+				Disabled(func() bool { return sel.Len() == 0 }).
+				OnClick(func() { a.mpAskAbort() })
+		})
+		hairline()
+		ui.DynamicOn(func() int {
+			m.track()
+			switch {
+			case m.bucket == "":
+				return 1
+			case m.err != "":
+				return 2
+			case m.loading && !m.loaded:
+				return 3
+			case len(m.items) == 0:
+				return 4
+			default:
+				return 5
 			}
-			if m.loading {
-				ui.Spinner(c).Size(14, 14)
-			}
-			ui.Spacer(c)
-			helpIcon(c, locales.MultipartHelp())
-			if n := m.sel.Len(); n > 0 {
-				ui.Text(c, locales.MultipartSelected(strconv.Itoa(n))).FontSize(sizeSecondary).TextColor(k.TextMuted)
-			}
-			if secondaryButton(c, locales.MultipartAbort(), m.sel.Len() == 0).Clicked() {
-				a.mpAskAbort()
+		}, func(state int) {
+			switch state {
+			case 1:
+				emptyBlock("layers", locales.MultipartChoose(), "", 0)
+			case 2:
+				errorBanner(nil, func() string { m.track(); return locales.MultipartListFailed(m.err) }, false, a.mpLoad)
+			case 3:
+				ui.Column().Style(s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
+					ui.Spinner().Style(s.Width(22), s.Height(22))
+					mutedText(locales.CommonLoading())
+				})
+			case 4:
+				emptyBlock("layers", locales.MultipartNone(), "", 0)
+			default:
+				toolTable(m.itemsSig, func(u core.MultipartUpload) string { return u.UploadID }, mpColumns(), func(u core.MultipartUpload, col int) {
+					switch col {
+					case 0:
+						mono(tipIfCut(ui.Text(u.Key).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0)).TruncateStart(), u.Key))
+					case 1:
+						secondaryCell(formatTime(u.Initiated), true, s.Start)
+					case 2:
+						secondaryCell(storageLabel(u.StorageClass), true, s.Start)
+					case 3:
+						secondaryCell(u.Initiator, u.Initiator != "", s.Start)
+					case 4:
+						mono(ui.Text(shortID(u.UploadID)).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true)).Tooltip(u.UploadID))
+					}
+				}).SelectMany(sel).RowLabel(func(u core.MultipartUpload) string { return u.Key }).Label(locales.MultipartTableLabel())
 			}
 		})
-		hairline(c)
-		switch {
-		case m.bucket == "":
-			emptyBlock(c, "layers", locales.MultipartChoose(), "", 0)
-		case m.err != "":
-			errorBanner(c, nil, locales.MultipartListFailed(m.err), false, a.mpLoad)
-		case m.loading && !m.loaded:
-			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Spinner(c).Size(22, 22)
-				mutedText(c, locales.CommonLoading())
-			})
-		case len(m.items) == 0:
-			emptyBlock(c, "layers", locales.MultipartNone(), "", 0)
-		default:
-			items := m.items
-			m.list.Key = func(i int) any { return items[i].UploadID }
-			m.list.Label = func(i int) string { return items[i].Key }
-			m.list.Selection = &m.sel
-			m.list.Selected = &m.cursor
-			toolTable(c, &m.list, mpColumns(), len(items), func(row, col int) {
-				u := &items[row]
-				switch col {
-				case 0:
-					mono(tipIfCut(ui.Text(c, u.Key).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart().Grow(1).MinWidth(0), u.Key))
-				case 1:
-					secondaryCell(c, formatTime(u.Initiated), true, ui.Start)
-				case 2:
-					secondaryCell(c, storageLabel(u.StorageClass), true, ui.Start)
-				case 3:
-					secondaryCell(c, u.Initiator, u.Initiator != "", ui.Start)
-				case 4:
-					mono(ui.Text(c, shortID(u.UploadID)).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Tooltip(u.UploadID))
-				}
-			}).Grow(1).MinHeight(0).Label(locales.MultipartTableLabel())
-		}
 	})
 }
 

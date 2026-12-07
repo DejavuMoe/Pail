@@ -12,6 +12,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,7 +40,16 @@ type settingsForm struct {
 	proxy                            proxyForm            // the Network section (proxy_view.go)
 	errs                             map[string]string    // by setting key: why the last edit was not saved
 	saved                            map[string]time.Time // by setting key: when it was last saved
-	focus                            map[string]bool      // by setting key: the field had the focus last frame
+
+	// Reactive control signals paired with the fields above (initialized in loadSettingsForm).
+	uploadSig, downloadSig, otherSig, workersSig *ui.Signal[string]
+	partSig, upRateSig, downRateSig              *ui.Signal[string]
+	conflictSig, dirSig, recentOpsSig            *ui.Signal[string]
+	logOnSig, keepOpsSig, http2Sig               *ui.Signal[bool]
+	softRenderSig, cmdLinkedSig                  *ui.Signal[bool]
+	themeIdxSig                                  *ui.Signal[int]
+	langSig                                      *ui.Signal[string]
+	trayOnSig, quitIdleSig                       *ui.Signal[bool]
 }
 
 // themeModes are the ids of the themes; their names are themeLabels.
@@ -69,34 +79,61 @@ type numSetting struct {
 	lo, hi     int
 	unit       string
 	text       func(f *settingsForm) *string
+	sig        func(f *settingsForm) **ui.Signal[string]
 	get        func(core.Settings) int
 	set        func(*core.Settings, int)
 }
 
 var numSettings = []numSetting{
 	{"upload", locales.SettingsUploads, locales.SettingsUploadsHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.upload }, func(s core.Settings) int { return s.Limits.Upload }, func(s *core.Settings, n int) { s.Limits.Upload = n }},
+		func(f *settingsForm) *string { return &f.upload },
+		func(f *settingsForm) **ui.Signal[string] { return &f.uploadSig },
+		func(s core.Settings) int { return s.Limits.Upload },
+		func(s *core.Settings, n int) { s.Limits.Upload = n }},
 	{"download", locales.SettingsDownloadsN, locales.SettingsDownloadsNHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.download }, func(s core.Settings) int { return s.Limits.Download }, func(s *core.Settings, n int) { s.Limits.Download = n }},
+		func(f *settingsForm) *string { return &f.download },
+		func(f *settingsForm) **ui.Signal[string] { return &f.downloadSig },
+		func(s core.Settings) int { return s.Limits.Download },
+		func(s *core.Settings, n int) { s.Limits.Download = n }},
 	{"other", locales.SettingsOther, locales.SettingsOtherHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.other }, func(s core.Settings) int { return s.Limits.Other }, func(s *core.Settings, n int) { s.Limits.Other = n }},
+		func(f *settingsForm) *string { return &f.other },
+		func(f *settingsForm) **ui.Signal[string] { return &f.otherSig },
+		func(s core.Settings) int { return s.Limits.Other },
+		func(s *core.Settings, n int) { s.Limits.Other = n }},
 	{"workers", locales.SettingsWorkers, locales.SettingsWorkersHelp, 1, 64, "",
-		func(f *settingsForm) *string { return &f.workers }, func(s core.Settings) int { return s.BulkWorkers }, func(s *core.Settings, n int) { s.BulkWorkers = n }},
+		func(f *settingsForm) *string { return &f.workers },
+		func(f *settingsForm) **ui.Signal[string] { return &f.workersSig },
+		func(s core.Settings) int { return s.BulkWorkers },
+		func(s *core.Settings, n int) { s.BulkWorkers = n }},
 	{"part", locales.SettingsPart, locales.SettingsPartHelp, 5, 5120, " MiB",
-		func(f *settingsForm) *string { return &f.part }, func(s core.Settings) int { return s.PartSizeMiB }, func(s *core.Settings, n int) { s.PartSizeMiB = n }},
+		func(f *settingsForm) *string { return &f.part },
+		func(f *settingsForm) **ui.Signal[string] { return &f.partSig },
+		func(s core.Settings) int { return s.PartSizeMiB },
+		func(s *core.Settings, n int) { s.PartSizeMiB = n }},
 	{"upRate", locales.SettingsUploadRate, locales.SettingsRateHelp, 0, core.MaxBandwidthKiBps, " KiB/s",
-		func(f *settingsForm) *string { return &f.upRate }, func(s core.Settings) int { return s.UploadKiBps }, func(s *core.Settings, n int) { s.UploadKiBps = n }},
+		func(f *settingsForm) *string { return &f.upRate },
+		func(f *settingsForm) **ui.Signal[string] { return &f.upRateSig },
+		func(s core.Settings) int { return s.UploadKiBps },
+		func(s *core.Settings, n int) { s.UploadKiBps = n }},
 	{"downRate", locales.SettingsDownloadRate, locales.SettingsRateHelp, 0, core.MaxBandwidthKiBps, " KiB/s",
-		func(f *settingsForm) *string { return &f.downRate }, func(s core.Settings) int { return s.DownloadKiBps }, func(s *core.Settings, n int) { s.DownloadKiBps = n }},
+		func(f *settingsForm) *string { return &f.downRate },
+		func(f *settingsForm) **ui.Signal[string] { return &f.downRateSig },
+		func(s core.Settings) int { return s.DownloadKiBps },
+		func(s *core.Settings, n int) { s.DownloadKiBps = n }},
 	{"recentOps", locales.SettingsRecentOps, locales.SettingsRecentOpsHelp, core.MinRecentOps, core.MaxRecentOps, "",
-		func(f *settingsForm) *string { return &f.recentOps }, func(s core.Settings) int { return s.RecentOps }, func(s *core.Settings, n int) { s.RecentOps = n }},
+		func(f *settingsForm) *string { return &f.recentOps },
+		func(f *settingsForm) **ui.Signal[string] { return &f.recentOpsSig },
+		func(s core.Settings) int { return s.RecentOps },
+		func(s *core.Settings, n int) { s.RecentOps = n }},
 }
 
-// loadSettingsForm fills the form from the saved settings.
+// loadSettingsForm fills the form from the saved settings. It constructs fresh
+// signals for each control so calling it on initial view mount causes zero
+// OwnedWrites.
 func (a *app) loadSettingsForm() {
 	st := a.svc.Settings()
 	f := &a.sf
-	*f = settingsForm{loaded: true, errs: map[string]string{}, saved: map[string]time.Time{}, focus: map[string]bool{}}
+	*f = settingsForm{loaded: true, errs: map[string]string{}, saved: map[string]time.Time{}}
 	f.upload, f.download, f.other = strconv.Itoa(st.Limits.Upload), strconv.Itoa(st.Limits.Download), strconv.Itoa(st.Limits.Other)
 	f.workers, f.part = strconv.Itoa(st.BulkWorkers), strconv.Itoa(st.PartSizeMiB)
 	f.upRate, f.downRate = strconv.Itoa(st.UploadKiBps), strconv.Itoa(st.DownloadKiBps)
@@ -109,6 +146,26 @@ func (a *app) loadSettingsForm() {
 		target, err := cmdLinkTarget()
 		f.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
 	}
+
+	f.uploadSig = sigOf(f.upload)
+	f.downloadSig = sigOf(f.download)
+	f.otherSig = sigOf(f.other)
+	f.workersSig = sigOf(f.workers)
+	f.partSig = sigOf(f.part)
+	f.upRateSig = sigOf(f.upRate)
+	f.downRateSig = sigOf(f.downRate)
+	f.conflictSig = sigOf(f.conflict)
+	f.dirSig = sigOf(f.dir)
+	f.recentOpsSig = sigOf(f.recentOps)
+	f.logOnSig = sigOf(f.logOn)
+	f.keepOpsSig = sigOf(f.keepOps)
+	f.http2Sig = sigOf(f.http2)
+	f.softRenderSig = sigOf(f.softRender)
+	f.cmdLinkedSig = sigOf(f.cmdLinked)
+	f.themeIdxSig = sigOf(max(0, slices.Index(themeModes, a.themeMode())))
+	f.langSig = sigOf(a.lang)
+	f.trayOnSig = sigOf(a.tray.on)
+	f.quitIdleSig = sigOf(a.tray.quitIdle)
 }
 
 // sfFail files why a setting was not saved, under its field.
@@ -117,6 +174,17 @@ func (a *app) sfFail(key, msg string) {
 		a.sf.errs = map[string]string{}
 	}
 	a.sf.errs[key] = msg
+	a.notifyTool()
+}
+
+// sfErr returns a reactive reader for the inline error of setting key.
+func (a *app) sfErr(key string) func() string {
+	return func() string {
+		if a.toolRev != nil {
+			a.toolRev.Get()
+		}
+		return a.sf.errs[key]
+	}
 }
 
 // applySetting saves one change: mutate edits a fresh copy of the saved
@@ -126,6 +194,7 @@ func (a *app) sfFail(key, msg string) {
 func (a *app) applySetting(key string, mutate func(*core.Settings), revert func()) {
 	delete(a.sf.errs, key)
 	delete(a.sf.saved, key)
+	a.notifyTool()
 	if a.settingsPending == nil {
 		a.settingsPending = map[string]chan struct{}{}
 	}
@@ -166,6 +235,7 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 				a.sf.saved = map[string]time.Time{}
 			}
 			a.sf.saved[key] = time.Now()
+			a.notifyTool()
 		})
 	}()
 }
@@ -178,16 +248,29 @@ func (a *app) commitNumber(ns numSetting) {
 	cur := ns.get(a.svc.Settings())
 	n, err := strconv.Atoi(strings.TrimSpace(*txt))
 	if err != nil || n < ns.lo || n > ns.hi {
-		a.sfFail(ns.key, locales.SettingsErrNumber(strconv.Itoa(ns.lo), strconv.Itoa(ns.hi), ns.unit))
 		*txt = strconv.Itoa(cur)
+		if sig := *ns.sig(f); sig != nil {
+			sig.Set(*txt)
+		}
+		a.sfFail(ns.key, locales.SettingsErrNumber(strconv.Itoa(ns.lo), strconv.Itoa(ns.hi), ns.unit))
 		return
 	}
 	delete(f.errs, ns.key)
 	*txt = strconv.Itoa(n)
+	if sig := *ns.sig(f); sig != nil {
+		sig.Set(*txt)
+	}
 	if n == cur && a.settingsPending[ns.key] == nil {
+		a.notifyTool()
 		return
 	}
-	a.applySetting(ns.key, func(st *core.Settings) { ns.set(st, n) }, func() { *ns.text(&a.sf) = strconv.Itoa(ns.get(a.svc.Settings())) })
+	a.applySetting(ns.key, func(st *core.Settings) { ns.set(st, n) }, func() {
+		v := strconv.Itoa(ns.get(a.svc.Settings()))
+		*ns.text(&a.sf) = v
+		if sig := *ns.sig(&a.sf); sig != nil {
+			sig.Set(v)
+		}
+	})
 }
 
 // commitDir checks and saves the default download folder ("" asks every time).
@@ -196,26 +279,48 @@ func (a *app) commitDir() {
 	cur := a.svc.Settings().DefaultDownloadDir
 	d := strings.TrimSpace(f.dir)
 	if d != "" && !filepath.IsAbs(d) {
-		a.sfFail("dir", locales.SettingsErrDir())
 		f.dir = cur
+		if f.dirSig != nil {
+			f.dirSig.Set(cur)
+		}
+		a.sfFail("dir", locales.SettingsErrDir())
 		return
 	}
 	delete(f.errs, "dir")
 	f.dir = d
+	if f.dirSig != nil {
+		f.dirSig.Set(d)
+	}
 	if d == cur && a.settingsPending["dir"] == nil {
+		a.notifyTool()
 		return
 	}
-	a.applySetting("dir", func(st *core.Settings) { st.DefaultDownloadDir = d }, func() { a.sf.dir = a.svc.Settings().DefaultDownloadDir })
+	a.applySetting("dir", func(st *core.Settings) { st.DefaultDownloadDir = d }, func() {
+		v := a.svc.Settings().DefaultDownloadDir
+		a.sf.dir = v
+		if a.sf.dirSig != nil {
+			a.sf.dirSig.Set(v)
+		}
+	})
 }
 
 // commitConflict saves the file-exists policy.
 func (a *app) commitConflict() {
 	cur := string(a.svc.Settings().Conflict)
 	v := a.sf.conflict
+	if a.sf.conflictSig != nil {
+		a.sf.conflictSig.Set(v)
+	}
 	if v == cur && a.settingsPending["conflict"] == nil {
 		return
 	}
-	a.applySetting("conflict", func(st *core.Settings) { st.Conflict = core.ConflictPolicy(v) }, func() { a.sf.conflict = string(a.svc.Settings().Conflict) })
+	a.applySetting("conflict", func(st *core.Settings) { st.Conflict = core.ConflictPolicy(v) }, func() {
+		saved := string(a.svc.Settings().Conflict)
+		a.sf.conflict = saved
+		if a.sf.conflictSig != nil {
+			a.sf.conflictSig.Set(saved)
+		}
+	})
 }
 
 // setTheme applies a theme at once and saves the choice.
@@ -224,31 +329,73 @@ func (a *app) setTheme(mode string) {
 	if mode == prev {
 		return
 	}
-	a.opts.theme = mode
-	a.applySetting("theme", func(st *core.Settings) { st.Theme = mode }, func() { a.opts.theme = a.svc.Settings().Theme })
+	a.setThemeMode(mode)
+	a.applySetting("theme", func(st *core.Settings) { st.Theme = mode }, func() {
+		a.setThemeMode(a.svc.Settings().Theme)
+	})
 }
 
 // setLogToFile switches the diagnostic log at once and saves the choice.
 func (a *app) setLogToFile(on bool) {
-	a.applySetting("log", func(st *core.Settings) { st.LogToFile = on }, func() { a.sf.logOn = a.svc.Settings().LogToFile })
+	a.sf.logOn = on
+	if a.sf.logOnSig != nil {
+		a.sf.logOnSig.Set(on)
+	}
+	a.applySetting("log", func(st *core.Settings) { st.LogToFile = on }, func() {
+		v := a.svc.Settings().LogToFile
+		a.sf.logOn = v
+		if a.sf.logOnSig != nil {
+			a.sf.logOnSig.Set(v)
+		}
+	})
 }
 
 // setKeepRecentOps chooses whether the list of recent operations survives a
 // change of account, and saves the choice. It takes effect at the next change.
 func (a *app) setKeepRecentOps(on bool) {
-	a.applySetting("keepOps", func(st *core.Settings) { st.KeepRecentOps = on }, func() { a.sf.keepOps = a.svc.Settings().KeepRecentOps })
+	a.sf.keepOps = on
+	if a.sf.keepOpsSig != nil {
+		a.sf.keepOpsSig.Set(on)
+	}
+	a.applySetting("keepOps", func(st *core.Settings) { st.KeepRecentOps = on }, func() {
+		v := a.svc.Settings().KeepRecentOps
+		a.sf.keepOps = v
+		if a.sf.keepOpsSig != nil {
+			a.sf.keepOpsSig.Set(v)
+		}
+	})
 }
 
 // setHTTP2 chooses whether requests use HTTP/2 where it is offered, and saves
 // the choice. The next request of each account connects anew.
 func (a *app) setHTTP2(on bool) {
-	a.applySetting("http2", func(st *core.Settings) { st.HTTP1Only = !on }, func() { a.sf.http2 = !a.svc.Settings().HTTP1Only })
+	a.sf.http2 = on
+	if a.sf.http2Sig != nil {
+		a.sf.http2Sig.Set(on)
+	}
+	a.applySetting("http2", func(st *core.Settings) { st.HTTP1Only = !on }, func() {
+		v := !a.svc.Settings().HTTP1Only
+		a.sf.http2 = v
+		if a.sf.http2Sig != nil {
+			a.sf.http2Sig.Set(v)
+		}
+	})
 }
 
 // setSoftwareRendering chooses whether the window is drawn on the CPU, and
 // saves the choice. It takes effect when the app starts again.
 func (a *app) setSoftwareRendering(on bool) {
-	a.applySetting("softRender", func(st *core.Settings) { st.SoftwareRendering = on }, func() { a.sf.softRender = a.svc.Settings().SoftwareRendering })
+	a.sf.softRender = on
+	if a.sf.softRenderSig != nil {
+		a.sf.softRenderSig.Set(on)
+	}
+	a.applySetting("softRender", func(st *core.Settings) { st.SoftwareRendering = on }, func() {
+		v := a.svc.Settings().SoftwareRendering
+		a.sf.softRender = v
+		if a.sf.softRenderSig != nil {
+			a.sf.softRenderSig.Set(v)
+		}
+	})
 }
 
 // openLogDir shows the folder of the diagnostic log files in the file manager.
@@ -277,6 +424,9 @@ func (a *app) chooseDownloadDir() {
 		}
 		a.post(func() {
 			a.sf.dir = ds[0]
+			if a.sf.dirSig != nil {
+				a.sf.dirSig.Set(ds[0])
+			}
 			a.commitDir()
 		})
 	}()
@@ -292,224 +442,361 @@ const savedFor = 2500 * time.Millisecond
 // savedMark is the quiet "Saved" confirmation before a setting's control, for
 // savedFor after the setting was saved. It stands at the left of the control,
 // so the control keeps its place at the edge of the card.
-func (a *app) savedMark(c *ui.Context, key string) {
-	t, ok := a.sf.saved[key]
-	if !ok {
-		return
+func (a *app) savedMark(key string) {
+	c := ui.Current()
+	initShown := false
+	if t, ok := a.sf.saved[key]; ok && time.Since(t) < savedFor {
+		initShown = true
 	}
-	left := savedFor - time.Since(t)
-	if left <= 0 {
-		delete(a.sf.saved, key)
-		return
+	shown := ui.NewSignal(initShown)
+	var cancel func()
+	clearTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
 	}
-	c.After(left)
-	k := tk(c)
-	ui.Row(c.Key("saved:" + key)).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Icon(c, icons.Get("check")).FontSize(14).TextColor(k.Success)
-		ui.Text(c, locales.CommonSaved()).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine()
+	ui.OnCleanup(clearTimer)
+	sync := func() {
+		clearTimer()
+		t, ok := a.sf.saved[key]
+		if !ok {
+			shown.Set(false)
+			return
+		}
+		left := savedFor - time.Since(t)
+		if left <= 0 {
+			delete(a.sf.saved, key)
+			shown.Set(false)
+			return
+		}
+		shown.Set(true)
+		cancel = c.After(left, func() {
+			cancel = nil
+			if t2, ok := a.sf.saved[key]; ok && time.Since(t2) >= savedFor {
+				delete(a.sf.saved, key)
+				shown.Set(false)
+				if a.toolRev != nil {
+					a.notifyTool()
+				}
+			}
+		})
+	}
+	if a.toolRev != nil {
+		ui.Watch(a.toolRev.Get, func(_, _ uint64) { sync() })
+	}
+	ui.Show(shown, func() {
+		ui.Row().Key("saved:"+key).Style(style.Gap(4), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			ui.Icon(icons.Get("check")).Style(style.FontSize(14), style.TextColor(style.Palette.Success))
+			ui.Text(locales.CommonSaved()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		})
 	})
 }
 
-// commitOnLeave saves a text field when Enter is pressed in it or when it
-// loses the keyboard focus; typing clears the explanation of the last failure.
-func (a *app) commitOnLeave(key string, in ui.Element, commit func()) {
-	f := &a.sf
-	if in.Changed() {
-		delete(f.errs, key)
-	}
-	focused := in.Focused()
-	was := f.focus[key]
-	f.focus[key] = focused
-	if in.Submitted() || was && !focused {
+// commitOnLeave wires a text field so typing syncs the field and clears the
+// explanation of the last failure, and pressing Enter or leaving keyboard focus
+// commits the edit.
+func (a *app) commitOnLeave(key string, in *ui.TextInputElement, sync func(), commit func()) {
+	in.OnSubmit(func() {
+		sync()
 		commit()
-	}
-}
-
-func (a *app) numberRow(c *ui.Context, ns numSetting) {
-	f := &a.sf
-	a.settingsRowHelp(c, ns.label(), ns.tip(), f.errs[ns.key], func() {
-		a.savedMark(c, ns.key)
-		in := inputBox(c, ns.text(f), ns.label(), "", inputOpts{width: settingsNumW, invalid: f.errs[ns.key] != "", suffix: strings.TrimSpace(ns.unit)})
-		a.commitOnLeave(ns.key, in, func() { a.commitNumber(ns) })
+	})
+	in.OnChange(func() {
+		sync()
+		if a.sf.errs[key] != "" {
+			delete(a.sf.errs, key)
+			a.notifyTool()
+		}
+	})
+	in.OnFocus(func(focused bool) {
+		if !focused {
+			sync()
+			commit()
+		}
 	})
 }
 
-func (a *app) settingsView(c *ui.Context) {
+func (a *app) numberRow(ns numSetting) {
+	f := &a.sf
+	sig := ensureSig(ns.sig(f), *ns.text(f))
+	errFn := a.sfErr(ns.key)
+	a.settingsRowHelp(ns.label(), ns.tip(), errFn, func() {
+		a.savedMark(ns.key)
+		in := inputBox(sig, ns.label(), "", inputOpts{
+			width:     settingsNumW,
+			invalidFn: func() bool { return errFn() != "" },
+			suffix:    strings.TrimSpace(ns.unit),
+		})
+		a.commitOnLeave(ns.key, in, func() {
+			*ns.text(&a.sf) = sig.Peek()
+		}, func() {
+			a.commitNumber(ns)
+		})
+	})
+}
+
+func (a *app) settingsView() {
+	c := ui.Current()
 	if !a.sf.loaded {
 		a.loadSettingsForm()
 	}
 	n := &a.srail
+	st := n.scrollState()
 	if !n.bp.set {
 		n.bp.at = settingsRailNeed
 	}
-	rail := !n.bp.update(a.lay.barW)
-	ui.Row(c.Key("settings")).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		if rail {
-			a.settingsRailView(c, n.current())
+
+	type scrollPos struct {
+		y         float32
+		scrolling bool
+	}
+	ui.Watch(func() scrollPos {
+		return scrollPos{y: st.Y(), scrolling: st.Scrolling()}
+	}, func(pos, _ scrollPos) {
+		n.syncPin(pos.y, pos.scrolling)
+	})
+
+	var cancelWant func()
+	var tryWant func()
+	tryWant = func() {
+		if cancelWant != nil {
+			cancelWant()
+			cancelWant = nil
 		}
-		left := float32(settingsPad)
-		if rail {
-			left = 8 // the rail's own padding parts it from the column
+		if n.want == "" {
+			return
 		}
-		page := ui.Scroll(c).TrackScroll(&n.scroll).Grow(1).MinWidth(0).MinHeight(0).ScrollbarInsets(0, 2, 0, 0)
-		n.viewY = page.Bounds().Y
+		n.measure(st.Y())
+		if _, ok := n.tops[n.want]; ok {
+			target := n.want
+			n.want = ""
+			n.goTo(target)
+			return
+		}
+		cancelWant = c.After(time.Millisecond, func() {
+			cancelWant = nil
+			tryWant()
+		})
+	}
+	ui.OnCleanup(func() {
+		if cancelWant != nil {
+			cancelWant()
+			cancelWant = nil
+		}
+	})
+
+	formGen := ui.NewSignal(0)
+	ui.Watch(a.toolRev.Get, func(_, _ uint64) {
+		if !a.sf.loaded {
+			a.loadSettingsForm()
+			formGen.Update(func(v int) int { return v + 1 })
+		}
+		f := &a.sf
+		if f.trayOnSig != nil {
+			f.trayOnSig.Set(a.tray.on)
+		}
+		if f.quitIdleSig != nil {
+			f.quitIdleSig.Set(a.tray.quitIdle)
+		}
+		if f.cmdLinkedSig != nil {
+			f.cmdLinkedSig.Set(f.cmdLinked)
+		}
+		tryWant()
+	})
+	ui.Watch(a.themeSig.Get, func(mode, _ string) {
+		if a.sf.themeIdxSig != nil {
+			a.sf.themeIdxSig.Set(max(0, slices.Index(themeModes, mode)))
+		}
+	})
+	ui.Watch(a.langRev.Get, func(_, _ uint64) {
+		if a.sf.langSig != nil {
+			a.sf.langSig.Set(a.lang)
+		}
+	})
+
+	railMemo := ui.NewMemo(func() bool {
+		return !n.bp.update(a.layout().barW)
+	})
+	curMemo := ui.NewMemo(n.current)
+
+	ui.Row().Key("settings").Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+		ui.Show(railMemo, func() {
+			a.settingsRailView(curMemo)
+		})
+		page := ui.ScrollView().TrackScroll(st).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).ScrollbarInsets(style.Pad(0, 2, 0, 0))
+		n.pageEl = page
 		// A page wider than the column keeps it in the middle, so the free
 		// space falls on both sides instead of all at the right.
 		page.Children(func() {
-			ui.Row(c).Justify(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MaxWidth(settingsColW+left+settingsPad).Padding(settingsPad-settingsGroupGap, settingsPad, settingsPad+8, left).Children(func() {
-					a.appearanceSection(c)
-					a.transfersSection(c)
-					a.downloadsSection(c)
-					a.networkSection(c)
-					a.securitySection(c)
-					a.diagnosticsSection(c)
-					a.updatesSection(c)
-					a.aboutSection(c)
+			ui.Row().Style(style.Justify(style.Center)).Children(func() {
+				ui.Column().Style(
+					style.Grow(1),
+					style.MaxWidth(settingsColW+settingsPad+settingsPad),
+					style.Padding(settingsPad-settingsGroupGap, settingsPad, settingsPad+8, settingsPad),
+					style.When(railMemo, style.MaxWidth(settingsColW+8+settingsPad), style.PaddingLeft(8)),
+				).Children(func() {
+					ui.DynamicOn(formGen.Get, func(_ int) {
+						n.els = map[string]ui.Element{}
+						a.appearanceSection()
+						a.transfersSection()
+						a.downloadsSection()
+						a.networkSection()
+						a.securitySection()
+						a.diagnosticsSection()
+						a.updatesSection()
+						a.aboutSection()
+					})
 				})
 			})
 		})
-		n.lasY = n.scroll.Y
-		// A section asked for before the page was laid out: its place is known
-		// from this frame on.
-		if n.want != "" {
-			if _, ok := n.tops[n.want]; ok {
-				n.goTo(n.want)
-				n.want = ""
-			} else {
-				c.After(time.Millisecond)
-			}
-		}
 	})
 }
 
-func (a *app) appearanceSection(c *ui.Context) {
+func (a *app) appearanceSection() {
 	f := &a.sf
-	a.settingsGroup(c, "appearance", func() {
-		a.settingsCard(c, func() {
-			a.settingsRowHelp(c, locales.SettingsTheme(), locales.SettingsThemeHelp(), f.errs["theme"], func() {
-				a.savedMark(c, "theme")
-				// The mode lives in the app (the menu and the palette change it
-				// too), so the control shows it each frame.
-				sel := max(0, slices.Index(themeModes, a.themeMode()))
+	themeSig := ensureSig(&f.themeIdxSig, max(0, slices.Index(themeModes, a.themeMode())))
+	langSig := ensureSig(&f.langSig, a.lang)
+	traySig := ensureSig(&f.trayOnSig, a.tray.on)
+	quitIdleSig := ensureSig(&f.quitIdleSig, a.tray.quitIdle)
+	softSig := ensureSig(&f.softRenderSig, f.softRender)
+	cmdSig := ensureSig(&f.cmdLinkedSig, f.cmdLinked)
+
+	a.settingsGroup("appearance", func() {
+		a.settingsCard(func() {
+			a.settingsRowHelp(locales.SettingsTheme(), locales.SettingsThemeHelp(), a.sfErr("theme"), func() {
+				a.savedMark("theme")
 				light, dark := lightTokens, darkTokens
 				labels := themeLabels()
-				if themePicker(c, &sel, locales.SettingsTheme(), []themePick{{labels[0], light, &dark}, {labels[1], light, nil}, {labels[2], dark, nil}}) {
-					a.setTheme(themeModes[sel])
-				}
+				themePicker(themeSig, locales.SettingsTheme(), []themePick{
+					{labels[0], light, &dark},
+					{labels[1], light, nil},
+					{labels[2], dark, nil},
+				}).OnChange(func() {
+					idx := themeSig.Peek()
+					if idx >= 0 && idx < len(themeModes) {
+						a.setTheme(themeModes[idx])
+					}
+				})
 			})
-			a.settingsRowHelp(c, locales.SettingsLanguage(), locales.SettingsLanguageHelp(), "", func() {
-				// The choice lives in the app (a.lang); the select edits a copy so
-				// that it shows the real language each frame.
-				lang := a.lang
-				if selectBox(c, locales.SettingsLanguage(), &lang, languageChoices(), settingsSelW) {
-					a.setLanguage(lang)
-				}
+			a.settingsRowHelp(locales.SettingsLanguage(), locales.SettingsLanguageHelp(), "", func() {
+				selectBox(locales.SettingsLanguage(), langSig, languageChoices(), settingsSelW).OnChange(func() {
+					a.setLanguage(langSig.Peek())
+				})
 			})
 			trayLabel := locales.SettingsTray()
 			if runtime.GOOS == "darwin" {
 				trayLabel = locales.SettingsTrayMac()
 			}
-			a.settingsRowHelp(c, trayLabel, locales.SettingsTrayHelp(), f.errs["tray"], func() {
-				a.savedMark(c, "tray")
-				// The choice lives in the app (a.tray.on); the switch edits a copy.
-				on := a.tray.on
-				if switchControl(c, &on, trayLabel).Changed() {
-					a.setTrayShown(on)
-				}
-			})
-			if a.tray.on {
-				a.settingsRowHelp(c, locales.SettingsQuitIdle(), locales.SettingsQuitIdleHelp(), f.errs["quitIdle"], func() {
-					a.savedMark(c, "quitIdle")
-					on := a.tray.quitIdle
-					if switchControl(c, &on, locales.SettingsQuitIdle()).Changed() {
-						a.setQuitWhenIdle(on)
-					}
+			a.settingsRowHelp(trayLabel, locales.SettingsTrayHelp(), a.sfErr("tray"), func() {
+				a.savedMark("tray")
+				switchControl(traySig, trayLabel).OnChange(func() {
+					a.setTrayShown(traySig.Peek())
 				})
-			}
-			a.settingsRowHelp(c, locales.SettingsSoftwareRendering(), locales.SettingsSoftwareRenderingHelp(), f.errs["softRender"], func() {
-				a.savedMark(c, "softRender")
-				if switchControl(c, &f.softRender, locales.SettingsSoftwareRendering()).Changed() {
-					a.setSoftwareRendering(f.softRender)
-				}
+			})
+			ui.Show(traySig, func() {
+				a.srail.rows = 1 // always preceded by Tray icon row in this card
+				a.settingsRowHelp(locales.SettingsQuitIdle(), locales.SettingsQuitIdleHelp(), a.sfErr("quitIdle"), func() {
+					a.savedMark("quitIdle")
+					switchControl(quitIdleSig, locales.SettingsQuitIdle()).OnChange(func() {
+						a.setQuitWhenIdle(quitIdleSig.Peek())
+					})
+				})
+			})
+			a.settingsRowHelp(locales.SettingsSoftwareRendering(), locales.SettingsSoftwareRenderingHelp(), a.sfErr("softRender"), func() {
+				a.savedMark("softRender")
+				switchControl(softSig, locales.SettingsSoftwareRendering()).OnChange(func() {
+					a.setSoftwareRendering(softSig.Peek())
+				})
 			})
 			if cmdLinkOffered() {
-				a.settingsRowHelp(c, locales.SettingsCommand(), locales.SettingsCommandHelp(), "", func() {
-					label := locales.SettingsCommandInstall()
-					if f.cmdLinked {
-						label = locales.SettingsCommandInstalled()
-					}
-					if secondaryButton(c, label, f.cmdLinked).Clicked() {
-						a.installCommand()
-					}
+				a.settingsRowHelp(locales.SettingsCommand(), locales.SettingsCommandHelp(), "", func() {
+					ui.Show(cmdSig, func() {
+						secondaryButton(locales.SettingsCommandInstalled(), true)
+					}, func() {
+						secondaryButton(locales.SettingsCommandInstall(), false).OnClick(func() {
+							a.installCommand()
+						})
+					})
 				})
 			}
 		})
 	})
 }
 
-func (a *app) transfersSection(c *ui.Context) {
+func (a *app) transfersSection() {
 	f := &a.sf
-	a.settingsGroup(c, "transfers", func() {
-		a.settingsCard(c, func() {
+	conflictSig := ensureSig(&f.conflictSig, f.conflict)
+	a.settingsGroup("transfers", func() {
+		a.settingsCard(func() {
 			for _, ns := range numSettings[:7] {
-				a.numberRow(c, ns)
+				a.numberRow(ns)
 			}
-			a.settingsRowHelp(c, locales.SettingsConflictRow(), locales.SettingsConflictHelp(), f.errs["conflict"], func() {
-				a.savedMark(c, "conflict")
-				if selectBox(c, locales.SettingsConflictLabel(), &f.conflict, conflictChoices(), settingsSelW) {
+			a.settingsRowHelp(locales.SettingsConflictRow(), locales.SettingsConflictHelp(), a.sfErr("conflict"), func() {
+				a.savedMark("conflict")
+				selectBox(locales.SettingsConflictLabel(), conflictSig, conflictChoices(), settingsSelW).OnChange(func() {
+					a.sf.conflict = conflictSig.Peek()
 					a.commitConflict()
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *app) downloadsSection(c *ui.Context) {
+func (a *app) downloadsSection() {
 	f := &a.sf
-	a.settingsGroup(c, "downloads", func() {
-		a.settingsCard(c, func() {
-			a.settingsRowHelp(c, locales.SettingsDir(), locales.SettingsDirHelp(), f.errs["dir"], func() {
-				a.savedMark(c, "dir")
-				ui.Box(c).Basis(settingsWideW).Shrink(1).MinWidth(120).Children(func() {
-					in := inputBox(c, &f.dir, locales.SettingsDir(), locales.SettingsDirPlaceholder(), inputOpts{invalid: f.errs["dir"] != "", mono: f.dir != ""})
-					a.commitOnLeave("dir", in, a.commitDir)
+	dirSig := ensureSig(&f.dirSig, f.dir)
+	errFn := a.sfErr("dir")
+	a.settingsGroup("downloads", func() {
+		a.settingsCard(func() {
+			a.settingsRowHelp(locales.SettingsDir(), locales.SettingsDirHelp(), errFn, func() {
+				a.savedMark("dir")
+				ui.Box().Style(style.Basis(settingsWideW), style.Shrink(1), style.MinWidth(120)).Children(func() {
+					in := inputBox(dirSig, locales.SettingsDir(), locales.SettingsDirPlaceholder(), inputOpts{
+						invalidFn: func() bool { return errFn() != "" },
+					})
+					in.Style(style.When(func() bool { return dirSig.Get() != "" }, style.Font("monospace")))
+					a.commitOnLeave("dir", in, func() {
+						a.sf.dir = dirSig.Peek()
+					}, a.commitDir)
 				})
-				if secondaryButton(c, locales.CommonChoose(), false).Shrink(0).Clicked() {
+				secondaryButton(locales.CommonChoose(), false).Style(style.NoShrink(true)).OnClick(func() {
 					a.chooseDownloadDir()
-				}
-				if f.dir != "" {
-					ghostButton(c, icons.Get("x"), "", locales.SettingsClear(), false).Label(locales.SettingsClearLabel()).Shrink(0).OnClick(func() {
-						f.dir = ""
+				})
+				ui.Show(func() bool { return dirSig.Get() != "" }, func() {
+					ghostButton(icons.Get("x"), "", locales.SettingsClear(), false).Label(locales.SettingsClearLabel()).Style(style.NoShrink(true)).OnClick(func() {
+						a.sf.dir = ""
+						dirSig.Set("")
 						a.commitDir()
 					})
-				}
+				})
 			})
 		})
 	})
 }
 
-func (a *app) diagnosticsSection(c *ui.Context) {
+func (a *app) diagnosticsSection() {
 	f := &a.sf
-	a.settingsGroup(c, "diagnostics", func() {
-		a.settingsCard(c, func() {
-			a.settingsRowHelp(c, locales.SettingsLog(), locales.SettingsLogHelp(), f.errs["log"], func() {
-				a.savedMark(c, "log")
-				if switchControl(c, &f.logOn, locales.SettingsLog()).Changed() {
-					a.setLogToFile(f.logOn)
-				}
+	logSig := ensureSig(&f.logOnSig, f.logOn)
+	keepOpsSig := ensureSig(&f.keepOpsSig, f.keepOps)
+	a.settingsGroup("diagnostics", func() {
+		a.settingsCard(func() {
+			a.settingsRowHelp(locales.SettingsLog(), locales.SettingsLogHelp(), a.sfErr("log"), func() {
+				a.savedMark("log")
+				switchControl(logSig, locales.SettingsLog()).OnChange(func() {
+					a.setLogToFile(logSig.Peek())
+				})
 			})
-			a.settingsRow(c, locales.SettingsLogFiles(), "", func() {
-				if secondaryButton(c, locales.SettingsOpenLogDir(), false).Tooltip(locales.SettingsOpenLogDirTip()).Clicked() {
+			a.settingsRow(locales.SettingsLogFiles(), "", func() {
+				secondaryButton(locales.SettingsOpenLogDir(), false).Tooltip(locales.SettingsOpenLogDirTip()).OnClick(func() {
 					a.openLogDir()
-				}
+				})
 			})
-			a.numberRow(c, numSettings[7])
-			a.settingsRowHelp(c, locales.SettingsKeepRecentOps(), locales.SettingsKeepRecentOpsHelp(), f.errs["keepOps"], func() {
-				a.savedMark(c, "keepOps")
-				if switchControl(c, &f.keepOps, locales.SettingsKeepRecentOps()).Changed() {
-					a.setKeepRecentOps(f.keepOps)
-				}
+			a.numberRow(numSettings[7])
+			a.settingsRowHelp(locales.SettingsKeepRecentOps(), locales.SettingsKeepRecentOpsHelp(), a.sfErr("keepOps"), func() {
+				a.savedMark("keepOps")
+				switchControl(keepOpsSig, locales.SettingsKeepRecentOps()).OnChange(func() {
+					a.setKeepRecentOps(keepOpsSig.Peek())
+				})
 			})
 		})
 	})

@@ -13,6 +13,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -50,13 +51,73 @@ type syncState struct {
 	shown    []core.SyncAction
 	shownPV  *core.SyncPreview
 	shownF   int
-	list     ui.ListState
 	base     string // signature of a new draft as created, to tell whether it was edited
 	dsc      struct {
 		open bool
 		name string
 		then func()
 	}
+
+	// Reactive signals for MyGo 1.0 views.
+	rev         *ui.Signal[uint64]
+	nameSig     *ui.Signal[string]
+	dirSig      *ui.Signal[string]
+	acctSig     *ui.Signal[string]
+	bucketSig   *ui.Signal[string]
+	prefixSig   *ui.Signal[string]
+	upSig       *ui.Signal[int]
+	modeSig     *ui.Signal[string]
+	compareSig  *ui.Signal[string]
+	excludesSig *ui.Signal[string]
+	filterSig   *ui.Signal[int]
+	shownSig    *ui.Signal[[]core.SyncAction]
+}
+
+func (s *syncState) initSigs() {
+	if s.rev == nil {
+		s.rev = revSig()
+	}
+	ensureSig(&s.nameSig, s.f.name)
+	ensureSig(&s.dirSig, s.f.dir)
+	ensureSig(&s.acctSig, s.f.acct)
+	ensureSig(&s.bucketSig, s.f.bucket)
+	ensureSig(&s.prefixSig, s.f.prefix)
+	ensureSig(&s.upSig, s.f.up)
+	ensureSig(&s.modeSig, s.f.mode)
+	ensureSig(&s.compareSig, s.f.compare)
+	ensureSig(&s.excludesSig, s.f.excludes)
+	ensureSig(&s.filterSig, s.filter)
+	if s.shownSig == nil {
+		s.shownSig = ui.NewSignalFunc(s.shown, nil)
+	}
+}
+
+func (s *syncState) syncSigs() {
+	setSig(&s.nameSig, s.f.name)
+	setSig(&s.dirSig, s.f.dir)
+	setSig(&s.acctSig, s.f.acct)
+	setSig(&s.bucketSig, s.f.bucket)
+	setSig(&s.prefixSig, s.f.prefix)
+	setSig(&s.upSig, s.f.up)
+	setSig(&s.modeSig, s.f.mode)
+	setSig(&s.compareSig, s.f.compare)
+	setSig(&s.excludesSig, s.f.excludes)
+	setSig(&s.filterSig, s.filter)
+	if s.shownSig == nil {
+		s.shownSig = ui.NewSignalFunc(s.shown, nil)
+	} else {
+		s.shownSig.Set(s.shown)
+	}
+}
+
+func (s *syncState) track() {
+	if s.rev != nil {
+		s.rev.Get()
+	}
+}
+
+func (s *syncState) bump() {
+	bumpRev(s.rev)
 }
 
 func syncModeChoices() []choice {
@@ -80,7 +141,7 @@ func syncColumns() []ui.TableColumn {
 		{Title: "", ID: "op", Width: 36, Fixed: true},
 		{Title: locales.SyncPath(), ID: "path", MinWidth: 200},
 		{Title: locales.SyncReason(), ID: "reason", Width: 180, MinWidth: 80},
-		{Title: locales.CommonSize(), ID: "size", Width: 90, MinWidth: 60, Align: ui.End},
+		{Title: locales.CommonSize(), ID: "size", Width: 90, MinWidth: 60, Align: style.End},
 	}
 }
 
@@ -183,6 +244,7 @@ func (a *app) syncGuard(then func()) {
 		name = s.jobs[s.sel].Name
 	}
 	s.dsc.open, s.dsc.name, s.dsc.then = true, cmp.Or(name, locales.SyncNewJob()), then
+	a.notifyDlg()
 }
 
 func (s *syncState) dirty() bool {
@@ -202,6 +264,7 @@ func (a *app) syncEnter() {
 	if s.edited() {
 		// Unsaved edits wait where the user left them: leaving the tool by the
 		// sidebar, the palette or another account does not throw them away.
+		s.initSigs()
 		return
 	}
 	if s.pvCancel != nil {
@@ -210,7 +273,13 @@ func (a *app) syncEnter() {
 	*s = syncState{sel: -1, buckets: map[string][]string{}, bLoad: map[string]bool{}, bErr: map[string]string{}, pvGen: s.pvGen + 1, gen: s.gen + 1}
 	s.jobs = a.svc.SyncJobs()
 	if len(s.jobs) > 0 {
-		a.syncSelect(0)
+		s.sel = 0
+		s.f = formFromJob(s.jobs[0])
+	}
+	// Create fresh signals on enter (no writes to existing signals -> zero OwnedWrites).
+	s.initSigs()
+	if s.sel >= 0 {
+		a.syncEnsureBuckets(s.f.acct)
 	}
 }
 
@@ -222,6 +291,10 @@ func (a *app) syncClearPreview() {
 	}
 	s.pvGen++
 	s.pv, s.pvBusy, s.pvErr, s.shown, s.shownPV = nil, false, "", nil, nil
+	if s.shownSig != nil {
+		s.shownSig.Set(nil)
+	}
+	s.bump()
 }
 
 func (a *app) syncSelect(i int) {
@@ -234,6 +307,9 @@ func (a *app) syncSelect(i int) {
 	s.saving = false
 	s.f = formFromJob(s.jobs[i])
 	a.syncClearPreview()
+	s.syncSigs()
+	a.syncEnsureBuckets(s.f.acct)
+	s.bump()
 }
 
 func (a *app) syncNew() {
@@ -244,6 +320,19 @@ func (a *app) syncNew() {
 	s.f = newSyncForm(a.accountID, a.scope.Bucket)
 	s.base = jobSig(s.draftJob())
 	a.syncClearPreview()
+	s.syncSigs()
+	a.syncEnsureBuckets(s.f.acct)
+	s.bump()
+}
+
+// syncOnFormEdit clears any stale preview after a form field changes.
+func (a *app) syncOnFormEdit() {
+	s := &a.tl.sync
+	if s.pv != nil && s.pvSig != jobSig(s.draftJob()) {
+		a.syncClearPreview()
+		return
+	}
+	s.bump()
 }
 
 // syncEnsureBuckets loads the bucket names of the form's account once.
@@ -271,6 +360,7 @@ func (a *app) syncEnsureBuckets(acct string) {
 			if err != nil {
 				// Not remembered as "no buckets": the form says why and Retry asks again.
 				s.bErr[acct] = humanError(err)
+				s.bump()
 				return
 			}
 			names := []string{}
@@ -278,6 +368,7 @@ func (a *app) syncEnsureBuckets(acct string) {
 				names = append(names, b.Name)
 			}
 			s.buckets[acct] = names
+			s.bump()
 		}
 	})
 }
@@ -290,6 +381,7 @@ func (a *app) syncSave(then ...func()) {
 	job := s.draftJob()
 	gen, form := s.gen, s.f
 	s.saving, s.err = true, ""
+	s.bump()
 	a.bg(func() func() {
 		saved, err := a.svc.SaveSyncJob(job)
 		return func() {
@@ -300,6 +392,7 @@ func (a *app) syncSave(then ...func()) {
 			if err != nil {
 				if current {
 					s.err = humanError(err)
+					s.bump()
 				} else {
 					a.toast(humanError(err))
 				}
@@ -318,13 +411,17 @@ func (a *app) syncSave(then ...func()) {
 			}
 			a.toast(locales.SyncSaved())
 			if !current {
+				s.bump()
 				return
 			}
 			s.hasDraft = false
 			if s.f != form {
+				s.bump()
 				return // later edits still belong to this saved job
 			}
 			s.f = formFromJob(saved)
+			s.syncSigs()
+			s.bump()
 			for _, f := range then {
 				if f != nil {
 					f()
@@ -342,6 +439,8 @@ func (a *app) syncAskDelete() {
 			a.syncClearPreview()
 			if len(s.jobs) > 0 {
 				a.syncSelect(0)
+			} else {
+				s.bump()
 			}
 		}
 		return
@@ -363,11 +462,13 @@ func (a *app) syncAskDelete() {
 						// list of jobs is brought up to date, not what is on screen.
 						if err == nil {
 							s.jobs = a.svc.SyncJobs()
+							s.bump()
 						}
 						return
 					}
 					if err != nil {
 						s.err = humanError(err)
+						s.bump()
 						return
 					}
 					s.jobs = a.svc.SyncJobs()
@@ -375,11 +476,14 @@ func (a *app) syncAskDelete() {
 					a.syncClearPreview()
 					if len(s.jobs) > 0 {
 						a.syncSelect(0)
+					} else {
+						s.bump()
 					}
 				}
 			})
 		},
 	}
+	a.setConfirmOpen(true)
 }
 
 func (a *app) syncChoose() {
@@ -388,7 +492,14 @@ func (a *app) syncChoose() {
 		if len(ds) == 0 {
 			return
 		}
-		a.post(func() { a.tl.sync.f.dir = ds[0] })
+		a.post(func() {
+			s := &a.tl.sync
+			s.f.dir = ds[0]
+			if s.dirSig != nil {
+				s.dirSig.Set(ds[0])
+			}
+			a.syncOnFormEdit()
+		})
 	}()
 }
 
@@ -401,11 +512,13 @@ func (a *app) syncPreview() {
 	a.syncClearPreview()
 	if job.LocalDir == "" || job.Remote.Bucket == "" {
 		s.pvErr = locales.SyncChooseFirst()
+		s.bump()
 		return
 	}
 	gen, sig := s.pvGen, jobSig(job)
 	ctx, cancel := a.timeout(10 * time.Minute)
 	s.pvCancel, s.pvBusy = cancel, true
+	s.bump()
 	a.bg(func() func() {
 		defer cancel()
 		pv, err := a.svc.PreviewSync(ctx, job)
@@ -416,9 +529,15 @@ func (a *app) syncPreview() {
 			s.pvBusy = false
 			if err != nil {
 				s.pvErr = humanError(err)
+				s.bump()
 				return
 			}
 			s.pv, s.pvSig, s.filter = &pv, sig, 0
+			if s.filterSig != nil {
+				s.filterSig.Set(0)
+			}
+			s.rebuildShown()
+			s.bump()
 		}
 	})
 }
@@ -445,6 +564,9 @@ func (s *syncState) rebuildShown() {
 		}
 	}
 	s.shownPV, s.shownF = s.pv, s.filter
+	if s.shownSig != nil {
+		s.shownSig.Set(s.shown)
+	}
 }
 
 // trashName is where local deletes of a sync go.
@@ -490,6 +612,7 @@ func (a *app) syncAskRun() {
 		action: locales.SyncRun(), danger: true, dangerRows: []string{rowDeletes},
 		run: func() { a.runSync(pv) },
 	}
+	a.setConfirmOpen(true)
 }
 
 // runSync starts the plan pv.
@@ -501,7 +624,8 @@ func (a *app) runSync(pv core.SyncPreview) {
 				a.toast(locales.SyncStartFailed(humanError(err)))
 				return
 			}
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.syncClearPreview()
 			a.toast(locales.SyncStarted())
 			// The finish is told like any queued action's: a toast (a system
@@ -514,303 +638,397 @@ func (a *app) runSync(pv core.SyncPreview) {
 
 // ---- view -------------------------------------------------------------------------------------
 
-func (a *app) syncView(c *ui.Context) {
+func (a *app) syncView() {
 	s := &a.tl.sync
-	// A preview of a job that has been edited since is stale.
-	if s.pv != nil || s.pvBusy {
-		cur := jobSig(s.draftJob())
-		if s.pvSig != cur && s.pv != nil {
-			a.syncClearPreview()
-		}
-	}
-	if s.pv != nil && (s.shownPV != s.pv || s.shownF != s.filter) {
-		s.rebuildShown()
-	}
-	if s.hasDraft || s.sel >= 0 {
-		a.syncEnsureBuckets(s.f.acct)
-	}
-	if len(s.jobs) == 0 && !s.hasDraft {
+	s.initSigs()
+	emptyMemo := ui.NewMemo(func() bool {
+		s.track()
+		return len(s.jobs) == 0 && !s.hasDraft
+	})
+	ui.Show(emptyMemo, func() {
 		// No list and no editor: one empty state over the whole body.
-		emptyAction(c, "refresh-ccw", locales.SyncEmpty(), locales.SyncEmptySub(), locales.SyncNewJob(), func() { a.syncGuard(a.syncNew) })
-		return
-	}
-	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-		a.syncList(c)
-		a.syncEditor(c)
+		emptyAction("refresh-ccw", locales.SyncEmpty(), locales.SyncEmptySub(), locales.SyncNewJob(), func() { a.syncGuard(a.syncNew) })
+	}, func() {
+		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+			a.syncList()
+			a.syncEditor()
+		})
 	})
 }
 
-func (a *app) syncList(c *ui.Context) {
+func (a *app) syncList() {
 	s := &a.tl.sync
-	toolPane(c, "sync-pane", 300, func() {
-		paneBar(c, "sync-bar", func() {
-			if paneCreate(c, locales.SyncNew(), locales.SyncNewTip()).Clicked() {
+	toolPane("sync-pane", 300, func() {
+		paneBar("sync-bar", func() {
+			paneCreate(locales.SyncNew(), locales.SyncNewTip()).OnClick(func() {
 				a.syncGuard(a.syncNew)
-			}
-			ui.Spacer(c)
-			if paneIcon(c, "trash-2", locales.CommonDelete(), locales.SyncDeleteJobTip(), s.sel < 0 && !s.hasDraft).Clicked() {
-				a.syncAskDelete()
-			}
-		})
-		toolListScroll(c, func() {
-			for i := range s.jobs {
-				j := s.jobs[i]
-				if i == s.sel {
-					j = s.draftJob() // the list follows the edits
-					j.Name = cmp.Or(j.Name, s.jobs[i].Name)
-				}
-				a.syncRow(c, "job:"+strconv.Itoa(i), i == s.sel, j, func() {
-					if i != s.sel {
-						a.syncGuard(func() { a.syncSelect(i) })
-					}
+			})
+			ui.Spacer()
+			paneIcon("trash-2", locales.CommonDelete(), locales.SyncDeleteJobTip(), false).
+				Disabled(func() bool { s.track(); return s.sel < 0 && !s.hasDraft }).
+				OnClick(func() {
+					a.syncAskDelete()
 				})
-			}
-			if s.hasDraft {
-				j := s.draftJob()
-				a.syncRow(c, "job:new", true, j, func() {})
-			}
+		})
+		toolListScroll(func() {
+			ui.Dynamic(func() {
+				s.track()
+				for i := range s.jobs {
+					idx := i
+					j := s.jobs[idx]
+					if idx == s.sel {
+						j = s.draftJob() // the list follows the edits
+						j.Name = cmp.Or(j.Name, s.jobs[idx].Name)
+					}
+					a.syncRow("job:"+strconv.Itoa(idx), idx == s.sel, j, func() {
+						if idx != s.sel {
+							a.syncGuard(func() { a.syncSelect(idx) })
+						}
+					})
+				}
+				if s.hasDraft {
+					j := s.draftJob()
+					a.syncRow("job:new", true, j, func() {})
+				}
+			})
 		})
 	})
 }
 
-func (a *app) syncRow(c *ui.Context, key string, on bool, j core.SyncJob, click func()) {
-	k := tk(c)
-	row := toolListRow(c, key, on)
+func (a *app) syncRow(key string, on bool, j core.SyncJob, click func()) {
+	row := toolListRow(key, on)
 	row.Children(func() {
 		icon := "arrow-up"
 		if j.Direction == "download" {
 			icon = "arrow-down"
 		}
-		ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(k.TextMuted).Shrink(0)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			name := j.Name
 			if name == "" {
 				name = locales.SyncNewJob()
 			}
-			ui.Text(c, name).FontSize(sizeBody).FontWeight(500).TextColor(k.Text).SingleLine()
+			ui.Text(name).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))
 			line := filepath.Base(j.LocalDir) + " ↔ " + remoteText(j.Remote)
 			if j.LocalDir == "" {
 				line = remoteText(j.Remote)
 			}
-			tipIfCut(ui.Text(c, line).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine(), line)
+			tipIfCut(ui.Text(line).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)), line)
 		})
 	})
-	if row.Clicked() {
+	row.OnClick(func() {
 		click()
-	}
+	})
 }
 
-func (a *app) syncEditor(c *ui.Context) {
+func (a *app) syncEditor() {
 	s := &a.tl.sync
-	ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
-		if s.sel < 0 && !s.hasDraft {
-			emptyBlock(c, "refresh-ccw", locales.SyncNoneSelected(), "", 0)
-			return
-		}
-		paneScroll(c, func() {
-			ui.Column(c).MaxWidth(880).Padding(20, 24, 24, 24).Gap(16).Children(func() {
-				a.syncFields(c)
-				a.syncActions(c)
-				a.syncPreviewPane(c)
+	noSel := ui.NewMemo(func() bool {
+		s.track()
+		return s.sel < 0 && !s.hasDraft
+	})
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+		ui.Show(noSel, func() {
+			emptyBlock("refresh-ccw", locales.SyncNoneSelected(), "", 0)
+		}, func() {
+			paneScroll(func() {
+				ui.Column().Style(style.MaxWidth(880), style.Padding(20, 24, 24, 24), style.Gap(16)).Children(func() {
+					a.syncFields()
+					a.syncActions()
+					a.syncPreviewPane()
+				})
 			})
 		})
 	})
 }
 
-func (a *app) syncFields(c *ui.Context) {
-	k := tk(c)
+func (a *app) syncFields() {
 	s := &a.tl.sync
-	f := &s.f
-	ui.Row(c).Gap(12).Children(func() {
-		cell(c, "sn", func() {
-			formField(c, locales.CommonName(), "", func() {
-				inputBox(c, &f.name, locales.SyncJobName(), locales.SyncNamePh(), inputOpts{})
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		cell("sn", func() {
+			formField(locales.CommonName(), "", func() {
+				inputBox(s.nameSig, locales.SyncJobName(), locales.SyncNamePh(), inputOpts{}).OnChange(func() {
+					s.f.name = s.nameSig.Peek()
+					a.syncOnFormEdit()
+				})
 			})
 		})
-		ui.Box(c.Key("sd")).Shrink(0).Children(func() {
-			formFieldHelp(c, locales.SyncDirection(), locales.SyncDirectionHelp(), "", func() {
-				segmented(c, &f.up, locales.SyncDirection(), locales.SyncUpload(), locales.SyncDownload())
+		ui.Box().Key("sd").Style(style.NoShrink(true)).Children(func() {
+			formFieldHelp(locales.SyncDirection(), locales.SyncDirectionHelp(), "", func() {
+				segmented(s.upSig, locales.SyncDirection(), locales.SyncUpload(), locales.SyncDownload()).OnChange(func() {
+					s.f.up = s.upSig.Peek()
+					a.syncOnFormEdit()
+				})
 			})
 		})
 	})
-	formField(c, locales.SyncLocalFolder(), "", func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).MinWidth(0).Children(func() {
-				inputBox(c, &f.dir, locales.SyncLocalFolder(), locales.SyncFolderPath(), inputOpts{mono: true})
+	formField(locales.SyncLocalFolder(), "", func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
+				inputBox(s.dirSig, locales.SyncLocalFolder(), locales.SyncFolderPath(), inputOpts{mono: true}).OnChange(func() {
+					s.f.dir = s.dirSig.Peek()
+					a.syncOnFormEdit()
+				})
 			})
-			if secondaryButton(c, locales.CommonChoose(), false).Clicked() {
+			secondaryButton(locales.CommonChoose(), false).OnClick(func() {
 				a.syncChoose()
-			}
-		})
-	})
-	ui.Row(c).Gap(12).Children(func() {
-		cell(c, "sa", func() {
-			formField(c, locales.CommonAccount(), "", func() {
-				var opts []choice
-				for _, ac := range a.accounts {
-					opts = append(opts, choice{ac.ID, ac.Name})
-				}
-				if selectBox(c, locales.SyncAccountLabel(), &f.acct, opts, 0) {
-					f.bucket = ""
-				}
 			})
 		})
-		cell(c, "sb", func() {
-			bucketErr := ""
-			if e := s.bErr[f.acct]; e != "" && len(s.buckets[f.acct]) == 0 {
-				bucketErr = locales.SyncBucketsFailed(e)
-			}
-			formField(c, locales.CommonBucket(), bucketErr, func() {
-				names := s.buckets[f.acct]
-				if len(names) == 0 {
-					inputBox(c, &f.bucket, locales.SyncBucketLabel(), locales.SyncBucketName(), inputOpts{mono: true})
-					if s.bErr[f.acct] != "" && ghostButton(c, icons.Get("rotate-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Clicked() {
-						delete(s.bErr, f.acct)
+	})
+	ui.Row().Style(style.Gap(12)).Children(func() {
+		cell("sa", func() {
+			formField(locales.CommonAccount(), "", func() {
+				ui.Dynamic(func() {
+					accts := a.accountsSig.Get()
+					var opts []choice
+					for _, ac := range accts {
+						opts = append(opts, choice{ac.ID, ac.Name})
 					}
+					selectBox(locales.SyncAccountLabel(), s.acctSig, opts, 0).OnChange(func() {
+						acct := s.acctSig.Peek()
+						s.f.acct = acct
+						s.f.bucket = ""
+						s.bucketSig.Set("")
+						a.syncEnsureBuckets(acct)
+						a.syncOnFormEdit()
+					})
+				})
+			})
+		})
+		cell("sb", func() {
+			bucketErr := func() string {
+				s.track()
+				acct := s.f.acct
+				if e := s.bErr[acct]; e != "" && len(s.buckets[acct]) == 0 {
+					return locales.SyncBucketsFailed(e)
+				}
+				return ""
+			}
+			type bucketKey struct {
+				acct   string
+				count  int
+				hasErr bool
+			}
+			formField(locales.CommonBucket(), bucketErr, func() {
+				ui.DynamicOn(func() bucketKey {
+					s.track()
+					acct := s.f.acct
+					return bucketKey{
+						acct:   acct,
+						count:  len(s.buckets[acct]),
+						hasErr: s.bErr[acct] != "",
+					}
+				}, func(bk bucketKey) {
+					names := s.buckets[bk.acct]
+					if len(names) == 0 {
+						inputBox(s.bucketSig, locales.SyncBucketLabel(), locales.SyncBucketName(), inputOpts{mono: true}).OnChange(func() {
+							s.f.bucket = s.bucketSig.Peek()
+							a.syncOnFormEdit()
+						})
+						if bk.hasErr {
+							ghostButton(icons.Get("rotate-cw"), locales.CommonRetry(), locales.CommonRetry(), false).OnClick(func() {
+								delete(s.bErr, bk.acct)
+								a.syncEnsureBuckets(bk.acct)
+								s.bump()
+							})
+						}
+						return
+					}
+					selectBox(locales.SyncBucketLabel(), s.bucketSig, plainChoices(names, s.f.bucket), 0).OnChange(func() {
+						s.f.bucket = s.bucketSig.Peek()
+						a.syncOnFormEdit()
+					})
+				})
+			})
+		})
+		cell("sp", func() {
+			formField(locales.CommonPrefix(), "", func() {
+				inputBox(s.prefixSig, locales.SyncPrefixLabel(), locales.SyncPrefixPh(), inputOpts{mono: true}).OnChange(func() {
+					s.f.prefix = s.prefixSig.Peek()
+					a.syncOnFormEdit()
+				})
+			})
+		})
+	})
+	ui.Row().Style(style.Gap(12), style.Align(style.Start)).Children(func() {
+		cell("sm", func() {
+			ui.Column().Style(style.Gap(6)).Children(func() {
+				formFieldHelp(locales.SyncMode(), locales.SyncModeHelp(trashName()), "", func() {
+					selectBox(locales.SyncModeLabel(), s.modeSig, syncModeChoices(), 0).OnChange(func() {
+						s.f.mode = s.modeSig.Peek()
+						a.syncOnFormEdit()
+					})
+				})
+				ui.Show(func() bool { return s.modeSig.Get() == "mirror" }, func() {
+					ui.Row().Style(style.Gap(6), style.Align(style.Start)).Children(func() {
+						ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(14), style.TextColor(style.Palette.Danger), style.NoShrink(true), style.Margin(1, 0, 1, 0))
+						ui.Text(locales.SyncMirrorWarning()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
+					})
+				})
+			})
+		})
+		cell("sc", func() {
+			formFieldHelp(locales.SyncCompare(), locales.SyncCompareHelp(), "", func() {
+				selectBox(locales.SyncCompareLabel(), s.compareSig, syncCompareChoices(), 0).OnChange(func() {
+					s.f.compare = s.compareSig.Peek()
+					a.syncOnFormEdit()
+				})
+			})
+		})
+	})
+	formFieldHelp(locales.SyncExcludes(), locales.SyncExcludesHelp(), "", func() {
+		textAreaBox(s.excludesSig, locales.SyncExcludes(), locales.SyncExcludesPh(), 72, inputOpts{mono: true}).OnChange(func() {
+			s.f.excludes = s.excludesSig.Peek()
+			a.syncOnFormEdit()
+		})
+	})
+}
+
+func (a *app) syncActions() {
+	s := &a.tl.sync
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		secondaryButton(locales.CommonSave(), false).
+			Disabled(func() bool { s.track(); return s.saving || !s.dirty() }).
+			OnClick(func() { a.syncSave() })
+		secondaryButton(locales.SyncPreview(), false).
+			Disabled(func() bool { s.track(); return s.pvBusy }).
+			OnClick(func() { a.syncPreview() })
+		helpIcon(locales.SyncPreviewHelp())
+		ui.Show(func() bool { s.track(); return s.pvBusy }, func() {
+			ui.Spinner().Style(style.Width(14), style.Height(14))
+			mutedText(locales.SyncComparing())
+		})
+		ui.Show(func() bool { s.track(); return s.err != "" }, func() {
+			ui.Row().Style(style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Dynamic(func() {
+					s.track()
+					resultLine("circle-alert", style.Palette.Danger, s.err)
+				})
+			})
+		})
+		ui.Spacer()
+		primaryButton(locales.SyncRun(), false).
+			Disabled(func() bool { s.track(); return s.pv == nil || s.pvBusy }).
+			OnClick(func() { a.syncAskRun() })
+	})
+}
+
+func (a *app) syncPreviewPane() {
+	s := &a.tl.sync
+	ui.Show(func() bool { s.track(); return s.pvErr != "" }, func() {
+		ui.Dynamic(func() {
+			s.track()
+			resultLine("circle-alert", style.Palette.Danger, s.pvErr)
+		})
+	})
+	hasPV := ui.NewMemo(func() bool {
+		s.track()
+		return s.pv != nil
+	})
+	ui.Show(hasPV, func() {
+		hairline()
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Dynamic(func() {
+				s.track()
+				pv := s.pv
+				if pv == nil {
 					return
 				}
-				selectBox(c, locales.SyncBucketLabel(), &f.bucket, plainChoices(names, f.bucket), 0)
-			})
-		})
-		cell(c, "sp", func() {
-			formField(c, locales.CommonPrefix(), "", func() {
-				inputBox(c, &f.prefix, locales.SyncPrefixLabel(), locales.SyncPrefixPh(), inputOpts{mono: true})
-			})
-		})
-	})
-	ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
-		cell(c, "sm", func() {
-			ui.Column(c).Gap(6).Children(func() {
-				formFieldHelp(c, locales.SyncMode(), locales.SyncModeHelp(trashName()), "", func() {
-					selectBox(c, locales.SyncModeLabel(), &f.mode, syncModeChoices(), 0)
-				})
-				if f.mode == "mirror" {
-					ui.Row(c).Gap(6).AlignItems(ui.Start).Children(func() {
-						ui.Icon(c, icons.Get("circle-alert")).FontSize(14).TextColor(k.Danger).Shrink(0).MarginY(1)
-						ui.Text(c, locales.SyncMirrorWarning()).FontSize(sizeSecondary).TextColor(k.Danger)
-					})
+				chip("arrow-up", locales.SyncUploads(pv.Uploads), style.Palette.Text, false)
+				chip("arrow-down", locales.SyncDownloads(pv.Downloads), style.Palette.Text, false)
+				if pv.Deletes > 0 {
+					chip("trash-2", locales.SyncDeletes(pv.Deletes), style.Palette.Danger, true)
+				} else {
+					chip("trash-2", locales.SyncDeletes(0), style.Palette.TextMuted, false)
+				}
+				chip("minus", locales.SyncSkipped(pv.Skips), style.Palette.TextMuted, false)
+				if pv.Bytes > 0 {
+					ui.Text(humanBytes(pv.Bytes)).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.NoShrink(true))
 				}
 			})
-		})
-		cell(c, "sc", func() {
-			formFieldHelp(c, locales.SyncCompare(), locales.SyncCompareHelp(), "", func() {
-				selectBox(c, locales.SyncCompareLabel(), &f.compare, syncCompareChoices(), 0)
+			ui.Spacer()
+			segmented(s.filterSig, locales.SyncFilter(), locales.SyncFilterAll(), locales.SyncFilterChanges(), locales.SyncFilterDeletes(), locales.SyncFilterSkipped()).OnChange(func() {
+				s.filter = s.filterSig.Peek()
+				s.rebuildShown()
+				s.bump()
 			})
 		})
-	})
-	formFieldHelp(c, locales.SyncExcludes(), locales.SyncExcludesHelp(), "", func() {
-		textAreaBox(c, &f.excludes, locales.SyncExcludes(), locales.SyncExcludesPh(), 72, inputOpts{mono: true})
-	})
-}
-
-func (a *app) syncActions(c *ui.Context) {
-	k := tk(c)
-	s := &a.tl.sync
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if secondaryButton(c, locales.CommonSave(), s.saving || !s.dirty()).Clicked() {
-			a.syncSave()
-		}
-		if secondaryButton(c, locales.SyncPreview(), s.pvBusy).Clicked() {
-			a.syncPreview()
-		}
-		helpIcon(c, locales.SyncPreviewHelp())
-		if s.pvBusy {
-			ui.Spinner(c).Size(14, 14)
-			mutedText(c, locales.SyncComparing())
-		}
-		if s.err != "" {
-			ui.Row(c).Shrink(1).MinWidth(0).Children(func() { resultLine(c, "circle-alert", k.Danger, s.err) })
-		}
-		ui.Spacer(c)
-		if primaryButton(c, locales.SyncRun(), s.pv == nil || s.pvBusy).Clicked() {
-			a.syncAskRun()
-		}
-	})
-}
-
-func (a *app) syncPreviewPane(c *ui.Context) {
-	k := tk(c)
-	s := &a.tl.sync
-	if s.pvErr != "" {
-		resultLine(c, "circle-alert", k.Danger, s.pvErr)
-	}
-	pv := s.pv
-	if pv == nil {
-		return
-	}
-	hairline(c)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		chip(c, "arrow-up", locales.SyncUploads(pv.Uploads), k.Text, false)
-		chip(c, "arrow-down", locales.SyncDownloads(pv.Downloads), k.Text, false)
-		if pv.Deletes > 0 {
-			chip(c, "trash-2", locales.SyncDeletes(pv.Deletes), k.Danger, true)
-		} else {
-			chip(c, "trash-2", locales.SyncDeletes(0), k.TextMuted, false)
-		}
-		chip(c, "minus", locales.SyncSkipped(pv.Skips), k.TextMuted, false)
-		if pv.Bytes > 0 {
-			ui.Text(c, humanBytes(pv.Bytes)).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(0)
-		}
-		ui.Spacer(c)
-		segmented(c, &s.filter, locales.SyncFilter(), locales.SyncFilterAll(), locales.SyncFilterChanges(), locales.SyncFilterDeletes(), locales.SyncFilterSkipped())
-	})
-	switch {
-	case len(pv.Actions) == 0:
-		emptyBlock(c, "circle-check", locales.SyncNothing(), "", 120)
-	case len(s.shown) == 0:
-		emptyBlock(c, "list-filter", locales.SyncNoActionsFilter(), "", 120)
-	default:
-		shown := s.shown
-		s.list.Key = func(i int) any { return i }
-		toolTable(c, &s.list, syncColumns(), len(shown), func(row, col int) {
-			act := &shown[row]
-			switch col {
-			case 0:
-				icon, col := "minus", k.TextSubtle
-				switch act.Op {
-				case "upload":
-					icon, col = "arrow-up", k.TextMuted
-				case "download":
-					icon, col = "arrow-down", k.TextMuted
-				case "delete":
-					icon, col = "trash-2", k.Danger
-				}
-				ui.Icon(c, icons.Get(icon)).FontSize(14).TextColor(col)
-			case 1:
-				mono(tipIfCut(ui.Text(c, act.Path).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart().Grow(1).MinWidth(0), act.Path))
-			case 2:
-				secondaryCell(c, syncReason(act.Reason), true, ui.Start)
-			case 3:
-				secondaryCell(c, humanBytes(act.Size), act.Size > 0, ui.End)
+		ui.DynamicOn(func() int {
+			s.track()
+			if s.pv == nil || len(s.pv.Actions) == 0 {
+				return 0
 			}
-		}).Height(300).Label(locales.SyncActionsLabel())
-	}
+			if len(s.shown) == 0 {
+				return 1
+			}
+			return 2
+		}, func(kind int) {
+			switch kind {
+			case 0:
+				emptyBlock("circle-check", locales.SyncNothing(), "", 120)
+			case 1:
+				emptyBlock("list-filter", locales.SyncNoActionsFilter(), "", 120)
+			default:
+				ui.Column().Style(style.Height(300), style.NoShrink(true)).Children(func() {
+					toolTable(s.shownSig, func(act core.SyncAction) string { return act.Op + ":" + act.Path }, syncColumns(), func(act core.SyncAction, col int) {
+						switch col {
+						case 0:
+							icon, colTok := "minus", ldTextSubtle
+							switch act.Op {
+							case "upload":
+								icon, colTok = "arrow-up", style.Palette.TextMuted
+							case "download":
+								icon, colTok = "arrow-down", style.Palette.TextMuted
+							case "delete":
+								icon, colTok = "trash-2", style.Palette.Danger
+							}
+							ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(colTok))
+						case 1:
+							mono(tipIfCut(ui.Text(act.Path).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)).TruncateStart(), act.Path))
+						case 2:
+							secondaryCell(syncReason(act.Reason), true, style.Start)
+						case 3:
+							secondaryCell(humanBytes(act.Size), act.Size > 0, style.End)
+						}
+					}).Label(locales.SyncActionsLabel())
+				})
+			}
+		})
+	})
 }
 
 // syncDiscardDialog asks what to do with unsaved edits before the editor
 // moves to another job, a new draft, or out of the tool.
-func (a *app) syncDiscardDialog(c *ui.Context) {
+func (a *app) syncDiscardDialog() {
 	s := &a.tl.sync
-	if !s.dsc.open {
-		return
-	}
-	dialog(c, &s.dsc.open, locales.SyncDiscardTitle(s.dsc.name), nil, func() {
-		buttonRow(c, func() {
-			if secondaryButton(c, locales.CommonCancel(), false).Clicked() {
-				s.dsc.open, s.dsc.then = false, nil
-			}
-			if ghostDanger(c, locales.SyncDiscard(), locales.SyncDiscardTip(), false).Clicked() {
-				then := s.dsc.then
-				s.dsc.open, s.dsc.then = false, nil
-				if then != nil {
-					then()
-				}
-			}
-			if primaryButton(c, locales.CommonSave(), s.saving).Clicked() {
-				then := s.dsc.then
-				s.dsc.open, s.dsc.then = false, nil
-				a.syncSave(then)
-			}
+	dialog(a.syncDiscOpenSig, func() string {
+		a.dlgRev.Get()
+		a.langRev.Get()
+		return locales.SyncDiscardTitle(s.dsc.name)
+	}, nil, func() {
+		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			buttonRow(func() {
+				secondaryButton(locales.CommonCancel(), false).OnClick(func() {
+					s.dsc.open, s.dsc.then = false, nil
+					a.notifyDlg()
+				})
+				ghostDanger(locales.SyncDiscard(), locales.SyncDiscardTip(), false).OnClick(func() {
+					then := s.dsc.then
+					s.dsc.open, s.dsc.then = false, nil
+					a.notifyDlg()
+					if then != nil {
+						then()
+					}
+				})
+				primaryButton(locales.CommonSave(), false).
+					Disabled(func() bool { s.track(); return s.saving }).
+					OnClick(func() {
+						then := s.dsc.then
+						s.dsc.open, s.dsc.then = false, nil
+						a.notifyDlg()
+						a.syncSave(then)
+					})
+			})
 		})
 	})
 }

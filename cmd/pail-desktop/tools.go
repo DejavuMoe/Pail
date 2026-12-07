@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -29,7 +30,8 @@ func toolText(id string) (title, line string) {
 
 // toolState is the state of the tool views; each part lives in its own file.
 type toolState struct {
-	active  string // the tool whose state is loaded
+	active  string             // the tool whose state is loaded
+	syncSig *ui.Signal[uint64] // bumped when toolSync transitions active tool state
 	rules   rulesState
 	mime    mimeState
 	mp      mpState
@@ -40,7 +42,8 @@ type toolState struct {
 }
 
 // toolSync loads the state of the tool that just opened and releases the one
-// that closed. It runs every frame from the sidebar and the tool view.
+// that closed. It runs from tool and navigation handlers before the reactive
+// views observe the change.
 func (a *app) toolSync() {
 	if a.tl.active == a.tool {
 		return
@@ -63,68 +66,84 @@ func (a *app) toolSync() {
 	case "sync":
 		a.syncEnter()
 	}
+	bumpRev(a.tl.syncSig)
 }
 
 // toolHeader is the left end of the top bar while a tool is open: a back
 // affordance, the tool's icon and its title.
-func (a *app) toolHeader(c *ui.Context) {
-	k := tk(c)
-	a.toolSync()
-	title, _ := toolText(a.tool)
-	cmd := a.cmd("tool." + a.tool)
-	back := locales.ToolsBackToBrowser()
-	if a.scope.Bucket != "" {
-		back = locales.ToolsBackTo(a.bucketLabel(a.scope.Bucket))
-	}
-	if ghostButton(c, icons.Get("arrow-left"), locales.CommonBack(), back, false).Clicked() {
-		if a.tool == "sync" {
-			a.syncGuard(a.closeTool)
-		} else {
-			a.closeTool()
+func (a *app) toolHeader() {
+	ui.Dynamic(func() {
+		tool := a.toolSig.Get()
+		scope := a.scopeSig.Get()
+		a.langRev.Get()
+		title, _ := toolText(tool)
+		cmd := a.cmd("tool." + tool)
+		back := locales.ToolsBackToBrowser()
+		if scope.Bucket != "" {
+			back = locales.ToolsBackTo(a.bucketLabel(scope.Bucket))
 		}
-	}
-	vline(c, 16).Margin(0, 4)
-	// The tool's name reads as the current place, as the last breadcrumb of
-	// the path bar does: 13px / 600 beside the 13px Back button and the
-	// toolbar's 14px icons, not a 15px heading.
-	ui.Row(c).Gap(6).Padding(0, 4).AlignItems(ui.Center).MinWidth(0).Children(func() {
-		if cmd != nil {
-			ui.Icon(c, icons.Get(cmd.Icon)).FontSize(14).TextColor(k.TextMuted)
-		}
-		ui.Text(c, title).FontSize(sizeBody).FontWeight(600).TextColor(k.Text).SingleLine().Shrink(1).MinWidth(0)
+		ghostButton(icons.Get("arrow-left"), locales.CommonBack(), back, false).OnClick(func() {
+			if a.tool == "sync" {
+				a.syncGuard(a.closeTool)
+			} else {
+				a.closeTool()
+			}
+		})
+		vline(16).Style(s.Margin(0, 4))
+		// The tool's name reads as the current place, as the last breadcrumb of
+		// the path bar does: 13px / 600 beside the 13px Back button and the
+		// toolbar's 14px icons, not a 15px heading.
+		ui.Row().Style(s.Gap(6), s.Padding(0, 4), s.Align(s.Center), s.MinWidth(0)).Children(func() {
+			if cmd != nil {
+				ui.Icon(icons.Get(cmd.Icon)).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+			}
+			ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+		})
 	})
 }
 
 // toolView replaces the browser in the main area, below the top bar.
-func (a *app) toolView(c *ui.Context) {
-	a.toolSync()
-	switch a.tool {
-	case "settings":
-		a.settingsView(c)
-	case "rules":
-		a.rulesView(c)
-	case "mime":
-		a.mimeView(c)
-	case "multipart":
-		a.mpView(c)
-	case "cloudfront":
-		a.cfView(c)
-	case "sync":
-		a.syncView(c)
-	default:
-		title, line := toolText(a.tool)
-		emptyBlock(c, "info", title, line, 0)
+func (a *app) toolView() {
+	type toolKey struct {
+		tool string
+		lang uint64
+		sync uint64
 	}
-	a.toolDialogs(c)
+	ui.DynamicOn(func() toolKey {
+		var sync uint64
+		if a.tl.syncSig != nil {
+			sync = a.tl.syncSig.Get()
+		}
+		return toolKey{tool: a.toolSig.Get(), lang: a.langRev.Get(), sync: sync}
+	}, func(key toolKey) {
+		switch key.tool {
+		case "settings":
+			a.settingsView()
+		case "rules":
+			a.rulesView()
+		case "mime":
+			a.mimeView()
+		case "multipart":
+			a.mpView()
+		case "cloudfront":
+			a.cfView()
+		case "sync":
+			a.syncView()
+		default:
+			title, line := toolText(key.tool)
+			emptyBlock("info", title, line, 0)
+		}
+		a.toolDialogs()
+	})
 }
 
 // toolDialogs draws the dialogs that belong to the open tool.
-func (a *app) toolDialogs(c *ui.Context) {
+func (a *app) toolDialogs() {
 	switch a.tool {
 	case "rules":
-		a.secretsDialog(c)
+		a.secretsDialog()
 	case "cloudfront":
-		a.invalidateDialog(c)
+		a.invalidateDialog()
 	}
 }
 
