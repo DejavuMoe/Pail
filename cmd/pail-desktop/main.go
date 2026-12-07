@@ -166,23 +166,15 @@ func main() {
 				})
 				return
 			}
-			fn()
-			a.uiTurn()
+			a.batched(func() {
+				fn()
+				a.uiTurn()
+			})
 		}
 		a.onWindow = runOnWindow
 		redraw := func() { runOnWindow(func() {}) }
 		w := &appWindow{a: a, quit: mygo.App.Quit, redraw: redraw}
 		a.pick = pickPaths(cur.Load)
-		quiet := func() {
-			if cur.Load() != nil {
-				if c := a.uiCtxAtomic.Load(); c != nil {
-					c.Post(a.uiTurn)
-					return
-				}
-			}
-			mygo.RunOnMain(a.uiTurn)
-		}
-		a.quietWake.Store(&quiet)
 		w.make = func() winHandle {
 			// The window is made hidden and shows once its first frame is
 			// drawn (mygo draws it while hidden): it opens with its content
@@ -202,10 +194,9 @@ func main() {
 				win.SetProgressBar(a.progressShown)
 			}
 			// Background work queues closures; Window.Update runs the drain
-			// on the UI thread. Work queued before the window existed goes now.
-			wake := func() { win.Update(a.uiTurn) }
-			a.wake.Store(&wake)
-			wake()
+			// on the UI thread without waiting for it. Work queued before the
+			// window existed, or while it was in the tray, goes now.
+			a.setWake(func() { win.Update(a.uiTurn) })
 			win.OnClose(func(*mygo.CloseEvent) { w.closing() })
 			win.OnClosed(func() {
 				cur.CompareAndSwap(win, nil)
@@ -215,23 +206,16 @@ func main() {
 		}
 		// In the tray, without a window, the drain still runs on the main
 		// thread as work is queued: the follow-ups of transfers, the tray's
-		// status and the notifications go on. One wake-up at a time is
-		// pending; it asks for no frame, there being none to draw.
-		var trayWake atomic.Bool
+		// status and the notifications go on. The queue sends one wake-up
+		// at a time; it asks for no frame, there being none to draw, and
+		// never waits for the main thread (RunOnMain blocks its caller, so
+		// it runs on a goroutine of its own). Its writes are batched as a
+		// window's turn's are.
 		w.gone = func() {
 			a.progressSet = func(mygo.ProgressBar) {}
-			wake := func() {
-				if trayWake.CompareAndSwap(false, true) {
-					go mygo.RunOnMain(func() {
-						trayWake.Store(false)
-						a.uiTurn()
-					})
-				}
-			}
-			a.wake.Store(&wake)
-			if len(a.pending) > 0 {
-				wake()
-			}
+			a.setWake(func() {
+				go mygo.RunOnMain(func() { a.batched(a.uiTurn) })
+			})
 		}
 		installMenu(a, runtime.GOOS, mygo.App.SetMenu, redraw)
 		tray := installTray(a, w.open, w.visible, redraw, a.tray.on)

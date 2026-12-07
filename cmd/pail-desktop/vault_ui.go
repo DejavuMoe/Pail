@@ -63,12 +63,13 @@ func (d *pwDialog) set(next pwDialog) {
 
 // vaultUI is the vault part of the app state.
 type vaultUI struct {
-	backend     string          // cached Service.SecretBackend
-	state       core.VaultState // cached Service.VaultState
-	at          time.Time       // when the cache was read
-	polling     bool            // a pollVault is in flight
-	readGen     int             // moves when refreshVault reads: an older poll answer is stale
-	keyringDown bool            // a secret operation reported ErrKeyringUnavailable
+	backend string          // cached Service.SecretBackend
+	state   core.VaultState // cached Service.VaultState
+	polling bool            // a pollVault is in flight
+	// readGen numbers the reads of the cache (refreshVault); applied is the
+	// newest one applied, so an answer that a newer read overtook is dropped.
+	readGen, applied int
+	keyringDown      bool // a secret operation reported ErrKeyringUnavailable
 	// tickStop ends the ticker of vaultPoll; nil while none runs. tickers
 	// counts the tickers started (tests).
 	tickStop context.CancelFunc
@@ -111,47 +112,49 @@ func (v *vaultUI) modal() bool {
 
 // ---- state --------------------------------------------------------------------------------
 
-// refreshVault reads the backend and the lock state again. Cheap: no keychain.
-func (a *app) refreshVault() {
+// refreshVault reads the backend and the lock state again, off the UI thread:
+// VaultState stats vault.json and takes the vault's lock, which a password
+// change holds across Argon2id and fsync. then (may be nil) runs on the UI
+// thread once the answer is in, with the cache at least as new as that read.
+// Of answers that cross, the newest read's wins.
+func (a *app) refreshVault(then func()) {
 	v := &a.vu
 	v.readGen++
-	v.backend = a.svc.SecretBackend()
-	v.state = a.svc.VaultState()
-	v.at = time.Now()
-	a.syncVaultTicker()
-	a.notifyTool()
-	a.notifyDlg()
+	gen := v.readGen
+	a.bg(func() func() {
+		backend, state := a.svc.SecretBackend(), a.svc.VaultState()
+		return func() {
+			if gen > v.applied {
+				v.applied = gen
+				changed := v.backend != backend || v.state != state
+				v.backend, v.state = backend, state
+				a.syncVaultTicker()
+				if changed {
+					a.notifyTool()
+					a.notifyDlg()
+				}
+			}
+			if then != nil {
+				then()
+			}
+		}
+	})
 }
 
-// pollVault is refreshVault off the UI thread, for the reads nobody waits for
-// (the once-a-second look at an idle auto-lock): VaultState stats vault.json
-// and takes the vault's lock, which a password change holds across Argon2id
-// and fsync. One call is in flight at a time, so a slow one is not stacked
-// on; an answer that a refreshVault (a click's own read) has overtaken is
-// dropped.
+// pollVault is refreshVault for the reads nobody waits for (the look now and
+// then at an idle auto-lock). One is in flight at a time, so a slow one is not
+// stacked on.
 func (a *app) pollVault() {
 	v := &a.vu
 	if v.polling {
 		return
 	}
-	v.polling, v.at = true, time.Now()
-	gen := v.readGen
-	a.bg(func() func() {
-		backend, state := a.svc.SecretBackend(), a.svc.VaultState()
-		return func() {
-			v.polling = false
-			if v.readGen != gen {
-				return
-			}
-			changed := v.backend != backend || v.state != state
-			v.backend, v.state, v.at = backend, state, time.Now()
-			a.syncVaultTicker()
-			if changed {
-				a.notifyTool()
-				a.notifyDlg()
-			}
-		}
-	})
+	// A tick posted before syncVaultTicker stopped the ticker finds nothing to poll.
+	if v.tickStop == nil {
+		return
+	}
+	v.polling = true
+	a.refreshVault(func() { v.polling = false })
 }
 
 func (a *app) vaultMode() bool   { return a.vu.backend == core.SecretBackendVault }
@@ -202,16 +205,17 @@ func (a *app) syncVaultTicker() {
 // vaultAtStart asks for the master password when the vault is the backend, is
 // locked and an account needs a secret from it.
 func (a *app) vaultAtStart() {
-	a.refreshVault()
-	if !a.vaultLocked() {
-		return
-	}
-	for _, ac := range a.accounts {
-		if ac.Credentials == core.CredStatic && !ac.SecretMissing {
-			a.askUnlock("start", nil)
+	a.refreshVault(func() {
+		if !a.vaultLocked() {
 			return
 		}
-	}
+		for _, ac := range a.accounts {
+			if ac.Credentials == core.CredStatic && !ac.SecretMissing {
+				a.askUnlockNow("start", nil)
+				return
+			}
+		}
+	})
 }
 
 func kindOf(err error) (core.ErrKind, bool) {
@@ -258,7 +262,11 @@ func (a *app) noteErr(err error, key string, retry func()) string {
 // askUnlock opens the unlock dialog. retry (may be nil) runs on the UI thread
 // after a successful unlock.
 func (a *app) askUnlock(key string, retry func()) {
-	a.refreshVault()
+	a.refreshVault(func() { a.askUnlockNow(key, retry) })
+}
+
+// askUnlockNow is askUnlock with the lock state just read.
+func (a *app) askUnlockNow(key string, retry func()) {
 	u := &a.vu
 	if !a.vaultLocked() { // a stale answer: the vault was opened meanwhile
 		if retry != nil && time.Since(u.lastAuto[key]) > 2*time.Second {
@@ -326,7 +334,7 @@ func (a *app) submitUnlock() {
 				return
 			}
 			a.vu.unlock.set(pwDialog{})
-			a.refreshVault()
+			a.refreshVault(nil)
 			a.toast(locales.VaultUnlocked())
 			a.runRetries()
 		}
@@ -350,7 +358,7 @@ func (a *app) lockVault() {
 	a.bg(func() func() {
 		a.svc.LockVault()
 		return func() {
-			a.refreshVault()
+			a.refreshVault(nil)
 			a.toast(locales.VaultLocked())
 		}
 	})
@@ -359,15 +367,14 @@ func (a *app) lockVault() {
 // ---- switching the backend --------------------------------------------------------------------
 
 func (a *app) askBackend(choice int) {
-	if choice == 1 {
-		a.refreshVault()
-		a.vu.create.set(pwDialog{open: true, existing: a.vu.state.Exists})
+	a.refreshVault(func() {
+		if choice == 1 {
+			a.vu.create.set(pwDialog{open: true, existing: a.vu.state.Exists})
+		} else {
+			a.vu.toKeychain.set(pwDialog{open: true, needPW: !a.vu.state.Unlocked})
+		}
 		a.notifyDlg()
-		return
-	}
-	a.refreshVault()
-	a.vu.toKeychain.set(pwDialog{open: true, needPW: !a.vu.state.Unlocked})
-	a.notifyDlg()
+	})
 }
 
 func pwProblem(pw string) string {
@@ -454,24 +461,25 @@ func (a *app) moveSecrets(d *pwDialog, backend string, ok func() string, moved f
 		defer cancel()
 		err := a.svc.SetSecretBackend(ctx, backend, pw)
 		return func() {
-			d.busy = false
 			a.noteKeyring(err)
-			a.refreshVault()
-			// A cleanup failure after the switch still leaves the new backend in use.
-			if err != nil && a.vaultMode() != (backend == core.SecretBackendVault) {
-				d.setErr(err)
+			a.refreshVault(func() {
+				d.busy = false
+				// A cleanup failure after the switch still leaves the new backend in use.
+				if err != nil && a.vaultMode() != (backend == core.SecretBackendVault) {
+					d.setErr(err)
+					a.notifyDlg()
+					return
+				}
+				d.set(pwDialog{})
+				moved(err == nil)
+				a.notifyTool()
 				a.notifyDlg()
-				return
-			}
-			d.set(pwDialog{})
-			moved(err == nil)
-			a.notifyTool()
-			a.notifyDlg()
-			if err != nil {
-				a.toast(humanError(err))
-				return
-			}
-			a.toast(ok())
+				if err != nil {
+					a.toast(humanError(err))
+					return
+				}
+				a.toast(ok())
+			})
 		}
 	})
 }
@@ -500,7 +508,7 @@ func (a *app) submitChange() {
 				return
 			}
 			a.vu.change.set(pwDialog{})
-			a.refreshVault()
+			a.refreshVault(nil)
 			a.toast(locales.VaultPasswordChanged())
 		}
 	})
@@ -509,12 +517,12 @@ func (a *app) submitChange() {
 func (a *app) setAutoLock(minutes int) {
 	a.vu.state.AutoLockMinutes = minutes
 	a.notifyTool()
-	a.applySetting("autolock", func(st *core.Settings) { st.VaultAutoLockMinutes = minutes }, a.refreshVault)
+	a.applySetting("autolock", func(st *core.Settings) { st.VaultAutoLockMinutes = minutes }, func() { a.refreshVault(nil) })
 }
 
 // openReset lists what a reset loses before asking for the word RESET.
 func (a *app) openReset() {
-	a.refreshVault()
+	a.refreshVault(nil)
 	r := resetState{open: true}
 	for _, ac := range a.accounts {
 		if ac.Credentials == core.CredStatic && !ac.SecretMissing {
@@ -546,7 +554,7 @@ func (a *app) submitReset() {
 			a.vu.reset.set(resetState{})
 			a.closeUnlock()
 			a.vu.lastReset = &res
-			a.refreshVault()
+			a.refreshVault(nil)
 			a.accounts = a.svc.Accounts()
 			a.notifyNav()
 			a.toast(locales.VaultResetDone())

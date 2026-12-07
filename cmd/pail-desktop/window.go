@@ -47,6 +47,8 @@ type appWindow struct {
 // restored if it was minimized.
 func (w *appWindow) open() {
 	if w.win == nil {
+		// A release that the trip to the tray set is not due any more.
+		w.a.mem.cancel()
 		w.inTray = false
 		w.made++
 		w.win = w.make()

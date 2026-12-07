@@ -327,3 +327,31 @@ func TestViewRemountsCleanlyOnSameApp(t *testing.T) {
 		t.Fatalf("after second unmount uiCtx=%v atomic=%v, want nil", a.uiCtx, a.uiCtxAtomic.Load())
 	}
 }
+
+// Opening the window from the tray before its release ran cancels that
+// release: what it would hand back is in use again. A quit stops every later one.
+func TestReopenCancelsTheTrayReleaseAndQuitStopsThem(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	a := h.a
+	m, ft, freed, _ := testPolicy(0)
+	a.mem = m
+	w, _, _, _ := windowFor(h)
+	w.open()
+	w.closing()
+	w.closed() // to the tray: a release is due
+	if len(ft.calls) != 1 {
+		t.Fatalf("going to the tray set %d releases, want 1", len(ft.calls))
+	}
+	w.open() // back before it ran
+	ft.calls[0].fn()
+	if *freed != 0 {
+		t.Fatal("a release ran after the window came back")
+	}
+	a.mem.stop()
+	a.mem.release()
+	a.mem.dropped(1 << 40)
+	if len(ft.calls) != 1 {
+		t.Fatalf("a stopped policy set %d more releases", len(ft.calls)-1)
+	}
+}

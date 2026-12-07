@@ -205,13 +205,18 @@ type appPlatform struct {
 	onWindow func(fn func())
 	// post runs fn on the UI thread (Window.Update in the real window, c.Post
 	// or a drained queue in tests).
-	post    func(fn func())
-	pending chan func()
-	wake    atomic.Pointer[func()]
-	// quietWake runs the drain without asking for a frame (main: uiCtx.Post
-	// while a window is mounted, RunOnMain in the tray).
+	post func(fn func())
+	// queue holds what post sends until the UI thread drains it (dispatch.go);
+	// wake asks for that drain with a frame: Window.Update with a window, the
+	// main thread in the tray, Context.Post in tests.
+	queue uiQueue
+	wake  atomic.Pointer[func()]
+	// quietWake drains without asking for a frame (Context.Post of the mounted
+	// view); without one a quiet post wakes as wake does.
 	quietWake atomic.Pointer[func()]
-	// postQuiet is post that asks for no frame (main: RunOnMain); nil means the
+	// turnBatch batches the reactive writes of a turn without a window.
+	turnBatch *ui.Store[struct{}]
+	// postQuiet is post that asks for no frame; nil means the
 	// same as post. listShowsProgress says the transfer list shows byte progress
 	// (set by the UI thread, read by the event callback).
 	postQuiet         func(fn func())
@@ -478,7 +483,6 @@ func newApp(svc *core.Service, opts options) *app {
 		syncDiscOpenSig: sigOf(false),
 
 		appPlatform: appPlatform{
-			pending:     make(chan func(), 4096),
 			pick:        func(bool) []string { return nil },
 			reveal:      func(string) {},
 			openPath:    func(string) error { return nil },
@@ -545,6 +549,7 @@ func newApp(svc *core.Service, opts options) *app {
 		},
 	}
 	a.ctx, a.stop = context.WithCancel(context.Background())
+	a.turnBatch = newTurnBatch()
 	a.mem = newMemPolicy()
 	a.initUpdates()
 	a.post = a.enqueue
@@ -575,6 +580,8 @@ func newApp(svc *core.Service, opts options) *app {
 func (a *app) close() {
 	a.unsub()
 	a.stop()
+	a.queue.close()
+	a.mem.stop()
 }
 
 // runInUI runs fn inside the window's reactive turn when a window is attached,
@@ -587,62 +594,30 @@ func (a *app) runInUI(fn func()) {
 	fn()
 }
 
-// enqueue is safe from any goroutine: it queues fn for the UI thread and
-// wakes the window (when there is one) so it drains the queue. Once the app is
-// stopped nothing drains the queue any more, so work that is still finishing
-// drops its result instead of blocking forever on a full queue.
-func (a *app) enqueue(fn func()) {
-	select {
-	case a.pending <- fn:
-	case <-a.ctx.Done():
-		return
-	}
-	if w := a.wake.Load(); w != nil {
-		(*w)()
-	}
-}
-
-// enqueueQuiet is enqueue for work whose result nothing on screen shows: it
-// still runs on the UI thread, in the same turn as everything else queued, but
-// asks for no frame when the window has a quiet wake-up.
-func (a *app) enqueueQuiet(fn func()) {
-	select {
-	case a.pending <- fn:
-	case <-a.ctx.Done():
-		return
-	}
-	if w := a.quietWake.Load(); w != nil {
-		(*w)()
-	} else if w := a.wake.Load(); w != nil {
-		(*w)()
-	}
-}
-
-// drain runs the callbacks that background work queued and synchronizes
-// derived state, taskbar progress, tray status, native menus, and output.
+// drain runs the callbacks that background work queued, those they queue
+// included, and synchronizes derived state, taskbar progress, tray status,
+// native menus, and output.
 func (a *app) drain() {
-	for {
-		select {
-		case fn := <-a.pending:
+	for fns := a.queue.take(); len(fns) > 0; fns = a.queue.take() {
+		for i, fn := range fns {
+			fns[i] = nil
 			fn()
-		default:
-			a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
-			a.autoTransfers()
-			a.transfersOpenSig.Set(a.transfersOpen)
-			if a.rowsDue() {
-				prevGen := a.rowsGen
-				a.rebuildRows()
-				if a.rowsGen != prevGen {
-					a.notifyListing()
-				}
-			}
-			a.syncProgress()
-			a.syncTray()
-			a.syncMenu()
-			a.flushOutput()
-			return
 		}
 	}
+	a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
+	a.autoTransfers()
+	a.transfersOpenSig.Set(a.transfersOpen)
+	if a.rowsDue() {
+		prevGen := a.rowsGen
+		a.rebuildRows()
+		if a.rowsGen != prevGen {
+			a.notifyListing()
+		}
+	}
+	a.syncProgress()
+	a.syncTray()
+	a.syncMenu()
+	a.flushOutput()
 }
 
 // ---- reactive notification & state-setter helpers --------------------------------------
