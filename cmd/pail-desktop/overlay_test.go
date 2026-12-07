@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,7 +18,7 @@ import (
 // comes from theme.go through tk.
 func TestNoColourLiteralsOutsideTheme(t *testing.T) {
 	t.Parallel()
-	lit := regexp.MustCompile(`\bui\.(RGB|RGBA|Hex|Oklch)\(|ui\.Color\{`)
+	lit := regexp.MustCompile(`\b(ui|s|style)\.(RGB|RGBA|Hex|Oklch|P3)\(|\b(ui|s|style)\.Color\{`)
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -65,13 +66,15 @@ func px(img *image.RGBA, x, y float32) color.Color { return img.At(int(x), int(y
 // fill, and what holds the edge up.
 func TestOverlayPanelEdges(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, theme := range []string{"light", "dark"} {
 		for _, kind := range []overlayKind{overlayDialog, overlayPopover, overlayTip} {
 			k := tokensFor(theme == "dark")
-			view := func(c *ui.Context) {
-				k := applyTheme(c, theme)
-				ui.Column(c).Fill().Background(k.Background).Children(func() {
-					overlayPanel(c, ui.Box(c).Absolute().Left(60).Top(60).Size(200, 100), kind)
+			view := func() {
+				themedTestRoot(theme, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+						overlayPanel(ui.Box().Style(s.Position(s.Absolute), s.Left(60), s.Top(60), s.Width(200), s.Height(100)), kind)
+					})
 				})
 			}
 			tt := ui.NewTester(view, 320, 240)
@@ -113,7 +116,7 @@ func TestOverlayPanelEdges(t *testing.T) {
 }
 
 // hasPixel reports whether any pixel of the rectangle is near want.
-func hasPixel(img *image.RGBA, x0, y0, x1, y1 float32, want ui.Color) bool {
+func hasPixel(img *image.RGBA, x0, y0, x1, y1 float32, want s.Color) bool {
 	for y := int(y0); y < int(y1); y++ {
 		for x := int(x0); x < int(x1); x++ {
 			if near(img.RGBAAt(x, y), want, 12) {
@@ -151,7 +154,7 @@ func TestPaletteHighlightIsOneLookAndCurrentChoiceIsChecked(t *testing.T) {
 			h.settle()
 			rows := []string{"Theme: System", "Theme: Light", "Theme: Dark"}
 			fill := func(label string) color.Color { return px(h.tt.Image(), palLeft, paletteRowAt(h, label)) }
-			expect := func(step string, want map[string]ui.Color) {
+			expect := func(step string, want map[string]s.Color) {
 				h.t.Helper()
 				h.tt.Frame()
 				for _, r := range rows {
@@ -161,12 +164,12 @@ func TestPaletteHighlightIsOneLookAndCurrentChoiceIsChecked(t *testing.T) {
 				}
 			}
 			// The keyboard's cursor starts on the first row.
-			expect("cursor on the first row", map[string]ui.Color{rows[0]: k.ActiveFill, rows[1]: k.Surface, rows[2]: k.Surface})
+			expect("cursor on the first row", map[string]s.Color{rows[0]: k.ActiveFill, rows[1]: k.Surface, rows[2]: k.Surface})
 
 			// The pointer takes the cursor when it moves onto a row: the same fill.
-			h.tt.Move(testW/2, paletteRowAt(h, rows[2]))
+			h.tt.MoveTo(ui.Point{X: testW / 2, Y: paletteRowAt(h, rows[2])})
 			h.settle()
-			expect("pointer over the third row", map[string]ui.Color{rows[0]: k.Surface, rows[1]: k.Surface, rows[2]: k.ActiveFill})
+			expect("pointer over the third row", map[string]s.Color{rows[0]: k.Surface, rows[1]: k.Surface, rows[2]: k.ActiveFill})
 			if h.a.pal.cur != 2 {
 				t.Errorf("the pointer left the cursor on row %d, want 2", h.a.pal.cur)
 			}
@@ -175,7 +178,7 @@ func TestPaletteHighlightIsOneLookAndCurrentChoiceIsChecked(t *testing.T) {
 			h.tt.Key(0, ui.KeyUp)
 			h.settle()
 			h.tt.Frame()
-			expect("keyboard Up with the pointer at rest", map[string]ui.Color{rows[0]: k.Surface, rows[1]: k.ActiveFill, rows[2]: k.Surface})
+			expect("keyboard Up with the pointer at rest", map[string]s.Color{rows[0]: k.Surface, rows[1]: k.ActiveFill, rows[2]: k.Surface})
 			if h.a.pal.cur != 1 {
 				t.Errorf("the cursor is on row %d after Up, want 1", h.a.pal.cur)
 			}
@@ -201,7 +204,7 @@ func TestPaletteDisabledRowTakesNoHover(t *testing.T) {
 	h.tt.Type("download")
 	h.settle()
 	y := paletteRowAt(h, "Download")
-	h.tt.Move(testW/2, y)
+	h.tt.MoveTo(ui.Point{X: testW / 2, Y: y})
 	h.settle()
 	h.tt.Frame()
 	k := tokensFor(false)
@@ -227,21 +230,23 @@ func TestPaletteGroupHeadingsAreSectionLabelsWhileBrowsing(t *testing.T) {
 // pointer or the arrows is highlighted, the current value checked.
 func TestSelectPopupUsesOverlayRows(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	for _, theme := range []string{"light", "dark"} {
 		t.Run(theme, func(t *testing.T) {
-			value := "b"
+			value := ui.NewSignal("b")
 			opts := []choice{{"a", "Alpha"}, {"b", "Beta"}, {"c", "Gamma"}}
-			view := func(c *ui.Context) {
-				k := applyTheme(c, theme)
-				ui.Column(c).Fill().Background(k.Background).Padding(40).Children(func() {
-					selectBox(c, "pick", &value, opts, 200)
+			view := func() {
+				themedTestRoot(theme, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background), s.Padding(40)).Children(func() {
+						selectBox("pick", value, opts, 200)
+					})
 				})
 			}
 			tt := ui.NewTester(view, 400, 300)
 			tt.Frame()
 			tt.Frame()
 			k := tokensFor(theme == "dark")
-			tt.ClickAt(100, 54) // the trigger
+			tt.ClickAt(ui.Point{X: 100, Y: 54}) // the trigger
 			tt.Frame()
 			tt.Frame()
 			tt.Advance(time.Second) // the popup has come in

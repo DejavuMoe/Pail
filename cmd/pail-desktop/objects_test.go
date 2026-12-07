@@ -49,7 +49,7 @@ func TestDropHintShowsOnlyInShortPlainListings(t *testing.T) {
 func TestFolderRowsDashTheirEmptyCells(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	h.a.inspectorOpen = false
+	h.a.setInspectorOpen(false)
 	h.settle()
 	folders := 0
 	for _, e := range h.a.rows {
@@ -73,11 +73,15 @@ func TestFolderRowsDashTheirEmptyCells(t *testing.T) {
 func TestSizeSumNamesWhatItCounts(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.tt.ClickWith(ui.Cmd, "manifest.json")
+	if err := h.clickWith(ui.Cmd, "manifest.json"); err != nil {
+		t.Fatal(err)
+	}
 	h.settle()
 	h.mustHave(locales.InspectorTotalSize())
 	h.mustNotHave(locales.InspectorObjectsSize())
-	h.tt.ClickWith(ui.Cmd, "assets")
+	if err := h.clickWith(ui.Cmd, "assets"); err != nil {
+		t.Fatal(err)
+	}
 	h.settle()
 	h.mustHave(locales.InspectorObjectsSize())
 	h.mustNotHave(locales.InspectorTotalSize())

@@ -69,10 +69,13 @@ func TestNativeMenuBarOnlyOnMacOS(t *testing.T) {
 func TestThemeIsSyncedWithTheSystem(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "dark") // --theme dark
+	if h.a.themeSynced != "dark" {
+		t.Fatalf("startup themeSynced = %q, want dark", h.a.themeSynced)
+	}
 	got := h.recordTheme()
-	h.a.themeSynced = "" // main syncs before the window exists; the first frame may too
-	h.tt.Frame()
-	h.tt.Frame()
+	h.a.themeSynced = "" // re-sync and verify idempotency
+	h.a.syncTheme()
+	h.a.syncTheme()
 	if len(*got) != 1 || (*got)[0] != mygo.ThemeDark {
 		t.Fatalf("startup sync = %v, want one call with dark", *got)
 	}
@@ -303,16 +306,16 @@ func TestPaletteChoiceOpensItsValues(t *testing.T) {
 	// Backspace that empties the box stays; the next one goes back.
 	h.tt.Type("d")
 	h.settle()
-	h.tt.KeyDown(ui.KeyBackspace)
+	h.tt.KeyPress(0, ui.KeyBackspace)
 	h.settle()
-	h.tt.KeyUp(ui.KeyBackspace)
+	h.tt.KeyRelease(0, ui.KeyBackspace)
 	h.settle()
 	if h.a.pal.scope != "theme" || h.a.pal.query != "" {
 		t.Fatalf("Backspace on \"d\": scope %q query %q", h.a.pal.scope, h.a.pal.query)
 	}
-	h.tt.KeyDown(ui.KeyBackspace)
+	h.tt.KeyPress(0, ui.KeyBackspace)
 	h.settle()
-	h.tt.KeyUp(ui.KeyBackspace)
+	h.tt.KeyRelease(0, ui.KeyBackspace)
 	h.settle()
 	if h.a.pal.scope != "" {
 		t.Fatalf("Backspace left the scope %q", h.a.pal.scope)
@@ -397,7 +400,7 @@ func TestPaletteDisabledCommandsAreDimmedAndDoNotRun(t *testing.T) {
 	}
 	// The first row of the list: the palette is 96px from the top, its search
 	// row is 48px and the list pads 4px; rows are listRowH (28px).
-	h.tt.ClickAt(testW/2, 96+paletteHeaderH+1+4+listRowH/2)
+	h.tt.ClickAt(ui.Point{X: testW / 2, Y: 96 + paletteHeaderH + 1 + 4 + listRowH/2})
 	h.settle()
 	if !h.a.pal.open {
 		t.Fatal("clicking a disabled command ran it")
@@ -426,14 +429,14 @@ func TestPaletteDisabledCommandsAreDimmedAndDoNotRun(t *testing.T) {
 func TestPaletteDoesNotOpenBehindADialogAndShowsVaultCommandsWhenApplicable(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	h.a.newFolder = true
+	h.a.setNewFolderOpen(true)
 	h.settle()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
 	if h.a.pal.open {
 		t.Fatal("the palette opened over a dialog")
 	}
-	h.a.newFolder = false
+	h.a.setNewFolderOpen(false)
 	h.settle()
 
 	h.toVault()
@@ -510,7 +513,7 @@ func TestSettingsAboutSection(t *testing.T) {
 	h.mustHave("About", "Version", version, "Author", "Dejavu Moe", "Repository", "github.com/DejavuMoe/Pail", "License", "MIT License")
 	urls := make(chan string, 2)
 	h.a.openURL = func(u string) error { urls <- u; return nil }
-	h.tt.Scroll(700, 300, 0, 3000) // the About section is the last one
+	h.tt.Scroll(ui.Point{X: 700, Y: 300}, 0, 3000) // the About section is the last one
 	h.settle()
 	for _, link := range []struct{ label, url string }{
 		{"Dejavu Moe", "https://dejavu.moe"},
@@ -620,15 +623,15 @@ func TestCredentialStorageOnlyOpensTheDialogWhenAsked(t *testing.T) {
 	}
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
-	h.tt.Move(cx, cy)
+	h.tt.MoveTo(ui.Point{X: cx, Y: cy})
 	noDialog("hovering the segment")
-	h.tt.Press(cx, cy)
-	h.tt.Move(cx, cy+300)
-	h.tt.Release(cx, cy+300)
+	h.tt.Press(ui.Point{X: cx, Y: cy}, 0)
+	h.tt.MoveTo(ui.Point{X: cx, Y: cy + 300})
+	h.tt.Release(ui.Point{X: cx, Y: cy + 300})
 	noDialog("pressing the segment and releasing elsewhere")
-	h.tt.Press(cx, cy+300)
-	h.tt.Move(cx, cy)
-	h.tt.Release(cx, cy)
+	h.tt.Press(ui.Point{X: cx, Y: cy + 300}, 0)
+	h.tt.MoveTo(ui.Point{X: cx, Y: cy})
+	h.tt.Release(ui.Point{X: cx, Y: cy})
 	noDialog("pressing elsewhere and releasing on the segment")
 	h.mustClick("System keychain")
 	noDialog("clicking the segment already in effect")

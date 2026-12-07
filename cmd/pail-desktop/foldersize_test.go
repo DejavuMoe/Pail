@@ -317,13 +317,15 @@ func TestToastsBecomeNotificationsWhileTheWindowIsHidden(t *testing.T) {
 	h.a.tray.visible = func() bool { return shown }
 	h.a.tray.notify = func(msg string) { sent = append(sent, msg) }
 	h.a.toast("Uploaded 3 files")
-	if len(sent) != 1 || len(h.a.toasts) != 0 {
-		t.Fatalf("hidden: sent %q toasts %d", sent, len(h.a.toasts))
+	h.tt.Frame()
+	if len(sent) != 1 || h.tt.HasText("Uploaded 3 files") {
+		t.Fatalf("hidden: sent %q texts %q", sent, h.tt.Texts())
 	}
 	shown = true
 	h.a.toast("Key copied")
-	if len(sent) != 1 || len(h.a.toasts) != 1 {
-		t.Fatalf("shown: sent %q toasts %d", sent, len(h.a.toasts))
+	h.tt.Frame()
+	if len(sent) != 1 || !h.tt.HasText("Key copied") {
+		t.Fatalf("shown: sent %q texts %q", sent, h.tt.Texts())
 	}
 }
 

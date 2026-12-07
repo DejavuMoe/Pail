@@ -456,14 +456,14 @@ func (h *harness) drag(from, to string) {
 	}
 	x0, y0 := at(a)
 	x1, y1 := at(b)
-	h.tt.Move(x0, y0)
-	h.tt.Press(x0, y0)
+	h.tt.MoveTo(ui.Point{X: x0, Y: y0})
+	h.tt.Press(ui.Point{X: x0, Y: y0}, 0)
 	for i := 1; i <= 6; i++ {
 		f := float32(i) / 6
-		h.tt.Move(x0+(x1-x0)*f, y0+(y1-y0)*f)
+		h.tt.MoveTo(ui.Point{X: x0 + (x1-x0)*f, Y: y0 + (y1-y0)*f})
 		h.tt.Frame()
 	}
-	h.tt.Release(x1, y1)
+	h.tt.Release(ui.Point{X: x1, Y: y1})
 	h.settle()
 }
 
@@ -537,7 +537,7 @@ func TestRenameObjectInline(t *testing.T) {
 	if !h.hasObject(bkt, "READ-ME.txt") || h.hasObject(bkt, "README.txt") {
 		t.Fatal("the server was not renamed")
 	}
-	if !h.a.sel.Has("READ-ME.txt") {
+	if !h.a.selSet.Has("READ-ME.txt") {
 		t.Error("the renamed row is not selected")
 	}
 	if h.a.mg.ren.key != "" {
@@ -583,7 +583,7 @@ func TestRenameFolderMovesEverythingBelow(t *testing.T) {
 	if h.hasObject(bkt, "reports/customers-export.csv") {
 		t.Error("old keys are still there")
 	}
-	if !h.a.sel.Has("reports-2026/") {
+	if !h.a.selSet.Has("reports-2026/") {
 		t.Error("the renamed folder is not selected")
 	}
 }
@@ -607,7 +607,7 @@ func TestPermissionsTabFollowsTheBucket(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.mustClick("README.txt")
-	h.a.inspTab = 3
+	h.a.setInspTab(3)
 	h.waitFor("acl of acme-assets", func() bool { return h.a.mg.acl.state == loadReady })
 	if h.a.mg.acl.canned != "private" {
 		t.Fatalf("acme-assets README.txt is %q", h.a.mg.acl.canned)
@@ -623,11 +623,12 @@ func TestVersionsTabFollowsANewVersion(t *testing.T) {
 	h := newRawHarness(t, "light", true)
 	h.openVersioned()
 	h.mustClick("notes.txt")
-	h.a.inspTab = 4
+	h.a.setInspTab(4)
 	h.waitFor("versions", func() bool { return h.a.mg.vers.state == loadReady })
 	n := len(h.a.mg.vers.rows)
 	h.env.Srv.PutObject(demoVersioned, "notes.txt", []byte("v-next"), "text/plain", nil)
 	h.a.headKey = "" // what a save of the headers does
+	h.a.ensureHead()
 	h.waitFor("one more version", func() bool { return h.a.mg.vers.state == loadReady && len(h.a.mg.vers.rows) == n+1 })
 }
 
@@ -639,6 +640,7 @@ func TestShowDeletedEndsWithTheAccount(t *testing.T) {
 	h.a.openBucket("acme-analytics")
 	h.settle()
 	h.a.mg.del = deletedMode{on: true, bucket: "acme-analytics", keys: map[string]bool{}}
+	h.a.notifyListing()
 	h.a.selectAccount("")
 	h.a.selectAccount(id)
 	h.waitFor("first bucket", func() bool { return h.a.scope.Bucket == "acme-analytics" })

@@ -49,6 +49,7 @@ func (h *harness) setView(ts []Task, gs []core.GroupProgress) {
 	h.a.reindexTasks()
 	h.a.tv.groups = gs
 	h.a.rebuildTransfers()
+	h.a.notifyTasks()
 }
 
 // ---- the derived view ----------------------------------------------------------------------------
@@ -82,7 +83,7 @@ func TestGroupRowListsRunningAndPausedFilesOnly(t *testing.T) {
 	if v.up != 149 || v.down != 0 {
 		t.Fatalf("up %d down %d: queued and running files, not the paused one", v.up, v.down)
 	}
-	h.a.transfersOpen = true
+	h.a.setTransfersOpen(true)
 	h.tt.Frame()
 	h.mustHave("Upload photos", "→ s3://acme-assets/", "0 / 150 files", "Cancel this batch", "Pause this batch", "141 more queued", "Compressing…", "Active 150")
 	h.mustNotHave("Upload photos/img100.jpg", "Scan 1 item for upload")
@@ -128,7 +129,7 @@ func TestSingleFileGroupAndScanningGroup(t *testing.T) {
 	if len(v.active) != 1 || v.active[0].kind != trGroup || v.n[0] != 1 {
 		t.Fatalf("scanning: %+v", v)
 	}
-	h.a.transfersOpen = true
+	h.a.setTransfersOpen(true)
 	h.tt.Frame()
 	h.mustHave("Upload 3 items", "0 / 0+ files", "Scanning…")
 	h.mustNotHave("Scan 3 items for upload")
@@ -308,7 +309,9 @@ func TestSyncRunFinishIsToldAndRecorded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.a.toasts = nil
+	if h.a.uiCtx != nil {
+		h.a.uiCtx.CloseToast("")
+	}
 	ops := len(h.a.ops)
 	h.a.runSync(pv)
 	h.waitFor("a sync toast", func() bool { return h.tt.HasText("Synced 1 file") })
@@ -342,7 +345,8 @@ func TestPausedGroupCountsItsPausedFiles(t *testing.T) {
 	if v.n[0] != 72 || !v.paused {
 		t.Fatalf("active count %d, paused %v", v.n[0], v.paused)
 	}
-	h.a.transfersOpen, h.a.transTab = true, 0
+	h.a.setTransfersOpen(true)
+	h.a.setTransTab(0)
 	h.tt.Frame()
 	if !h.tt.HasText(locales.TransfersGroupPaused("72")) {
 		t.Fatal("the line counting the paused files is not shown")

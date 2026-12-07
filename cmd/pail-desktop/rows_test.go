@@ -21,14 +21,16 @@ func FuzzObjectListing(f *testing.F) {
 		if len(names)+len(query) > 1024 {
 			return
 		}
+		ui.TakeTurn(t)
 		a := &app{sort: ui.SortOrder{Column: "name"}}
+		a.selSet = ui.NewSet[string]()
 		for i, name := range strings.Split(names, "\n") {
 			a.raw = append(a.raw, Entry{Key: fmt.Sprint(i), Name: name, Size: int64(i % 3), Folder: (mask>>uint(i%8))&1 != 0})
 			if i%2 == 0 {
-				a.sel.Add(fmt.Sprint(i))
+				a.selSet.Add(fmt.Sprint(i))
 			}
 		}
-		a.sel.Add("stale key")
+		a.selSet.Add("stale key")
 		for step, q := range []string{"", query, "", query, "", query, ""} {
 			switch step {
 			case 3:
@@ -78,7 +80,7 @@ func FuzzObjectListing(f *testing.F) {
 				if index, ok := a.byKey[e.Key]; !ok || index != i {
 					t.Fatalf("step %d: row %d for key %q, want %d", step, index, e.Key, i)
 				}
-				if a.sel.Has(e.Key) {
+				if a.selSet.PeekHas(e.Key) {
 					selected = append(selected, e.Key)
 				}
 			}
