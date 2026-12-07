@@ -366,20 +366,20 @@ func TestUpdateCancelledAttemptEndsOnlyItself(t *testing.T) {
 	h.waitFor("installed", func() bool { return u.now().phase == updReady })
 }
 
-// #14: the settings saved just before the app closes are written: drainSettings
+// #14: the settings saved just before the app closes are written: flushWrites
 // waits for the last of the saves that were asked for, which follow one another.
 func TestSettingsSavesDrainOnQuit(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.setLogToFile(true)
 	h.a.setKeepRecentOps(true)
-	if !h.a.drainSettings(5 * time.Second) {
-		t.Fatal("the saves did not finish in time")
+	if err := h.a.flushWrites(5 * time.Second); err != nil {
+		t.Fatalf("the saves did not finish: %v", err)
 	}
 	st := h.env.Svc.Settings()
 	if !st.LogToFile || !st.KeepRecentOps {
 		t.Fatalf("a save asked for before quitting was not written: %+v", st)
 	}
-	if !h.a.drainSettings(time.Millisecond) {
-		t.Error("nothing is pending, yet drain says it waited out")
+	if err := h.a.flushWrites(time.Millisecond); err != nil {
+		t.Errorf("nothing is pending, yet the drain says %v", err)
 	}
 }

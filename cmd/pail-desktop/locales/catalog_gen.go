@@ -15598,6 +15598,30 @@ func (msgs Messages) VersionsDownloadThis() string {
 	return Catalog.Format(msgs.locale, "versionsDownloadThis", nil)
 }
 
+// VersionsErrCap says "the versions list is too long to read: it was stopped after the first {n, plural, one {# page} other {# pages}}"
+// in the language the app shows.
+func VersionsErrCap(n int) string {
+	return i18n.Say(func(l string) string { return In(l).VersionsErrCap(n) })
+}
+
+// VersionsErrCap says "the versions list is too long to read: it was stopped after the first {n, plural, one {# page} other {# pages}}"
+// in the language of msgs.
+func (msgs Messages) VersionsErrCap(n int) string {
+	return Catalog.Format(msgs.locale, "versionsErrCap", map[string]any{"n": n})
+}
+
+// VersionsErrLoop says "the service repeated a page position of the versions list, so the list was stopped"
+// in the language the app shows.
+func VersionsErrLoop() string {
+	return i18n.Say(func(l string) string { return In(l).VersionsErrLoop() })
+}
+
+// VersionsErrLoop says "the service repeated a page position of the versions list, so the list was stopped"
+// in the language of msgs.
+func (msgs Messages) VersionsErrLoop() string {
+	return Catalog.Format(msgs.locale, "versionsErrLoop", nil)
+}
+
 // VersionsLatest says "Latest"
 // in the language the app shows.
 func VersionsLatest() string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -122,7 +123,7 @@ type langWriter struct {
 	pending string        // the choice still to write
 	dirty   bool          // pending was made after the write running now began
 	idle    chan struct{} // closed when the writer has nothing left; nil while none runs
-	err     error         // the last write that failed, for the shutdown's report
+	err     error         // how the last write failed (nil: it did not), for the shutdown's report
 }
 
 // saveLanguage writes the choice off the UI thread, one write at a time: a
@@ -144,9 +145,7 @@ func (a *app) saveLanguage(tag string) {
 		for {
 			err := save(tag)
 			w.mu.Lock()
-			if err != nil {
-				w.err = err
-			}
+			w.err = err // a later choice written makes good an earlier failure
 			next, more := w.pending, w.dirty
 			w.dirty = false
 			if !more {
@@ -169,8 +168,10 @@ func (a *app) saveLanguage(tag string) {
 // flushWrites waits, at most d, for the language and settings writes the user
 // made to reach the disk: a quit must not drop a choice it accepted. It runs
 // as the app shuts down, when the UI thread turns no more, so it waits on the
-// writers themselves rather than on their follow-ups. It reports the last write
-// that failed, or that the writes did not finish in time.
+// writers themselves rather than on their follow-ups: each goes on to its next
+// write by itself. It reports every write that failed and was not made good
+// since, the language's and the settings', or that they did not finish in
+// time.
 func (a *app) flushWrites(d time.Duration) error {
 	deadline := time.NewTimer(d)
 	defer deadline.Stop()
@@ -192,8 +193,12 @@ func (a *app) flushWrites(d time.Duration) error {
 		}
 	}
 	a.langW.mu.Lock()
-	defer a.langW.mu.Unlock()
-	return a.langW.err
+	langErr := a.langW.err
+	a.langW.mu.Unlock()
+	if langErr != nil {
+		langErr = fmt.Errorf("saving the language: %w", langErr)
+	}
+	return errors.Join(langErr, a.writer().failure())
 }
 
 var errWritesUnfinished = errors.New("the settings were still being written")

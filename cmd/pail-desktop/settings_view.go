@@ -56,7 +56,7 @@ type settingsState struct {
 	keepOps              bool   // keep them when another account is chosen
 	http2, softRender    bool   // HTTP/2 with the services; drawing on the CPU
 	trayOn, quitIdle     bool
-	cmdLinked            bool // macOS: the pail command is linked to this app
+	cmdLinked            bool // macOS: the pail command is linked to this app (watchCommandLink)
 	themeIdx             int
 	updPolicy, updSource string
 	proxy                proxyForm          // the Network section (proxy_view.go)
@@ -196,10 +196,6 @@ func (a *app) loadSettingsForm() {
 	s.logOn = st.LogToFile
 	s.recentOps, s.keepOps = strconv.Itoa(st.RecentOps), st.KeepRecentOps
 	s.http2, s.softRender = !st.HTTP1Only, st.SoftwareRendering
-	if cmdLinkOffered() {
-		target, err := cmdLinkTarget()
-		s.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
-	}
 	s.themeIdx = max(0, slices.Index(themeModes, a.themeMode()))
 	s.trayOn, s.quitIdle = a.tray.on, a.tray.quitIdle
 	s.updPolicy, s.updSource = updatePolicyValue(st.Updates), updateSourceValue(st.Updates)
@@ -242,7 +238,7 @@ func (a *app) sfErr(key string) func() string {
 // applySetting saves one change: mutate edits a fresh copy of the saved
 // settings, so a setting this change does not touch is never overwritten by a
 // stale form. Changes are written one at a time, in the order they were made,
-// and the app waits for the last of them when it quits (drainSettings).
+// and the app waits for the last of them when it quits (flushWrites).
 // revert puts the control back when the save fails.
 func (a *app) applySetting(key string, mutate func(*core.Settings), revert func()) {
 	a.sf.update(func(s *settingsState) {
@@ -292,24 +288,6 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 			a.sf.update(func(s *settingsState) { s.markSaved(key) })
 		})
 	}()
-}
-
-// drainSettings waits, at most limit, for the settings saves that were asked
-// for to be written: each save waits for the one before it, so the last one
-// being done means all are. It is what the app does on the way out, so a switch
-// flipped just before closing is kept. It reports whether they all were, and
-// written: a write that failed is not reported as drained.
-func (a *app) drainSettings(limit time.Duration) bool {
-	if tail := a.settingsTail; tail != nil {
-		t := time.NewTimer(limit)
-		defer t.Stop()
-		select {
-		case <-tail:
-		case <-t.C:
-			return false
-		}
-	}
-	return a.writer().failure() == nil
 }
 
 // commitNumber checks and saves one number field. An invalid number is
@@ -736,6 +714,7 @@ func (a *app) appearanceSection() {
 			})
 			if cmdLinkOffered() {
 				a.settingsRowHelp(locales.SettingsCommand(), locales.SettingsCommandHelp(), "", func() {
+					a.watchCommandLink()
 					ui.Show(cmdSig, func() {
 						secondaryButton(locales.SettingsCommandInstalled(), true)
 					}, func() {
