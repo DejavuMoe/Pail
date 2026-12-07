@@ -72,6 +72,11 @@ func (a *app) addWatch(key string, w *watch) {
 	a.checkWatch(key)
 }
 
+// checkWatch finishes the watch of key once every task of it has finished. It
+// judges by the outcomes delivered to the UI (a.tasks), not by the service's
+// list: a Clear finished in the same batch as the finish has emptied that one
+// already, while applyInbox settles the watches before it drops what was
+// cleared.
 func (a *app) checkWatch(key string) {
 	w := a.watches[key]
 	if w == nil {
@@ -82,7 +87,7 @@ func (a *app) checkWatch(key string) {
 	if grouped && result.Pending > 0 {
 		return
 	}
-	for _, t := range a.svc.Tasks() {
+	for _, t := range a.tasks {
 		if t.GroupID == key || t.ID == key {
 			group = append(group, t)
 		}
@@ -222,35 +227,44 @@ func (a *app) revealPath(w *watch) {
 
 // ---- upload and download --------------------------------------------------------------
 
-// startUpload asks for files or a folder and uploads them to the current folder.
+// startUpload asks for files or a folder and uploads them to the folder that
+// was open when the picker opened: the user may browse elsewhere while it is
+// up, and the files still go where they were asked to go.
 func (a *app) startUpload(dir bool) {
 	if !a.browsing() {
 		return
 	}
+	loc := a.scope
 	go func() {
 		paths := a.pick(dir)
 		if len(paths) == 0 {
 			return
 		}
-		a.post(func() { a.uploadPaths(paths) })
+		a.post(func() { a.uploadTo(loc, paths) })
 	}()
 }
 
 // uploadPaths uploads local files and folders to the current folder; it is
-// the target of the dialog and of a drag-and-drop.
+// the target of a drag-and-drop.
 func (a *app) uploadPaths(paths []string) {
-	if !a.browsing() || len(paths) == 0 {
+	if !a.browsing() {
 		return
 	}
-	loc := a.scope
+	a.uploadTo(a.scope, paths)
+}
+
+// uploadTo uploads local files and folders to loc, a target fixed when the
+// user chose it.
+func (a *app) uploadTo(loc Scope, paths []string) {
+	if loc.Bucket == "" || len(paths) == 0 {
+		return
+	}
 	a.bg(func() func() {
 		gid, err := a.svc.Upload(core.UploadRequest{Dest: loc, Paths: paths, Conflict: a.svc.Settings().Conflict})
 		return func() {
 			if err != nil {
 				a.toast(locales.ActionsUploadStartFailed(a.noteErr(err, "upload", func() {
-					if loc == a.scope {
-						a.uploadPaths(paths)
-					}
+					a.uploadTo(loc, paths)
 				})))
 				return
 			}

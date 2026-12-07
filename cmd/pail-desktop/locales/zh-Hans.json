@@ -698,6 +698,7 @@
   "objectsEmptySub": "上传文件或新建文件夹",
   "objectsEmptyTitle": "此文件夹为空",
   "objectsListFailed": "无法列出 {bucket} 的内容：{detail}",
+  "objectsListStalled": "服务器重复发送了之前的分页标记，列表在此停止",
   "objectsLoading": "正在加载 {bucket}…",
   "objectsNoDeletedSub": "这里没有带删除标记的对象",
   "objectsNoDeletedTitle": "没有已删除的项",
