@@ -54,11 +54,11 @@ func TestVaultSwitchDialogValidationAndSuccess(t *testing.T) {
 
 	h.mustClick("Create vault")
 	h.mustHave("Use at least 8 characters", "Enter the password again")
-	h.a.vu.create.pw, h.a.vu.create.pw2 = "short", "short"
+	h.a.vu.create.st().Update(func(f *pwForm) { f.pw, f.pw2 = "short", "short" })
 	h.a.notifyDlg()
 	h.tt.Frame()
 	h.mustHave("Use at least 8 characters")
-	h.a.vu.create.pw, h.a.vu.create.pw2 = vaultPW, "something else"
+	h.a.vu.create.st().Update(func(f *pwForm) { f.pw, f.pw2 = vaultPW, "something else" })
 	h.a.notifyDlg()
 	h.tt.Frame()
 	h.mustHave("The passwords do not match")
@@ -67,7 +67,7 @@ func TestVaultSwitchDialogValidationAndSuccess(t *testing.T) {
 		t.Fatal("an invalid password switched the backend")
 	}
 
-	h.a.vu.create.pw2 = vaultPW
+	h.a.vu.create.st().Update(func(f *pwForm) { f.pw2 = vaultPW })
 	h.a.notifyDlg()
 	h.mustClick("Create vault")
 	h.waitFor("vault created", func() bool { return h.a.vaultMode() && !h.a.vu.create.open })
@@ -101,11 +101,11 @@ func TestVaultCreateEscapeAndCancelLeaveTheBackend(t *testing.T) {
 	h.openToolView("settings")
 	h.showSetting("Credential storage")
 	h.mustClick("Encrypted vault")
-	h.a.vu.create.pw = "typed but not saved"
+	h.a.vu.create.st().Update(func(f *pwForm) { f.pw = "typed but not saved" })
 	h.a.notifyDlg()
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.vu.create.open || h.a.vu.create.pw != "" {
+	if h.a.vu.create.open || h.a.vu.create.st().Peek().pw != "" {
 		t.Fatalf("Escape left the dialog: %+v", h.a.vu.create)
 	}
 	h.showSetting("Credential storage")
@@ -143,7 +143,7 @@ func TestVaultLockNowShowsTheIndicator(t *testing.T) {
 		t.Fatal("the lock indicator did not open the unlock dialog")
 	}
 	h.mustHave("Unlock vault", "Master password")
-	h.a.vu.unlock.pw = vaultPW
+	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.notifyDlg()
 	h.mustClick("Unlock")
 	h.waitFor("unlocked", func() bool { return h.vaultState().Unlocked && !h.a.vu.unlock.open })
@@ -175,7 +175,7 @@ func TestVaultOperationHittingLockOpensUnlockWrongPasswordThenRetries(t *testing
 	}
 
 	// A wrong password is explained inline; the dialog and its focus stay.
-	h.a.vu.unlock.pw = "not the password"
+	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = "not the password" })
 	h.a.notifyDlg()
 	h.mustClick("Unlock")
 	h.mustHave("Wrong master password. Try again.", "Unlock vault")
@@ -205,7 +205,7 @@ func TestVaultLockedListingRetriesAfterUnlock(t *testing.T) {
 	h.a.reload()
 	h.waitFor("unlock dialog", func() bool { return h.a.vu.unlock.open })
 	h.waitFor("list error", func() bool { return h.a.listErr != "" })
-	h.a.vu.unlock.pw = vaultPW
+	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.notifyDlg()
 	h.mustClick("Unlock")
 	h.waitFor("listing back", func() bool { return h.a.listErr == "" && !h.a.loading && h.has("manifest.json") })
@@ -226,7 +226,7 @@ func TestVaultStartLockedAsksBeforeAnythingFails(t *testing.T) {
 		t.Fatal("a locked vault with a static account did not ask at start")
 	}
 	h.mustHave("Unlock vault", "Vault locked")
-	h.a.vu.unlock.pw = vaultPW
+	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.notifyDlg()
 	h.mustClick("Unlock")
 	h.waitFor("buckets", func() bool { return len(h.a.buckets) == len(demoBuckets) && h.a.bucketsErr == "" })
@@ -261,7 +261,7 @@ func TestVaultChangeMasterPassword(t *testing.T) {
 	h.mustHave("Enter the current password", "Use at least 8 characters", "Enter the password again")
 
 	const next = "a brand new password"
-	h.a.vu.change.old, h.a.vu.change.pw, h.a.vu.change.pw2 = "wrong old one", next, next
+	h.a.vu.change.st().Update(func(f *pwForm) { f.old, f.pw, f.pw2 = "wrong old one", next, next })
 	h.a.notifyDlg()
 	h.mustClick("Change password")
 	h.mustHave("Wrong master password. Try again.")
@@ -269,8 +269,8 @@ func TestVaultChangeMasterPassword(t *testing.T) {
 		t.Fatal("a wrong current password closed the dialog")
 	}
 
-	h.a.vu.change.old = vaultPW
-	h.a.vu.change.err = ""
+	h.a.vu.change.st().Update(func(f *pwForm) { f.old = vaultPW })
+	h.a.vu.change.st().Update(func(f *pwForm) { f.err = "" })
 	h.a.notifyDlg()
 	h.mustClick("Change password")
 	h.waitFor("changed", func() bool { return !h.a.vu.change.open })
@@ -292,14 +292,14 @@ func TestVaultSwitchBackToKeychainLocked(t *testing.T) {
 	h.showSetting("Credential storage")
 	h.mustClick("System keychain")
 	h.mustHave("Use the system keychain?", "Master password", "Move to keychain", keychainName())
-	h.a.vu.toKeychain.pw = "nope nope nope"
+	h.a.vu.toKeychain.st().Update(func(f *pwForm) { f.pw = "nope nope nope" })
 	h.a.notifyDlg()
 	h.mustClick("Move to keychain")
 	h.mustHave("Wrong master password. Try again.")
 	if !h.a.vaultMode() {
 		t.Fatal("a wrong password moved the secrets")
 	}
-	h.a.vu.toKeychain.pw = vaultPW
+	h.a.vu.toKeychain.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.notifyDlg()
 	h.mustClick("Move to keychain")
 	h.waitFor("moved", func() bool { return !h.a.vaultMode() && !h.a.vu.toKeychain.open })
@@ -323,7 +323,7 @@ func TestVaultSwitchBackToKeychainUnlockedNeedsNoPassword(t *testing.T) {
 	h.showSetting("Credential storage")
 	h.mustClick("System keychain")
 	h.mustHave("Use the system keychain?", "Move to keychain")
-	if h.a.vu.toKeychain.needPW || h.tt.Focused("Master password") {
+	if h.a.vu.toKeychain.st().Peek().needPW || h.tt.Focused("Master password") {
 		t.Fatal("an unlocked vault must not ask for the password")
 	}
 	h.mustClick("Move to keychain")
@@ -342,7 +342,7 @@ func TestVaultResetNeedsTypingResetAndMarksAccounts(t *testing.T) {
 	h.mustHave("Reset vault?", "This deletes the vault and every secret stored in it.", demoAccountName, "signing-key", "Type RESET to confirm", "Cancel", "Reset vault")
 
 	for _, typed := range []string{"", "reset", "RESET "} {
-		h.a.vu.reset.typed = typed
+		h.a.vu.reset.st().Update(func(f *resetForm) { f.typed = typed })
 		h.a.notifyDlg()
 		h.tt.Frame()
 		h.mustClick("Reset vault") // the button, disabled
@@ -350,7 +350,7 @@ func TestVaultResetNeedsTypingResetAndMarksAccounts(t *testing.T) {
 			t.Fatalf("typing %q was enough to reset", typed)
 		}
 	}
-	h.a.vu.reset.typed = "RESET"
+	h.a.vu.reset.st().Update(func(f *resetForm) { f.typed = "RESET" })
 	h.a.notifyDlg()
 	h.mustClick("Reset vault")
 	h.waitFor("reset", func() bool { return !h.a.vu.reset.open && !h.a.vaultMode() })
@@ -370,7 +370,7 @@ func TestVaultResetNeedsTypingResetAndMarksAccounts(t *testing.T) {
 	h.a.saveAccount() // the dialog's Save (the Settings page behind has its own)
 	h.settle()
 	h.mustHave("Enter the secret access key")
-	h.a.af.secret = "demo-secret"
+	h.a.af.update(func(f *acctState) { f.secret = "demo-secret" })
 	h.a.notifyDlg()
 	h.tt.Frame()
 	h.a.saveAccount()
@@ -397,7 +397,7 @@ func TestVaultAutoLockSelectPersists(t *testing.T) {
 		t.Fatalf("vault state = %+v", st)
 	}
 	// Changing another setting keeps it: each change edits a fresh copy.
-	h.a.sf.upload = "9"
+	h.a.sf.update(func(f *settingsState) { f.upload = "9" })
 	h.a.commitNumber(numSettings[0])
 	h.settle()
 	if st := h.a.svc.Settings(); st.Limits.Upload != 9 || st.VaultAutoLockMinutes != 0 {
@@ -414,7 +414,7 @@ func TestKeyringUnavailableOffersTheVault(t *testing.T) {
 	h.mustHave("No system keychain is available on this computer. Use the encrypted vault to store your credentials.")
 	// The account dialog offers the way out when saving hits it.
 	h.a.openAccountForm(false)
-	h.a.af.saveErr, h.a.af.noKeychain = "No system keychain available", true
+	h.a.af.update(func(f *acctState) { f.saveErr, f.noKeychain = "No system keychain available", true })
 	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Set up encrypted vault…")
@@ -469,7 +469,7 @@ func vaultCases() []auditCase {
 		}},
 		{name: "vault-create-error", footer: []string{"Cancel", "Create vault"}, setup: func(h *harness) {
 			h.a.askBackend(1)
-			h.a.vu.create.pw, h.a.vu.create.pw2 = "short", "shorter"
+			h.a.vu.create.st().Update(func(f *pwForm) { f.pw, f.pw2 = "short", "shorter" })
 			h.a.notifyDlg()
 			h.settle()
 			h.mustClick("Create vault")
@@ -484,14 +484,14 @@ func vaultCases() []auditCase {
 			h.toVault()
 			h.lockNow()
 			h.a.askUnlock("test", nil)
-			h.a.vu.unlock.pw = "wrong guess"
+			h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = "wrong guess" })
 			h.a.notifyDlg()
 			h.settle()
 			h.mustClick("Unlock")
 		}},
 		{name: "vault-change", footer: []string{"Cancel", "Change password"}, setup: func(h *harness) {
 			h.toVault()
-			h.a.vu.change.set(pwDialog{open: true})
+			h.a.vu.change.show(pwForm{})
 			h.a.notifyDlg()
 			h.settle()
 		}},
@@ -510,7 +510,7 @@ func vaultCases() []auditCase {
 			}
 			h.toVault()
 			h.a.openReset()
-			h.a.vu.reset.typed = "RESE"
+			h.a.vu.reset.st().Update(func(f *resetForm) { f.typed = "RESE" })
 			h.a.notifyDlg()
 			h.settle()
 		}},
