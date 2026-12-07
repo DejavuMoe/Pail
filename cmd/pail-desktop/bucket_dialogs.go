@@ -27,7 +27,7 @@ func (a *app) bucketDialogs() {
 
 type newBucketForm struct {
 	openFlag
-	form *ui.Store[newBucketState]
+	form *formStore[newBucketState]
 }
 
 // newBucketState is one opening of the create dialog: the account it opened
@@ -43,9 +43,9 @@ type newBucketState struct {
 	busy     bool
 }
 
-func (d *newBucketForm) st() *ui.Store[newBucketState] {
+func (d *newBucketForm) st() *formStore[newBucketState] {
 	if d.form == nil {
-		d.form = ui.NewStore(newBucketState{})
+		d.form = newForm(newBucketState{})
 	}
 	return d.form
 }
@@ -307,7 +307,7 @@ func (a *app) newBucketDialog() {
 
 type deleteBucketForm struct {
 	openFlag
-	form *ui.Store[deleteBucketState]
+	form *formStore[deleteBucketState]
 }
 
 // deleteBucketState is one opening of the delete dialog.
@@ -320,9 +320,9 @@ type deleteBucketState struct {
 	busy     bool
 }
 
-func (d *deleteBucketForm) st() *ui.Store[deleteBucketState] {
+func (d *deleteBucketForm) st() *formStore[deleteBucketState] {
 	if d.form == nil {
-		d.form = ui.NewStore(deleteBucketState{})
+		d.form = newForm(deleteBucketState{})
 	}
 	return d.form
 }
@@ -431,7 +431,7 @@ func (a *app) deleteBucketDialog() {
 
 type emptyBucketForm struct {
 	openFlag
-	form *ui.Store[emptyBucketState]
+	form *formStore[emptyBucketState]
 }
 
 // emptyBucketState is one opening of the empty dialog.
@@ -446,9 +446,9 @@ type emptyBucketState struct {
 	busy      bool
 }
 
-func (d *emptyBucketForm) st() *ui.Store[emptyBucketState] {
+func (d *emptyBucketForm) st() *formStore[emptyBucketState] {
 	if d.form == nil {
-		d.form = ui.NewStore(emptyBucketState{})
+		d.form = newForm(emptyBucketState{})
 	}
 	return d.form
 }

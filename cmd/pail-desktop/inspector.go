@@ -458,7 +458,7 @@ func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
 }
 
 // headReadyIn reports, tracked, whether the details of key are in view.
-func (a *app) headReadyIn(view *ui.Store[headView], key string) bool {
+func (a *app) headReadyIn(view *formStore[headView], key string) bool {
 	return view.Select(func(v *headView) bool { return v.of(key) }).Get()
 }
 

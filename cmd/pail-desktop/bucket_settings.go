@@ -63,8 +63,8 @@ const bsNavW = 200
 // the open dialog (bucketSettingsDialog), one read at a time.
 type bucketSettings struct {
 	openFlag
-	form *ui.Store[bsDialog]
-	secs map[core.BucketConfig]*ui.Store[cfgState]
+	form *formStore[bsDialog]
+	secs map[core.BucketConfig]*formStore[cfgState]
 	eds  map[core.BucketConfig]*cfgEditor
 	// ask is the Remove confirmation on its way, if any: it belongs to one
 	// opening of the dialog, and goes with it.
@@ -99,9 +99,9 @@ type bsDialog struct {
 	section int
 }
 
-func (bs *bucketSettings) st() *ui.Store[bsDialog] {
+func (bs *bucketSettings) st() *formStore[bsDialog] {
 	if bs.form == nil {
-		bs.form = ui.NewStore(bsDialog{})
+		bs.form = newForm(bsDialog{})
 	}
 	return bs.form
 }
@@ -110,13 +110,13 @@ func (bs *bucketSettings) st() *ui.Store[bsDialog] {
 func (bs *bucketSettings) bucketName() string { return bs.st().Peek().target.bucket }
 
 // sec is the store of one section of this opening.
-func (bs *bucketSettings) sec(cfg core.BucketConfig) *ui.Store[cfgState] {
+func (bs *bucketSettings) sec(cfg core.BucketConfig) *formStore[cfgState] {
 	if bs.secs == nil {
-		bs.secs = map[core.BucketConfig]*ui.Store[cfgState]{}
+		bs.secs = map[core.BucketConfig]*formStore[cfgState]{}
 	}
 	s := bs.secs[cfg]
 	if s == nil {
-		s = ui.NewStore(cfgState{})
+		s = newForm(cfgState{})
 		bs.secs[cfg] = s
 	}
 	return s
@@ -289,7 +289,7 @@ func (a *app) openBucketSettings(name string) {
 	}
 	bs := &a.mg.bs
 	bs.retireAsk(a)
-	bs.secs, bs.eds = map[core.BucketConfig]*ui.Store[cfgState]{}, map[core.BucketConfig]*cfgEditor{}
+	bs.secs, bs.eds = map[core.BucketConfig]*formStore[cfgState]{}, map[core.BucketConfig]*cfgEditor{}
 	bs.st().Set(bsDialog{id: nextFormID(), target: a.targetOf(name)})
 	bs.setOpen(true)
 	a.ensureVersioning(a.accountIDSig.Peek(), name)
@@ -381,7 +381,7 @@ func (c *cfgState) again() {
 
 // ---- saving ------------------------------------------------------------------------------
 
-func (a *app) validateCfg(ss *ui.Store[cfgState]) bool {
+func (a *app) validateCfg(ss *formStore[cfgState]) bool {
 	if msg := syntaxError(ss.Peek().draft); msg != "" {
 		ss.Update(func(c *cfgState) { c.msg, c.msgOK = msg, false })
 		return false
@@ -394,14 +394,14 @@ func (a *app) validateCfg(ss *ui.Store[cfgState]) bool {
 // saveCfg writes the section to the bucket the dialog opened on. js "" with
 // remove removes the configuration. When another account is selected now than
 // the one the dialog opened on, nothing is written.
-func (a *app) saveCfg(sec bsSection, ss *ui.Store[cfgState], js string, remove bool) {
+func (a *app) saveCfg(sec bsSection, ss *formStore[cfgState], js string, remove bool) {
 	a.saveCfgAs(a.mg.bs.st().Peek(), sec, ss, js, remove)
 }
 
 // saveCfgAs is saveCfg for the opening d, the one the request was made in: a
 // request made in another opening (a confirmation that outlived its dialog),
 // or for a section store of another opening, writes nothing.
-func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *ui.Store[cfgState], js string, remove bool) {
+func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *formStore[cfgState], js string, remove bool) {
 	bs := &a.mg.bs
 	if cur := bs.st().Peek(); !bs.isOpen() || cur.id != d.id || cur.target.key() != d.target.key() || bs.sec(sec.cfg) != ss {
 		return
@@ -449,7 +449,7 @@ func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *ui.Store[cfgState], js st
 	})
 }
 
-func (a *app) askRemoveCfg(sec bsSection, ss *ui.Store[cfgState]) {
+func (a *app) askRemoveCfg(sec bsSection, ss *formStore[cfgState]) {
 	bs := &a.mg.bs
 	d := bs.st().Peek() // the opening this question is asked in
 	rows := append(a.scopeRows(Scope{Bucket: d.target.bucket}), KV{locales.BucketSettingsSettingRow(), sec.label()})
@@ -676,7 +676,7 @@ func (a *app) dangerPane() {
 	})
 }
 
-func (a *app) settingsBody(sec bsSection, ss *ui.Store[cfgState]) {
+func (a *app) settingsBody(sec bsSection, ss *formStore[cfgState]) {
 	switch sec.form {
 	case secVersioning:
 		a.versioningForm(sec, ss)
@@ -731,7 +731,7 @@ func (a *app) settingsBody(sec bsSection, ss *ui.Store[cfgState]) {
 
 // cfgMessage is the line under a form: the last validate or save outcome, its
 // text bound.
-func (a *app) cfgMessage(ss *ui.Store[cfgState]) {
+func (a *app) cfgMessage(ss *formStore[cfgState]) {
 	const (
 		none = iota
 		good
@@ -757,7 +757,7 @@ func (a *app) cfgMessage(ss *ui.Store[cfgState]) {
 	})
 }
 
-func (a *app) versioningForm(sec bsSection, ss *ui.Store[cfgState]) {
+func (a *app) versioningForm(sec bsSection, ss *formStore[cfgState]) {
 	saving := ss.Select(func(c *cfgState) bool { return c.saving })
 	if ss.Peek().server == "" {
 		ui.Column().Style(style.Gap(12)).Children(func() {
@@ -789,7 +789,7 @@ func (a *app) versioningForm(sec bsSection, ss *ui.Store[cfgState]) {
 }
 
 // formFooter is the message line and the buttons under a small form.
-func (a *app) formFooter(sec bsSection, ss *ui.Store[cfgState], removable bool) {
+func (a *app) formFooter(sec bsSection, ss *formStore[cfgState], removable bool) {
 	saving := ss.Select(func(c *cfgState) bool { return c.saving })
 	cantSave := ss.Select(func(c *cfgState) bool { return c.saving || !c.formDirty() })
 	a.cfgMessage(ss)
@@ -815,7 +815,7 @@ func (a *app) formFooter(sec bsSection, ss *ui.Store[cfgState], removable bool) 
 	})
 }
 
-func (a *app) jsonEditor(sec bsSection, ss *ui.Store[cfgState]) {
+func (a *app) jsonEditor(sec bsSection, ss *formStore[cfgState]) {
 	bs := &a.mg.bs
 	c := ss.Peek()
 	if c.server == "" && !c.configuring {
@@ -858,7 +858,7 @@ func (a *app) jsonEditor(sec bsSection, ss *ui.Store[cfgState]) {
 // codeEditor is the JSON text of a section in mygo's code editor, kept in
 // step with the section's draft (which the rest of the dialog reads and
 // writes).
-func (a *app) codeEditor(sec bsSection, ss *ui.Store[cfgState]) {
+func (a *app) codeEditor(sec bsSection, ss *formStore[cfgState]) {
 	bs := &a.mg.bs
 	readTok := tokensReader()
 	readTheme := themeReader()

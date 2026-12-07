@@ -49,7 +49,7 @@ type updState struct {
 
 // updateUI is the Updates part of the app state.
 type updateUI struct {
-	form   *ui.Store[updState]
+	form   *formStore[updState]
 	cancel context.CancelFunc // stops the download of the attempt that is running
 	// fence holds the quit back while an install replaces the files of the
 	// installation, and refuses the installs that have not begun to (main).
@@ -64,9 +64,9 @@ type updateUI struct {
 }
 
 // st is the section's store (made on first use).
-func (u *updateUI) st() *ui.Store[updState] {
+func (u *updateUI) st() *formStore[updState] {
 	if u.form == nil {
-		u.form = ui.NewStore(updState{})
+		u.form = newForm(updState{})
 	}
 	return u.form
 }

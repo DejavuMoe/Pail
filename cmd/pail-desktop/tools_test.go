@@ -1097,7 +1097,7 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 			api := &controlledCF{fail: fail}
 			h.a.setScope(Scope{AccountID: h.a.scopeSig.Peek().AccountID})
 			h.a.tl.cf = cfState{
-				api: api, st: ui.NewStore(cfTool{acct: "A", dists: []cloud.Distribution{{ID: "dist-A"}}}),
+				api: api, st: newForm(cfTool{acct: "A", dists: []cloud.Distribution{{ID: "dist-A"}}}),
 				sel: sigOf("dist-A"), open: sigOf(false), paths: sigOf(""),
 			}
 			cf := &h.a.tl.cf

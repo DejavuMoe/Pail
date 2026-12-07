@@ -31,14 +31,14 @@ type tagsData struct {
 // tagsForm is the Tags tab of a single object: its data in a store the rows
 // follow one by one, and its open text field.
 type tagsForm struct {
-	st    *ui.Store[tagsData]
+	st    *formStore[tagsData]
 	edit  inlineEdit
 	saves int
 }
 
-func (t *tagsForm) s() *ui.Store[tagsData] {
+func (t *tagsForm) s() *formStore[tagsData] {
 	if t.st == nil {
-		t.st = ui.NewStore(tagsData{})
+		t.st = newForm(tagsData{})
 	}
 	return t.st
 }

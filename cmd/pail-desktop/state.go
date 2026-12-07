@@ -67,10 +67,16 @@ func sameEntries(x, y []Entry) bool {
 
 // sameBuckets is the equality of bucketsSig: the same buckets, field for field.
 func sameBuckets(x, y []Bucket) bool {
-	return slices.EqualFunc(x, y, func(p, q Bucket) bool {
-		return p.Name == q.Name && p.Region == q.Region && p.Prefix == q.Prefix && p.Created.Equal(q.Created)
-	})
+	return slices.EqualFunc(x, y, sameBucket)
 }
+
+// sameBucket reports whether two buckets are the same, field for field.
+func sameBucket(p, q Bucket) bool {
+	return p.Name == q.Name && p.Region == q.Region && p.Prefix == q.Prefix && p.Created.Equal(q.Created)
+}
+
+// sidebarKey is a bucket's key in the sidebar.
+func sidebarKey(b Bucket) string { return b.Name }
 
 // sameAccounts is the equality of accountsSig: the same accounts, every
 // setting compared (there are few of them, and an account holds slices).
@@ -164,7 +170,7 @@ type app struct {
 	alias     aliasState // the Set alias dialog (bucket_alias.go)
 	af        acctForm
 	links     linkDialogs // the setup link dialogs (setuplink.go)
-	confirm   *ui.Store[confirmState]
+	confirm   *formStore[confirmState]
 	sf        settingsForm
 	srail     settingsRail // the Settings page: its scrolling and its rail (settings_layout.go)
 	upd       updateUI     // the Updates section of Settings (update.go)
@@ -278,7 +284,7 @@ type appNav struct {
 	// two rows whose answer changed; it is made with the view (shell.go).
 	navIs *ui.Selector[string]
 	// bucketRows is the sidebar's list of buckets while it is mounted.
-	bucketRows *ui.ListElement[Bucket, string]
+	bucketRows *ui.ListElement[any, string]
 }
 
 // appListing is the open folder: what was loaded, and the rows the table
@@ -492,11 +498,11 @@ func newApp(svc *core.Service, opts options) *app {
 			retryWatches: map[string]*watch{},
 		},
 	}
-	a.del.st = ui.NewStore(deleteState{})
-	a.folderDlg.st = ui.NewStore(folderState{})
-	a.confirm = ui.NewStore(confirmState{})
+	a.del.st = newForm(deleteState{})
+	a.folderDlg.st = newForm(folderState{})
+	a.confirm = newForm(confirmState{})
 	a.mg.clip = ui.NewSignalFunc(clipData{}, sameClip)
-	a.mg.ren = ui.NewStore(renameState{})
+	a.mg.ren = newForm(renameState{})
 	a.pal = newPalette()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.turnBatch = newTurnBatch()

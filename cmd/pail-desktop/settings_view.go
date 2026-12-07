@@ -33,7 +33,7 @@ type settingsForm struct {
 	loaded bool
 	// langSig is set by setLanguage (i18n.go).
 	langSig *ui.Signal[string]
-	form    *ui.Store[settingsState]
+	form    *formStore[settingsState]
 	// pickSeq numbers the folder choosers asked for (chooseDownloadDir): an
 	// answer applies only to the last one asked, and none once the page is left
 	// (settingsView retires them). Plain, so the page's cleanup can advance it.
@@ -66,9 +66,9 @@ type settingsState struct {
 }
 
 // st is the form's store (made on first use, empty until loadSettingsForm).
-func (f *settingsForm) st() *ui.Store[settingsState] {
+func (f *settingsForm) st() *formStore[settingsState] {
 	if f.form == nil {
-		f.form = ui.NewStore(settingsState{})
+		f.form = newForm(settingsState{})
 	}
 	return f.form
 }
@@ -200,7 +200,7 @@ func (a *app) loadSettingsForm() {
 	s.trayOn, s.quitIdle = a.tray.on, a.tray.quitIdle
 	s.updPolicy, s.updSource = updatePolicyValue(st.Updates), updateSourceValue(st.Updates)
 
-	f.form = ui.NewStore(s)
+	f.form = newForm(s)
 	f.langSig = ui.NewSignal(a.lang)
 	f.loaded = true
 }

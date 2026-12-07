@@ -89,15 +89,15 @@ func (a *app) versionsSource() versionsTarget {
 // tab: it is made when the tab is built and ends, with any request on its way,
 // when the tab goes.
 type versionsForm struct {
-	st   *ui.Store[versionsData]
+	st   *formStore[versionsData]
 	read viewRead[versionsAnswer]
 	live bool
 	key  string // the object the tab lists, "" while no single object is chosen
 }
 
-func (f *versionsForm) s() *ui.Store[versionsData] {
+func (f *versionsForm) s() *formStore[versionsData] {
 	if f.st == nil {
-		f.st = ui.NewStore(versionsData{})
+		f.st = newForm(versionsData{})
 	}
 	return f.st
 }
@@ -270,19 +270,19 @@ func (f *versionsForm) mount(a *app) {
 			*d = versionsData{}
 		})
 	})
-	ui.WatchFunc(func() landed[versionsAnswer] { return r.x.Get() }, func(l, _ landed[versionsAnswer]) {
+	onAnswer(r, func(ans versionsAnswer, err error) {
 		cur := ui.Untrack(a.versionsSource)
-		if cur.key == "" || (l.err == nil && l.val.target != cur) {
+		if cur.key == "" || (err == nil && ans.target != cur) {
 			return // an answer for an object that is not the one chosen now
 		}
-		if l.err != nil {
+		if err != nil {
 			f.update(func(d *versionsData) {
-				d.ready, d.failed, d.err = false, true, plainError(l.err, locales.VersionsListWhat())
+				d.ready, d.failed, d.err = false, true, plainError(err, locales.VersionsListWhat())
 			})
 			return
 		}
 		f.update(func(d *versionsData) {
-			d.ready, d.failed, d.rows, d.err = true, false, l.val.rows, ""
+			d.ready, d.failed, d.rows, d.err = true, false, ans.rows, ""
 			// A version that is gone is no longer chosen.
 			if len(d.sel) > 0 {
 				keep := map[string]bool{}
@@ -297,7 +297,7 @@ func (f *versionsForm) mount(a *app) {
 				d.sel = keep
 			}
 		})
-	}, func(x, y landed[versionsAnswer]) bool { return x.n == y.n })
+	})
 }
 
 // refreshVersions reads the versions of the tab again.
@@ -387,8 +387,8 @@ func (a *app) versionsBody(f *versionsForm) {
 				})
 			})
 		})
-		ui.ForStore(st.Field(func(d *versionsData) *[]core.Version { return &d.rows }), func(v core.Version) string { return v.VersionID }, func(row *ui.Store[core.Version]) {
-			a.versionRow(f, row)
+		keyedRows(func() []core.Version { return st.Get().rows }, func(v core.Version) string { return v.VersionID }, func(v core.Version, item func() core.Version) {
+			a.versionRow(f, v, item)
 		})
 	})
 }
@@ -417,12 +417,11 @@ func (a *app) downloadableRefs() []core.ObjectRef {
 
 // versionRow is the row of one version. A version's size, time and marker do
 // not change; only whether it is the latest, and whether it is chosen, do.
-func (a *app) versionRow(f *versionsForm, row *ui.Store[core.Version]) {
-	v := row.Peek()
+func (a *app) versionRow(f *versionsForm, v core.Version, item func() core.Version) {
 	vid := v.VersionID
 	loc := func() Scope { return ui.Untrack(a.versionsSource).scope }
 	ref := core.ObjectRef{Key: v.Key, VersionID: vid}
-	latest := row.Select(func(x *core.Version) bool { return x.Latest })
+	latest := ui.NewMemo(func() bool { return item().Latest })
 	on := f.s().Select(func(d *versionsData) bool { return d.sel[vid] })
 	btn := ui.ButtonBase().Key("ver:"+vid).
 		Label(func() string { return locales.VersionsVersionLabel(shortVersion(vid)) }).

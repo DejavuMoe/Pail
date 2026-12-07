@@ -214,7 +214,7 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 
 func (a *app) bucketList() {
 	// The box writes bucketFilterSig; the twin is for the files that read it.
-	var list *ui.ListElement[Bucket, string]
+	var list *ui.ListElement[any, string]
 	ui.Watch(a.bucketFilterSig.Get, func(v, was string) {
 		a.bucketFilterSig.Set(v)
 		if v == "" && was != "" && list != nil {
@@ -323,7 +323,10 @@ func (a *app) bucketList() {
 		})
 		// The rows are made only while in view, and two beyond each edge: an
 		// account of ten thousand buckets costs what one of a hundred does.
-		list = ui.List(filteredBuckets, func(b Bucket) string { return b.Name }, func(b Bucket, _ ui.ListRow) {
+		// A row is a *Bucket (stableRows), so that the list shares the one ui.List
+		// of anys with the tool tables.
+		list = ui.List(stableRows(filteredBuckets.Get, sidebarKey, sameBucket), func(r any) string { return r.(*Bucket).Name }, func(r any, _ ui.ListRow) {
+			b := *r.(*Bucket)
 			a.vc.builds.bucketRows++
 			a.vc.bucketRowsLive++
 			ui.OnCleanup(func() { a.vc.bucketRowsLive-- })

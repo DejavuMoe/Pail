@@ -46,7 +46,7 @@ func (v headView) of(key string) bool { return key != "" && v.d.key == key }
 type headState struct {
 	read viewRead[objDetails]
 	live bool // the inspector is mounted, so read is made
-	st   *ui.Store[headView]
+	st   *formStore[headView]
 	// last is the details the inspector accepted last, for the object they are
 	// of (UI thread): a read of that object that fails keeps them on show. It is
 	// set where an answer is accepted, never by the request, so an answer that
@@ -54,9 +54,9 @@ type headState struct {
 	last *objDetails
 }
 
-func (h *headState) s() *ui.Store[headView] {
+func (h *headState) s() *formStore[headView] {
 	if h.st == nil {
-		h.st = ui.NewStore(headView{})
+		h.st = newForm(headView{})
 	}
 	return h.st
 }
@@ -106,9 +106,7 @@ func (a *app) mountHead() {
 		st.Update(func(v *headView) { *v = headView{} })
 		a.headRetarget(t)
 	})
-	ui.WatchFunc(func() landed[objDetails] { return r.x.Get() }, func(l, _ landed[objDetails]) {
-		a.headLanded(l.val, l.err)
-	}, func(x, y landed[objDetails]) bool { return x.n == y.n })
+	onAnswer(r, a.headLanded)
 }
 
 // headRetarget starts the forms over for the object now chosen, so that none

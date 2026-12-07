@@ -52,13 +52,13 @@ type propsData struct {
 // propsForm is the Headers tab: its data in a store the rows follow one by one,
 // and its open text field.
 type propsForm struct {
-	st   *ui.Store[propsData]
+	st   *formStore[propsData]
 	edit inlineEdit
 }
 
-func (p *propsForm) s() *ui.Store[propsData] {
+func (p *propsForm) s() *formStore[propsData] {
 	if p.st == nil {
-		p.st = ui.NewStore(propsData{})
+		p.st = newForm(propsData{})
 	}
 	return p.st
 }
@@ -487,10 +487,9 @@ func (a *app) mountMulti() {
 			p.update(func(d *propsData) { d.loading, d.loc = true, t.scope })
 		}
 	})
-	ui.WatchFunc(func() landed[multiAnswer] { return r.x.Get() }, func(l, _ landed[multiAnswer]) {
+	onAnswer(r, func(ans multiAnswer, err error) {
 		cur := ui.Untrack(a.multiSource)
-		ans := l.val
-		if l.err != nil || ans.target.total == 0 || ans.target != cur {
+		if err != nil || ans.target.total == 0 || ans.target != cur {
 			return // for a selection that is not the one chosen now
 		}
 		var q propsData
@@ -505,7 +504,7 @@ func (a *app) mountMulti() {
 			d.sig, d.loc = ans.target.sig, ans.target.scope
 			d.keys = slices.Clone(a.selectedKeys())
 		})
-	}, func(x, y landed[multiAnswer]) bool { return x.n == y.n })
+	})
 }
 
 // refreshMulti reads the objects of the Headers tab again, keeping its edits.

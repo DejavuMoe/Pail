@@ -57,7 +57,7 @@ type rulesTool struct {
 
 // rulesState is the tool's store and the strip's boxes.
 type rulesState struct {
-	st                  *ui.Store[rulesTool]
+	st                  *formStore[rulesTool]
 	testBucket, testKey *ui.Signal[string]
 }
 
@@ -361,7 +361,7 @@ func (a *app) rulesEnter() {
 	}
 	var t rulesTool
 	t.load(normRules(a.svc.UploadRules()), 0)
-	a.tl.rules = rulesState{st: ui.NewStore(t), testBucket: sigOf(""), testKey: sigOf("")}
+	a.tl.rules = rulesState{st: newForm(t), testBucket: sigOf(""), testKey: sigOf("")}
 }
 
 func (a *app) rulesAdd() {

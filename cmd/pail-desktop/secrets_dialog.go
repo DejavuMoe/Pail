@@ -17,7 +17,7 @@ import (
 // dialog flags; the form is the store.
 type secretsState struct {
 	openFlag
-	form *ui.Store[secretsForm]
+	form *formStore[secretsForm]
 }
 
 // secretsForm is one opening of the dialog.
@@ -30,9 +30,9 @@ type secretsForm struct {
 }
 
 // st is the dialog's form store (made on first use).
-func (s *secretsState) st() *ui.Store[secretsForm] {
+func (s *secretsState) st() *formStore[secretsForm] {
 	if s.form == nil {
-		s.form = ui.NewStore(secretsForm{})
+		s.form = newForm(secretsForm{})
 	}
 	return s.form
 }

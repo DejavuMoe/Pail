@@ -26,7 +26,7 @@ type linkDialogs struct {
 // form is its store.
 type shareLinkState struct {
 	openFlag
-	form *ui.Store[shareForm]
+	form *formStore[shareForm]
 }
 
 // shareForm makes the link of the current account. The keys are for the
@@ -39,9 +39,9 @@ type shareForm struct {
 	secret    string
 }
 
-func (d *shareLinkState) st() *ui.Store[shareForm] {
+func (d *shareLinkState) st() *formStore[shareForm] {
 	if d.form == nil {
-		d.form = ui.NewStore(shareForm{})
+		d.form = newForm(shareForm{})
 	}
 	return d.form
 }
@@ -49,7 +49,7 @@ func (d *shareLinkState) st() *ui.Store[shareForm] {
 // pasteLinkState is the dialog that takes a pasted setup link.
 type pasteLinkState struct {
 	openFlag
-	form *ui.Store[pasteForm]
+	form *formStore[pasteForm]
 }
 
 type pasteForm struct {
@@ -62,9 +62,9 @@ type pasteForm struct {
 	seeded bool
 }
 
-func (d *pasteLinkState) st() *ui.Store[pasteForm] {
+func (d *pasteLinkState) st() *formStore[pasteForm] {
 	if d.form == nil {
-		d.form = ui.NewStore(pasteForm{})
+		d.form = newForm(pasteForm{})
 	}
 	return d.form
 }

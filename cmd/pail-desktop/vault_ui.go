@@ -23,10 +23,10 @@ import (
 // because the vault was locked. Every service call runs on a goroutine; the
 // answer comes back through post, like the rest of the app.
 //
-// What the UI knows of the vault is one *ui.Store[vaultState]: the backend and
-// the lock state a read left (refreshVault writes them in one Update), and the
-// form of each dialog as a Field of it. A view reads the part it shows through
-// a Select, so a read that changes nothing wakes nothing.
+// What the UI knows of the vault is one *formStore[vaultState]: the backend and
+// the lock state a read left (refreshVault writes them in one Update); each
+// dialog keeps its form in a store of its own. A view reads the part it shows
+// through a Select, so a read that changes nothing wakes nothing.
 
 const (
 	minPasswordRunes = 8
@@ -55,9 +55,6 @@ type vaultState struct {
 	keyringDown bool            // a secret operation reported ErrKeyringUnavailable
 	// lastReset is the outcome of the last ResetVault, shown under the section.
 	lastReset *core.VaultReset
-
-	create, unlock, change, toKeychain pwForm
-	reset                              resetForm
 }
 
 // pwForm is the form shared by the password dialogs. Which fields a dialog
@@ -81,19 +78,19 @@ type resetForm struct {
 }
 
 // pwDialog is one password dialog: its open flag (which mgmt.go keeps in step
-// with the signal) and its form, a Field of the vault store.
+// with the signal) and its form.
 type pwDialog struct {
 	openFlag
-	form *ui.Store[pwForm]
+	form *formStore[pwForm]
 }
 
 // resetDialog is the reset dialog.
 type resetDialog struct {
 	openFlag
-	form *ui.Store[resetForm]
+	form *formStore[resetForm]
 }
 
-func (d *pwDialog) st() *ui.Store[pwForm] { return d.form }
+func (d *pwDialog) st() *formStore[pwForm] { return d.form }
 
 // busy reports whether the dialog waits on the service.
 func (d *pwDialog) busy() bool { return d.form != nil && d.form.Peek().busy }
@@ -110,7 +107,7 @@ func (d *pwDialog) close() {
 	d.setOpen(false)
 }
 
-func (d *resetDialog) st() *ui.Store[resetForm] { return d.form }
+func (d *resetDialog) st() *formStore[resetForm] { return d.form }
 
 func (d *resetDialog) busy() bool { return d.form != nil && d.form.Peek().busy }
 
@@ -121,7 +118,7 @@ func (d *resetDialog) close() {
 
 // vaultUI is the vault part of the app state.
 type vaultUI struct {
-	vs      *ui.Store[vaultState]
+	vs      *formStore[vaultState]
 	polling bool // a pollVault is in flight
 	// readGen numbers the reads of the cache (refreshVault); applied is the
 	// newest one applied, so an answer that a newer read overtook is dropped.
@@ -146,21 +143,21 @@ type vaultUI struct {
 	lastReset *core.VaultReset
 }
 
-// init makes the store and its dialog forms (idempotent; UI thread).
+// init makes the store and the forms of the dialogs (idempotent; UI thread).
 func (v *vaultUI) init() {
 	if v.vs != nil {
 		return
 	}
-	v.vs = ui.NewStore(vaultState{})
-	v.create.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.create })
-	v.unlock.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.unlock })
-	v.change.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.change })
-	v.toKeychain.form = v.vs.Field(func(st *vaultState) *pwForm { return &st.toKeychain })
-	v.reset.form = v.vs.Field(func(st *vaultState) *resetForm { return &st.reset })
+	v.vs = newForm(vaultState{})
+	v.create.form = newForm(pwForm{})
+	v.unlock.form = newForm(pwForm{})
+	v.change.form = newForm(pwForm{})
+	v.toKeychain.form = newForm(pwForm{})
+	v.reset.form = newForm(resetForm{})
 }
 
 // st is the vault store.
-func (v *vaultUI) st() *ui.Store[vaultState] {
+func (v *vaultUI) st() *formStore[vaultState] {
 	v.init()
 	return v.vs
 }
