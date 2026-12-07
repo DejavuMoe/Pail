@@ -119,27 +119,18 @@ func (a *app) view() {
 	ui.Watch(taskCount.Get, func(_, _ int) {
 		a.autoTransfers()
 		a.transfersOpenSig.Set(a.transfersOpen)
-		a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
+		a.listShowsProgress.Store(a.transfersOpen && a.transTabSig.Peek() == 0)
 	})
 
-	// Mirror signal-driven split/tab/pane changes back to plain fields.
-	ui.Watch(a.transfersOpenSig.Get, func(on, _ bool) {
-		a.transfersOpen = on
-		a.listShowsProgress.Store(on && a.transTab == 0)
-		a.autoTransfers()
-		if a.transfersOpen != on {
-			a.transfersOpenSig.Set(a.transfersOpen)
-		}
-	})
+	// The transfer tabs write transTabSig: the event callback learns from it
+	// whether the list shows byte progress.
 	ui.Watch(a.transTabSig.Get, func(tab, _ int) {
-		a.transTab = tab
 		a.listShowsProgress.Store(a.transfersOpen && tab == 0)
 	})
+	// The twins other files read of what a control writes itself (the
+	// inspector's tabs, the sidebar's divider), until Wave 3.
 	ui.Watch(a.inspTabSig.Get, func(tab, _ int) { a.inspTab = tab })
-	ui.Watch(a.inspectorOpenSig.Get, func(on, _ bool) { a.inspectorOpen = on })
 	ui.Watch(a.sidebarWSig.Get, func(w, _ float32) { a.sidebarW = w })
-	ui.Watch(a.inspWSig.Get, func(w, _ float32) { a.inspW = w })
-	ui.Watch(a.transHSig.Get, func(h, _ float32) { a.transH = h })
 	ui.Watch(a.themeSig.Get, func(_, _ string) { a.syncTheme() })
 
 	// Mirror ui.DialogBase Escape / backdrop closes back into dialog state.
@@ -153,14 +144,12 @@ func (a *app) view() {
 			a.closeNewFolder()
 		}
 	})
+	// A dialog closed by Escape or its backdrop writes its signal; the twins
+	// of the dialogs other files own, and confirm.open that their tests read,
+	// follow it until Wave 3.
 	ui.Watch(a.aliasOpenSig.Get, func(on, _ bool) { a.alias.open = on })
 	ui.Watch(a.afOpenSig.Get, func(on, _ bool) { a.af.open = on })
 	ui.Watch(a.confirmOpenSig.Get, func(on, _ bool) { a.confirm.open = on })
-	ui.Watch(a.palOpenSig.Get, func(on, _ bool) { a.pal.open = on })
-	ui.Watch(a.aboutOpenSig.Get, func(on, _ bool) { a.about.open = on })
-	ui.Watch(a.keysOpenSig.Get, func(on, _ bool) { a.keys.open = on })
-	ui.Watch(a.opsOpenSig.Get, func(on, _ bool) { a.opsOpen = on })
-	ui.Watch(a.popupOpenSig.Get, func(on, _ bool) { a.popup.open = on })
 	ui.Watch(a.syncDiscOpenSig.Get, func(on, _ bool) { a.tl.sync.dsc.open = on })
 
 	// Register global in-window keyboard shortcuts once for the window's life.

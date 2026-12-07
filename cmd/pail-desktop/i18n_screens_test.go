@@ -477,7 +477,7 @@ var objectsPlain = []plainOK{
 
 func (h *harness) chrome() {
 	h.t.Helper()
-	was := h.a.inspectorOpen
+	was := h.a.inspectorOpenSig.Peek()
 	h.a.setInspectorOpen(false)
 	h.settle()
 	h.setLocale("en-XA")

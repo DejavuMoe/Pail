@@ -22,7 +22,7 @@ func (h *harness) openPaletteWith(mods ui.Modifiers, key ui.Key) {
 	h.t.Helper()
 	h.tt.Key(mods, key)
 	h.settle()
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		h.t.Fatalf("the palette did not open; texts %q", h.tt.Texts())
 	}
 }
@@ -136,14 +136,14 @@ func TestMoreMenuHasTheAppCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		t.Fatal("Command palette did not open the palette")
 	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
 	for item, open := range map[string]func() bool{
-		"Keyboard shortcuts": func() bool { return h.a.keys.open },
-		"About Pail":         func() bool { return h.a.about.open },
+		"Keyboard shortcuts": func() bool { return h.a.keysOpenSig.Peek() },
+		"About Pail":         func() bool { return h.a.aboutOpenSig.Peek() },
 	} {
 		h.mustClick("More")
 		h.tt.Frame()
@@ -221,7 +221,7 @@ func TestPaletteListsEveryCommandAndBuckets(t *testing.T) {
 	h.snap("palette-open-light")
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.pal.open {
+	if h.a.palOpenSig.Peek() {
 		t.Fatal("Escape left the palette open")
 	}
 }
@@ -239,8 +239,8 @@ func TestPaletteFiltersRunsAndCloses(t *testing.T) {
 	h.snap("palette-query-light")
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.a.pal.open || h.a.opts.theme != "dark" {
-		t.Fatalf("Enter did not run the choice: open=%v theme=%q", h.a.pal.open, h.a.opts.theme)
+	if h.a.palOpenSig.Peek() || h.a.opts.theme != "dark" {
+		t.Fatalf("Enter did not run the choice: open=%v theme=%q", h.a.palOpenSig.Peek(), h.a.opts.theme)
 	}
 	if n := len(*got); n == 0 || (*got)[n-1] != mygo.ThemeDark {
 		t.Fatalf("theme calls = %v", *got)
@@ -258,7 +258,7 @@ func TestPaletteFiltersRunsAndCloses(t *testing.T) {
 	h.mustHave("No matching commands")
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.pal.open {
+	if h.a.palOpenSig.Peek() {
 		t.Fatal("Escape left the palette open")
 	}
 
@@ -293,8 +293,8 @@ func TestPaletteChoiceOpensItsValues(t *testing.T) {
 	h.mustHave("Theme", "Theme: Dark") // a search shows the values too
 	h.tt.Key(0, ui.KeyEnter)           // the choice leads its values
 	h.settle()
-	if h.a.pal.scope != "theme" || !h.a.pal.open {
-		t.Fatalf("the Theme row left scope %q (open %v)", h.a.pal.scope, h.a.pal.open)
+	if h.a.pal.scope != "theme" || !h.a.palOpenSig.Peek() {
+		t.Fatalf("the Theme row left scope %q (open %v)", h.a.pal.scope, h.a.palOpenSig.Peek())
 	}
 	h.mustHave("Theme: System", "Theme: Light", "Theme: Dark")
 	h.mustNotHave("Upload files", "Language")
@@ -327,8 +327,8 @@ func TestPaletteChoiceOpensItsValues(t *testing.T) {
 	h.tt.Key(0, ui.KeyDown)
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.a.pal.open || h.a.opts.theme != "dark" {
-		t.Fatalf("Enter on Theme: Dark: open=%v theme=%q", h.a.pal.open, h.a.opts.theme)
+	if h.a.palOpenSig.Peek() || h.a.opts.theme != "dark" {
+		t.Fatalf("Enter on Theme: Dark: open=%v theme=%q", h.a.palOpenSig.Peek(), h.a.opts.theme)
 	}
 	_ = got
 }
@@ -363,15 +363,15 @@ func TestPaletteKeyboardAndMouse(t *testing.T) {
 	// A click on a row runs it and closes the palette.
 	h.mustClick("Open bucket acme-backups")
 	h.settle()
-	if h.a.pal.open || h.a.scope.Bucket != "acme-backups" {
-		t.Fatalf("click: open=%v bucket=%q", h.a.pal.open, h.a.scope.Bucket)
+	if h.a.palOpenSig.Peek() || h.a.scope.Bucket != "acme-backups" {
+		t.Fatalf("click: open=%v bucket=%q", h.a.palOpenSig.Peek(), h.a.scope.Bucket)
 	}
 
 	// The key that opened it closes it.
 	h.openPaletteWith(ui.Cmd, ui.KeyK)
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if h.a.pal.open {
+	if h.a.palOpenSig.Peek() {
 		t.Fatal("Ctrl+K did not close the palette")
 	}
 }
@@ -395,14 +395,14 @@ func TestPaletteDisabledCommandsAreDimmedAndDoNotRun(t *testing.T) {
 	h.mustHave("Download")
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		t.Fatal("a disabled command closed the palette")
 	}
 	// The first row of the list: the palette is 96px from the top, its search
 	// row is 48px and the list pads 4px; rows are listRowH (28px).
 	h.tt.ClickAt(ui.Point{X: testW / 2, Y: 96 + paletteHeaderH + 1 + 4 + listRowH/2})
 	h.settle()
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		t.Fatal("clicking a disabled command ran it")
 	}
 	h.tt.Key(0, ui.KeyEscape)
@@ -421,8 +421,8 @@ func TestPaletteDisabledCommandsAreDimmedAndDoNotRun(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if !ran || h.a.pal.open {
-		t.Fatalf("Download did not run from the palette: ran=%v open=%v", ran, h.a.pal.open)
+	if !ran || h.a.palOpenSig.Peek() {
+		t.Fatalf("Download did not run from the palette: ran=%v open=%v", ran, h.a.palOpenSig.Peek())
 	}
 }
 
@@ -433,7 +433,7 @@ func TestPaletteDoesNotOpenBehindADialogAndShowsVaultCommandsWhenApplicable(t *t
 	h.settle()
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.settle()
-	if h.a.pal.open {
+	if h.a.palOpenSig.Peek() {
 		t.Fatal("the palette opened over a dialog")
 	}
 	h.a.setNewFolderOpen(false)
@@ -500,7 +500,7 @@ func TestAboutDialog(t *testing.T) {
 		t.Fatal("the author link opened nothing")
 	}
 	h.mustClick("Close")
-	if h.a.about.open {
+	if h.a.aboutOpenSig.Peek() {
 		t.Fatal("Close left the dialog open")
 	}
 }
@@ -544,7 +544,7 @@ func TestShortcutsDialogListsTheCommandTable(t *testing.T) {
 	h.snap("shortcuts-light")
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.keys.open {
+	if h.a.keysOpenSig.Peek() {
 		t.Fatal("Escape left the dialog open")
 	}
 }
