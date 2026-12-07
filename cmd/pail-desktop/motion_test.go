@@ -307,7 +307,7 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 		// A drag of the divider moves the panel with the pointer.
 		h.a.setTransfersOpen(true)
 		h.tt.Frame()
-		divY := float32(testH-statusBarH) - h.a.transH - dividerW/2
+		divY := float32(testH-statusBarH) - h.a.transHSig.Peek() - dividerW/2
 		h.tt.MoveTo(ui.Point{X: 700, Y: divY})
 		h.tt.Press(ui.Point{X: 700, Y: divY}, 0)
 		h.tt.MoveTo(ui.Point{X: 700, Y: divY - 60})
@@ -450,7 +450,7 @@ func TestMotionComesToRest(t *testing.T) {
 	seedTasks(h)
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.step(50 * time.Millisecond)
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		t.Fatal("the palette did not open")
 	}
 	h.tt.Key(0, ui.KeyEscape)

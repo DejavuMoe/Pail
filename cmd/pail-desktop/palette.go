@@ -25,7 +25,6 @@ const (
 )
 
 type paletteState struct {
-	open   bool
 	query  string
 	cur    int // the row Enter runs: the keyboard's, or the pointer's once it moved
 	scroll *ui.ScrollState
@@ -71,7 +70,6 @@ var paletteChoices = []string{"theme", "lang"}
 
 func (a *app) openPalette() {
 	p := &a.pal
-	p.open = true
 	p.query = ""
 	p.scope = ""
 	p.cur = 0

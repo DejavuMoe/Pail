@@ -84,7 +84,7 @@ func (h *harness) openRecentOps() {
 		label = h.a.took.tip()
 	}
 	h.mustClick(label)
-	if !h.a.opsOpen {
+	if !h.a.opsOpenSig.Peek() {
 		h.t.Fatalf("clicking %q did not open the list", label)
 	}
 }
@@ -134,13 +134,13 @@ func TestRecentOperationsOpenFromTheStatusBarNewestFirst(t *testing.T) {
 
 	// Clicking the time again, or pressing Escape, closes it.
 	h.mustClick(h.a.took.tip())
-	if h.a.opsOpen {
+	if h.a.opsOpenSig.Peek() {
 		t.Fatal("a second click left the list open")
 	}
 	h.openRecentOps()
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.opsOpen {
+	if h.a.opsOpenSig.Peek() {
 		t.Fatal("Escape left the list open")
 	}
 	h.mustNotHave("Load buckets")
@@ -148,7 +148,7 @@ func TestRecentOperationsOpenFromTheStatusBarNewestFirst(t *testing.T) {
 	// The focus went back to the time, so the keyboard opens it again.
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if !h.a.opsOpen {
+	if !h.a.opsOpenSig.Peek() {
 		t.Fatal("Enter on the time did not open the list")
 	}
 	h.mustHave("Load buckets")

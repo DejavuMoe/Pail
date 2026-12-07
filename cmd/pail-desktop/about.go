@@ -11,10 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type aboutState struct{ open bool }
-
-type keysState struct{ open bool }
-
 var (
 	iconOnce   sync.Once
 	iconBitmap *ui.Bitmap

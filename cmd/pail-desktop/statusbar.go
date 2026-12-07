@@ -89,7 +89,7 @@ func (a *app) tookIndicator() {
 		return a.tookSig.Get().what != "" || len(a.opsSig.Get()) > 0
 	})
 	ui.Watch(hasOps.Get, func(on, _ bool) {
-		if !on && a.opsOpen {
+		if !on && a.opsOpenSig.Peek() {
 			a.setOpsOpen(false)
 		}
 	})
@@ -125,7 +125,7 @@ func (a *app) tookIndicator() {
 			})
 		})
 		b.OnClick(func() {
-			a.setOpsOpen(!a.opsOpen)
+			a.setOpsOpen(!a.opsOpenSig.Peek())
 		})
 		a.recentOpsPopover(b)
 	})

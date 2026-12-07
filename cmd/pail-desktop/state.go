@@ -199,8 +199,6 @@ type app struct {
 	tray  trayUI       // the notification area / menu bar icon (tray.go)
 	popup menuState    // the in-window menu (ctxmenu.go)
 	pal   paletteState // the command palette (palette.go)
-	about aboutState   // the About dialog (about.go)
-	keys  keysState    // the keyboard shortcuts dialog (about.go)
 	// settingsTail preserves UI submission order; settingsPending ignores
 	// completions superseded by a newer intent for the same key.
 	settingsMu      sync.Mutex
@@ -393,10 +391,9 @@ type appListing struct {
 // appOpsLog is how long operations took: the last one in the status bar and
 // the recent ones in their list (optime.go, recentops.go).
 type appOpsLog struct {
-	took    opTime    // how long the last finished operation took
-	ops     []opEntry // the recent operations, oldest first
-	opSeq   uint64    // how many operations were recorded (opEntry.seq)
-	opsOpen bool      // the list of them shows above the status bar
+	took  opTime    // how long the last finished operation took
+	ops   []opEntry // the recent operations, oldest first
+	opSeq uint64    // how many operations were recorded (opEntry.seq)
 	// tookSig and opsSig are what the status bar and the list show of took and
 	// ops, set by publishOps.
 	tookSig *ui.Signal[opTime]
@@ -421,19 +418,15 @@ type appSelection struct {
 // transfers panel, and this frame's layout (layout.go, shell.go).
 type appPanes struct {
 	themeSig         *ui.Signal[string]
-	inspectorOpen    bool
 	inspectorOpenSig *ui.Signal[bool]
 	inspTab          int
 	inspTabSig       *ui.Signal[int]
-	inspW            float32
 	inspWSig         *ui.Signal[float32]
 	sidebarW         float32
 	sidebarWSig      *ui.Signal[float32]
 	transfersOpen    bool
 	transfersOpenSig *ui.Signal[bool]
-	transTab         int
 	transTabSig      *ui.Signal[int]
-	transH           float32
 	transHSig        *ui.Signal[float32]
 	lay              layoutMetrics // latest layout metrics (synced from layMemo)
 	layMemo          *ui.Memo[layoutMetrics]
@@ -594,17 +587,14 @@ func newApp(svc *core.Service, opts options) *app {
 		},
 		appPanes: appPanes{
 			themeSig:         sigOf(themeMode),
-			inspectorOpen:    true,
 			inspectorOpenSig: sigOf(true),
 			inspTabSig:       sigOf(0),
-			inspW:            320,
 			inspWSig:         sigOf[float32](320),
 			sidebarW:         248,
 			sidebarWSig:      sigOf[float32](248),
 			transfersOpen:    true,
 			transfersOpenSig: sigOf(true),
 			transTabSig:      sigOf(0),
-			transH:           168,
 			transHSig:        sigOf[float32](168),
 			layMem:           newLayoutState(),
 		},
@@ -688,7 +678,7 @@ func (a *app) drain() {
 			fn()
 		}
 	}
-	a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
+	a.listShowsProgress.Store(a.transfersOpen && a.transTabSig.Peek() == 0)
 	a.autoTransfers()
 	a.transfersOpenSig.Set(a.transfersOpen)
 	if a.rowsDue() {
@@ -732,13 +722,10 @@ func (a *app) notifyHead() {
 	bumpRev(a.headRev)
 }
 
-// notifyOps hands took, ops and opsOpen to the views. A's code calls
-// publishOps; the bridge stays for the tests of other tracks that set took
-// themselves, until Wave 3.
-func (a *app) notifyOps() {
-	a.publishOps()
-	a.opsOpenSig.Set(a.opsOpen)
-}
+// notifyOps hands took and ops to the views. A's code calls publishOps; the
+// bridge stays for the tests of other tracks that set took themselves, until
+// Wave 3.
+func (a *app) notifyOps() { a.publishOps() }
 
 func (a *app) notifyDlg() {
 	a.delOpenSig.Set(a.del.open)
@@ -746,9 +733,6 @@ func (a *app) notifyDlg() {
 	a.aliasOpenSig.Set(a.alias.open)
 	a.afOpenSig.Set(a.af.open)
 	a.confirmOpenSig.Set(a.confirm.open)
-	a.palOpenSig.Set(a.pal.open)
-	a.aboutOpenSig.Set(a.about.open)
-	a.keysOpenSig.Set(a.keys.open)
 	a.syncDiscOpenSig.Set(a.tl.sync.dsc.open)
 	bumpRev(a.dlgRev)
 }
@@ -829,17 +813,14 @@ func (a *app) navMoved()     { bumpRev(a.navRev) }
 func (a *app) listingMoved() { bumpRev(a.listingRev) }
 
 // Pane, tab, and theme setters keep struct fields and reactive signals in sync.
-func (a *app) setInspectorOpen(on bool) {
-	a.inspectorOpen = on
-	a.inspectorOpenSig.Set(on)
-}
+func (a *app) setInspectorOpen(on bool) { a.inspectorOpenSig.Set(on) }
 
-func (a *app) toggleInspector() { a.setInspectorOpen(!a.inspectorOpen) }
+func (a *app) toggleInspector() { a.setInspectorOpen(!a.inspectorOpenSig.Peek()) }
 
 func (a *app) setTransfersOpen(on bool) {
 	a.transfersOpen = on
 	a.transfersOpenSig.Set(on)
-	a.listShowsProgress.Store(on && a.transTab == 0)
+	a.listShowsProgress.Store(on && a.transTabSig.Peek() == 0)
 }
 
 func (a *app) toggleTransfers() { a.setTransfersOpen(!a.transfersOpen) }
@@ -850,7 +831,6 @@ func (a *app) setInspTab(tab int) {
 }
 
 func (a *app) setTransTab(tab int) {
-	a.transTab = tab
 	a.transTabSig.Set(tab)
 	a.listShowsProgress.Store(a.transfersOpen && tab == 0)
 }
@@ -877,10 +857,10 @@ func (a *app) setConfirmOpen(on bool) {
 	a.confirmOpenSig.Set(on)
 	bumpRev(a.dlgRev)
 }
-func (a *app) setPalOpen(on bool)   { a.pal.open = on; a.palOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setAboutOpen(on bool) { a.about.open = on; a.aboutOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setKeysOpen(on bool)  { a.keys.open = on; a.keysOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setOpsOpen(on bool)   { a.opsOpen = on; a.opsOpenSig.Set(on) }
+func (a *app) setPalOpen(on bool)   { a.palOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setAboutOpen(on bool) { a.aboutOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setKeysOpen(on bool)  { a.keysOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setOpsOpen(on bool)   { a.opsOpenSig.Set(on) }
 
 // layout returns the reactive layoutMetrics when mounted, or the last snapshot.
 func (a *app) layout() layoutMetrics {
@@ -985,7 +965,5 @@ func (a *app) modalOpen() bool {
 		a.confirm.open || a.confirmOpenSig.Peek() ||
 		a.tl.sync.dsc.open || a.syncDiscOpenSig.Peek() ||
 		a.mgModalOpen() || a.objOpsModalOpen() || a.vu.modal() ||
-		a.pal.open || a.palOpenSig.Peek() ||
-		a.about.open || a.aboutOpenSig.Peek() ||
-		a.keys.open || a.keysOpenSig.Peek()
+		a.palOpenSig.Peek() || a.aboutOpenSig.Peek() || a.keysOpenSig.Peek()
 }
