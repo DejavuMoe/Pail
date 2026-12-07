@@ -188,25 +188,22 @@ func i18nScenarios(loc string) []struct {
 			h.settle()
 			s := &h.a.tl.sync
 			h.a.syncPreview()
-			h.waitFor("preview", func() bool { return s.pv != nil })
+			h.waitFor("preview", func() bool { return s.pv.Peek() != nil })
 			h.settle()
 		}},
 		{"upload-rules", func(h *harness) {
 			h.a.openTool("rules")
 			h.settle()
 			h.a.rulesAdd()
+			h.settle()
 			rs := &h.a.tl.rules
-			rs.form.name, rs.form.bucket, rs.form.key = "Images", "acme-*", "*.png"
-			rs.form.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
-			rs.form.class, rs.form.enc = "STANDARD_IA", "aws:kms"
-			rs.syncFormSigs()
-			bumpRev(rs.headersGen)
-			rs.bump()
-			h.tt.Frame()
-			rs.testBucket, rs.testKey = "acme-assets", "hero.png"
-			setSig(&rs.testBucketSig, rs.testBucket)
-			setSig(&rs.testKeySig, rs.testKey)
-			rs.bump()
+			h.editRule(func(f *ruleForm) {
+				f.name, f.bucket, f.key = "Images", "acme-*", "*.png"
+				f.headers = []ruleKV{{"Cache-Control", "max-age=60"}}
+				f.class, f.enc = "STANDARD_IA", "aws:kms"
+			})
+			rs.testBucket.Set("acme-assets")
+			rs.testKey.Set("hero.png")
 			h.tt.Frame()
 		}},
 	}
