@@ -98,6 +98,21 @@ type Settings struct {
 	// GitHub. Its LastCheck changes only with SetUpdateCheck; SaveSettings keeps
 	// the current value.
 	Updates UpdateSettings `json:"updates,omitzero"`
+	// TableColumns keeps the desktop app's object table column order and widths.
+	// The zero value uses the built-in column order and default widths.
+	TableColumns TableColumnLayout `json:"tableColumns,omitzero"`
+}
+
+// TableColumnLayout is the persisted column order and widths of the desktop
+// app's object table (mirroring ui.TableLayout with JSON struct tags).
+type TableColumnLayout struct {
+	Order  []string           `json:"order,omitempty"`
+	Widths map[string]float32 `json:"widths,omitempty"`
+}
+
+// IsZero reports whether l carries no custom column order or widths.
+func (l TableColumnLayout) IsZero() bool {
+	return len(l.Order) == 0 && len(l.Widths) == 0
 }
 
 // UpdateSettings are the update settings (internal/selfupdate).

@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/DejavuMoe/Pail/internal/safepath"
@@ -131,14 +134,38 @@ func (st Settings) validate() error {
 	if s := st.Updates.Source; s != "" && !s.Valid() {
 		return fmt.Errorf("unknown update source %q", s)
 	}
+	if len(st.TableColumns.Order) > 64 || len(st.TableColumns.Widths) > 64 {
+		return errors.New("too many table column entries")
+	}
+	for col, w := range st.TableColumns.Widths {
+		if col == "" || w <= 0 || math.IsNaN(float64(w)) || math.IsInf(float64(w), 0) {
+			return fmt.Errorf("invalid table column width for %q", col)
+		}
+	}
 	return nil
+}
+
+func cloneTableColumns(l TableColumnLayout) TableColumnLayout {
+	if l.IsZero() {
+		return TableColumnLayout{}
+	}
+	var out TableColumnLayout
+	if len(l.Order) > 0 {
+		out.Order = slices.Clone(l.Order)
+	}
+	if len(l.Widths) > 0 {
+		out.Widths = maps.Clone(l.Widths)
+	}
+	return out
 }
 
 // Settings returns the current settings.
 func (s *Service) Settings() Settings {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.settings
+	st := s.settings
+	s.mu.Unlock()
+	st.TableColumns = cloneTableColumns(st.TableColumns)
+	return st
 }
 
 // SaveSettings validates, persists and applies st. Limits take effect on the
@@ -146,6 +173,7 @@ func (s *Service) Settings() Settings {
 // Zero fields are replaced by their defaults.
 func (s *Service) SaveSettings(st Settings) error {
 	st = st.withDefaults()
+	st.TableColumns = cloneTableColumns(st.TableColumns)
 	if err := st.validate(); err != nil {
 		return invalid("SaveSettings", "%v", err)
 	}
@@ -210,16 +238,19 @@ func (s *Service) writeSettingsLocked(op string, mutate func(*Settings)) (Settin
 	s.mu.Lock()
 	st := s.settings
 	s.mu.Unlock()
+	st.TableColumns = cloneTableColumns(st.TableColumns)
 	if disk.withDefaults().SecretBackend != st.SecretBackend {
 		return Settings{}, &OpError{Op: op, Kind: ErrConflict, Message: errBackendChanged}
 	}
 	mutate(&st)
+	st.TableColumns = cloneTableColumns(st.TableColumns)
 	if err := writeJSONAtomicRetry(s.path("settings.json"), st); err != nil {
 		return Settings{}, classify(op, err)
 	}
 	s.mu.Lock()
 	s.settings = st
 	s.mu.Unlock()
+	st.TableColumns = cloneTableColumns(st.TableColumns)
 	return st, nil
 }
 

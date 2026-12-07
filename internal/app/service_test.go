@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +54,7 @@ func testCtx(t testing.TB) context.Context {
 func TestNewCreatesDefaults(t *testing.T) {
 	s := newTestService(t, nil)
 	st := s.Settings()
-	if st != DefaultSettings() {
+	if !reflect.DeepEqual(st, DefaultSettings()) {
 		t.Fatalf("settings = %+v", st)
 	}
 	if st.Limits != (Limits{8, 8, 8}) || st.BulkWorkers != 8 || st.PartSizeMiB != 16 || st.Theme != "system" || st.Conflict != ConflictRename {
