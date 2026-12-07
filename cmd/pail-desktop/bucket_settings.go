@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -54,11 +55,13 @@ const bsNavW = 200
 
 // bucketSettings is the settings dialog of one bucket.
 type bucketSettings struct {
-	open    bool
-	bucket  string
-	section int
-	secs    map[core.BucketConfig]*cfgState
-	gen     int
+	open       bool
+	openSig    *ui.Signal[bool]
+	bucket     string
+	section    int
+	sectionSig *ui.Signal[int]
+	secs       map[core.BucketConfig]*cfgState
+	gen        int
 }
 
 // cfgState is one section: what the service holds and what the form shows.
@@ -132,12 +135,29 @@ func (a *app) openBucketSettings(name string) {
 	if name == "" {
 		return
 	}
-	a.mg.bs = bucketSettings{open: true, bucket: name, secs: map[core.BucketConfig]*cfgState{}, gen: a.mg.bs.gen + 1}
+	bs := &a.mg.bs
+	oSig := ensureSig(&bs.openSig, false)
+	sSig := ensureSig(&bs.sectionSig, 0)
+	*bs = bucketSettings{
+		open:       true,
+		openSig:    oSig,
+		bucket:     name,
+		section:    0,
+		sectionSig: sSig,
+		secs:       map[core.BucketConfig]*cfgState{},
+		gen:        bs.gen + 1,
+	}
+	sSig.Set(0)
+	oSig.Set(true)
+	a.notifyDlg()
 	a.ensureVersioning(a.accountID, name)
 }
 
 func (bs *bucketSettings) cur() (bsSection, *cfgState) {
 	sec := bsSections[bs.section]
+	if bs.secs == nil {
+		bs.secs = map[core.BucketConfig]*cfgState{}
+	}
 	s := bs.secs[sec.cfg]
 	if s == nil {
 		s = &cfgState{}
@@ -231,6 +251,9 @@ func (bs *bucketSettings) template(cfg core.BucketConfig) string {
 
 func (a *app) ensureCfg() {
 	bs := &a.mg.bs
+	if !bs.open || bs.section == secDangerIndex() {
+		return
+	}
 	sec, s := bs.cur()
 	if s.state != loadNone {
 		return
@@ -253,11 +276,13 @@ func (a *app) ensureCfg() {
 			if err != nil {
 				s.state, s.unsupp = loadFailed, core.KindOf(err) == core.ErrUnsupported
 				s.err = plainError(err, locales.BucketSettingsReadWhat())
+				a.notifyDlg()
 				return
 			}
 			s.state, s.err, s.unsupp = loadReady, "", false
 			s.server, s.draft, s.configuring = js, js, false
 			s.parseForm(cfg, js)
+			a.notifyDlg()
 		}
 	})
 }
@@ -335,9 +360,11 @@ func syntaxError(text string) string {
 func (a *app) validateCfg(s *cfgState) bool {
 	if msg := syntaxError(s.draft); msg != "" {
 		s.msg, s.msgOK = msg, false
+		a.notifyDlg()
 		return false
 	}
 	s.msg, s.msgOK = locales.BucketSettingsValidJson(), true
+	a.notifyDlg()
 	return true
 }
 
@@ -389,6 +416,7 @@ func (a *app) saveCfg(sec bsSection, s *cfgState, js string, remove bool) {
 		return
 	}
 	s.saving, s.msg = true, ""
+	a.notifyDlg()
 	gen, acct, bucket, cfg := bs.gen, a.accountID, bs.bucket, sec.cfg
 	a.bg(func() func() {
 		ctx, cancel := a.shortCtx()
@@ -403,6 +431,7 @@ func (a *app) saveCfg(sec bsSection, s *cfgState, js string, remove bool) {
 			bs := &a.mg.bs
 			if cfg == core.ConfigVersioning {
 				a.invalidateVersioning(acct, bucket)
+				a.ensureVersioning(acct, bucket)
 			}
 			if bs.gen != gen || !bs.open {
 				return
@@ -414,6 +443,7 @@ func (a *app) saveCfg(sec bsSection, s *cfgState, js string, remove bool) {
 			s.saving = false
 			if err != nil {
 				s.msg, s.msgOK = plainError(err, locales.BucketSettingsChangeWhat()), false
+				a.notifyDlg()
 				return
 			}
 			s.state = loadNone // read it back
@@ -421,6 +451,7 @@ func (a *app) saveCfg(sec bsSection, s *cfgState, js string, remove bool) {
 			if remove {
 				s.msg = locales.BucketSettingsRemoved()
 			}
+			a.notifyDlg()
 		}
 	})
 }
@@ -433,62 +464,102 @@ func (a *app) askRemoveCfg(sec bsSection, s *cfgState) {
 		message: locales.BucketSettingsRemoveMessage(),
 		run:     func() { a.saveCfg(sec, s, "", true) },
 	}
+	a.setConfirmOpen(true)
 }
 
 // ---- view --------------------------------------------------------------------------------
 
 // ghostDanger is a ghost button whose label is Danger-colored.
-func ghostDanger(c *ui.Context, label, tip string, disabled bool) ui.Element {
-	k := tk(c)
-	b := ui.ButtonBase(c.Key("gd:"+label)).Label(label).Tooltip(tip).Radius(RadiusControl).Height(28).Padding(0, 8).Center().Disabled(disabled)
-	switch {
-	case disabled:
-		b.Opacity(0.4)
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
+func ghostDanger(label, tip string, disabled bool) ui.Element {
+	b := ui.ButtonBase().Key("gd:"+label).Label(label).Tooltip(tip).Style(
+		style.Radius(RadiusControl), style.Height(28), style.Padding(0, 8),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Hover(style.Background(style.Palette.SurfaceHover)),
+		style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		style.Disabled(style.Opacity(0.4), style.Background(style.Transparent)),
+	)
+	if disabled {
+		b.Disabled(true)
 	}
-	return b.Children(func() { ui.Text(c, label).FontSize(sizeBody).TextColor(k.Danger).SingleLine() })
+	return b.Children(func() {
+		ui.Text(label).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Danger), style.SingleLine(true))
+	})
 }
 
-func (a *app) bucketSettingsDialog(c *ui.Context) {
+func (a *app) bucketSettingsDialog() {
+	size := ui.Current().Size()
 	bs := &a.mg.bs
-	k := tk(c)
-	_, winH := c.Size()
-	modalLayer(c, "bucket-settings", &bs.open, k.Scrim, func(backdrop, panel ui.Element) {
+	openSig := dlgOpenSig(bs.open, &bs.openSig)
+	secSig := ensureSig(&bs.sectionSig, bs.section)
+	ui.Watch(openSig.Get, func(on, _ bool) { bs.open = on })
+	ui.Watch(a.dlgRev.Get, func(_, _ uint64) { secSig.Set(bs.section) })
+	type cfgReq struct {
+		open    bool
+		section int
+		rev     uint64
+	}
+	ui.Watch(func() cfgReq {
+		return cfgReq{
+			open:    openSig.Get(),
+			section: secSig.Get(),
+			rev:     a.dlgRev.Get(),
+		}
+	}, func(r, _ cfgReq) {
+		if r.open && r.section != secDangerIndex() {
+			a.ensureCfg()
+		}
+	})
+	modalLayer("bucket-settings", openSig, ldScrim, func(backdrop, panel ui.Element) {
 		// The same card as every dialog (dialogFrame); only the height is fixed,
 		// since the nav and the pane share it and scroll inside it.
-		dialogFrame(c, panel, 760, winH)
+		dialogFrame(panel, 760, size.Peek().Height)
 		// 600 holds the 14 sections and the pinned "Empty or delete" row
 		// without scrolling; lower windows scroll the list.
-		panel.Height(min(600, max(360, winH-dialogMargin)))
-		dialogHeader(c, locales.BucketSettingsTitle(), func() {
-			ui.Text(c, bs.bucket).FontSize(sizeBody).TextColor(k.TextMuted).SingleLine().Shrink(1).MinWidth(0)
+		panel.Style(
+			style.Height(func() float32 { return min(600, max(360, size.Get().Height-dialogMargin)) }),
+			style.MaxHeight(func() float32 { return max(240, size.Get().Height-dialogMargin) }),
+		)
+		dialogHeader(func() string {
+			a.langRev.Get()
+			return locales.BucketSettingsTitle()
+		}, func() {
+			ui.Text(func() string {
+				a.dlgRev.Get()
+				return bs.bucket
+			}).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 			// Every section changes the bucket on the service: say which one.
-			ui.Spacer(c)
+			ui.Spacer()
 			// The icon is centred on the text's line; the text gives the row its
 			// baseline (AlignSelf), which the header lines up with the title's.
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(1).MinWidth(0).Children(func() {
-				ui.Icon(c, iconOf("cloud")).FontSize(12).TextColor(k.TextMuted).Shrink(0)
-				ui.Text(c, a.account().Name+" · "+serviceLabel(a.account(), a.bucketRegion(bs.bucket))).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().MinWidth(0).AlignSelf(ui.Baseline)
+			ui.Row().Style(style.Gap(4), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).Children(func() {
+				ui.Icon(iconOf("cloud")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+				ui.Text(func() string {
+					a.dlgRev.Get()
+					a.navRev.Get()
+					a.langRev.Get()
+					return a.account().Name + " · " + serviceLabel(a.account(), a.bucketRegion(bs.bucket))
+				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0), style.AlignSelf(style.Baseline))
 			})
 		})
 		// One sheet in three parts: the title, the nav beside the form, the
 		// buttons. The line between nav and form meets the lines above and below
 		// it, so those always show here (dialogW shows them only while its body
 		// scrolls).
-		divider(c, true)
-		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			a.settingsNav(c)
-			a.settingsPane(c)
+		divider(true)
+		ui.Row().Style(style.Grow(1), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+			a.settingsNav(secSig)
+			a.settingsPane(secSig)
 		})
-		divider(c, true)
-		dialogFooter(c, func() {
-			buttonRow(c, func() {
-				if secondaryButton(c, locales.CommonClose(), false).Clicked() {
-					bs.open = false
-				}
+		divider(true)
+		dialogFooter(func() {
+			ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+				buttonRow(func() {
+					secondaryButton(locales.CommonClose(), false).OnClick(func() {
+						bs.open = false
+						openSig.Set(false)
+						a.notifyDlg()
+					})
+				})
 			})
 		})
 	})
@@ -505,69 +576,108 @@ func (a *app) bucketSettingsDialog(c *ui.Context) {
 // (as a 15th row it fell below the fold even at 1440×900). Its row has the same
 // insets as the rows above, so all the labels share one left edge, and the
 // current-section fill travels between the two parts.
-func (a *app) settingsNav(c *ui.Context) {
+func (a *app) settingsNav(secSig *ui.Signal[int]) {
 	bs := &a.mg.bs
-	k := tk(c)
-	nav := ui.Column(c).Width(bsNavW).Shrink(0).MinHeight(0).BorderWidth(0, 1, 0, 0).BorderColor(k.Border)
-	fill := markOf(nav)
+	nav := ui.Column().Style(
+		style.Width(bsNavW), style.NoShrink(true), style.MinHeight(0),
+		style.BorderColor(style.Palette.Border), style.BorderWidth(0, 1, 0, 0),
+	)
+	fill := newMarkGroup()
 	nav.Children(func() {
-		ui.Scroll(c).Grow(1).MinHeight(0).ScrollbarInsets(0, scrollBarInset, 0, 0).Children(func() {
-			ui.Column(c).Padding(8, scrollGutter, 8, dialogPad-8).Gap(2).Children(func() {
-				for i, sec := range bsSections {
-					if navRow(c, fill, "sec:"+sec.label(), sec.label(), i == bs.section).Clicked() {
-						bs.section = i
+		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			ui.ScrollView().Style(style.Grow(1), style.MinHeight(0)).ScrollbarInsets(style.Pad(0, scrollBarInset, 0, 0)).Children(func() {
+				ui.Column().Style(style.Padding(8, scrollGutter, 8, dialogPad-8), style.Gap(2)).Children(func() {
+					for i, sec := range bsSections {
+						idx := i
+						lbl := sec.label()
+						navRow(fill, "sec:"+lbl, lbl, func() bool { return secSig.Get() == idx }).OnClick(func() {
+							bs.section = idx
+							secSig.Set(idx)
+							a.notifyDlg()
+						})
 					}
-				}
+				})
 			})
-		})
-		ui.Box(c).Height(1).Shrink(0).Background(k.Border)
-		ui.Column(c).Shrink(0).Padding(8, scrollGutter, 8, dialogPad-8).Children(func() {
-			if navRow(c, fill, "sec:danger", locales.BucketSettingsDangerName(), bs.section == secDangerIndex()).Clicked() {
-				bs.section = secDangerIndex()
-			}
+			ui.Box().Style(style.Height(1), style.NoShrink(true), style.Background(style.Palette.Border))
+			ui.Column().Style(style.NoShrink(true), style.Padding(8, scrollGutter, 8, dialogPad-8)).Children(func() {
+				dangerIdx := secDangerIndex()
+				navRow(fill, "sec:danger", locales.BucketSettingsDangerName(), func() bool { return secSig.Get() == dangerIdx }).OnClick(func() {
+					bs.section = dangerIdx
+					secSig.Set(dangerIdx)
+					a.notifyDlg()
+				})
+			})
 		})
 	})
 }
 
-func (a *app) settingsPane(c *ui.Context) {
+func (a *app) settingsPane(secSig *ui.Signal[int]) {
 	bs := &a.mg.bs
-	if bs.section == secDangerIndex() {
-		a.dangerPane(c)
-		return
+	type paneKey struct {
+		section     int
+		loadState   loadPhase
+		configuring bool
+		hasServer   bool
+		langRev     uint64
+		gen         int
 	}
-	a.ensureCfg()
-	sec, s := bs.cur()
-	// The title row is as high as a nav row and as far down as the first one,
-	// so the section's name stands level with the row that chose it.
-	ui.Column(c.Key("pane:"+sec.label())).Grow(1).MinWidth(0).MinHeight(0).Padding(8, 0, 0, 0).Gap(12).Justify(ui.Start).Children(func() {
-		ui.Row(c).Height(28).Padding(0, dialogPad).AlignItems(ui.Center).Shrink(0).Children(func() {
-			labelHelp(c, sec.help(), func() ui.Element { return sectionTitle(c, sec.label()) })
-		})
-		// The form scrolls with its bar in the 20px right-hand gutter; the JSON
-		// editor scrolls inside itself and takes the whole pane.
-		scrolls := s.state == loadReady && sec.form != secJSON
-		body := func() {
-			switch s.state {
-			case loadNone, loadBusy:
-				loadingLine(c, locales.CommonLoading())
-			case loadFailed:
-				if s.unsupp {
-					emptyBlock(c, "circle-alert", locales.BucketSettingsUnsupported(), "", 200)
-					return
-				}
-				errorLine(c, s.err)
-				ghostButton(c, iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).AlignSelf(ui.Start).OnClick(func() { s.state = loadNone })
-			default:
-				a.settingsBody(c, sec, s)
+	ui.DynamicOn(func() paneKey {
+		a.dlgRev.Get()
+		secIdx := secSig.Get()
+		k := paneKey{
+			section: secIdx,
+			langRev: a.langRev.Get(),
+			gen:     bs.gen,
+		}
+		if secIdx != secDangerIndex() && secIdx >= 0 && secIdx < len(bsSections) {
+			cfg := bsSections[secIdx].cfg
+			if st := bs.secs[cfg]; st != nil {
+				k.loadState = st.state
+				k.configuring = st.configuring
+				k.hasServer = st.server != ""
 			}
 		}
-		if !scrolls {
-
-			ui.Column(c).Grow(1).MinHeight(0).Padding(0, 20, 20, 20).Gap(16).Children(body)
+		return k
+	}, func(pk paneKey) {
+		if pk.section == secDangerIndex() {
+			a.dangerPane()
 			return
 		}
-		paneScroll(c, func() {
-			ui.Column(c).Padding(0, 20, 20, 20).Gap(16).Children(body)
+		sec, st := bs.cur()
+		// The title row is as high as a nav row and as far down as the first one,
+		// so the section's name stands level with the row that chose it.
+		ui.Column().Key("pane:"+sec.label()).Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Padding(8, 0, 0, 0), style.Gap(12), style.Justify(style.Start)).Children(func() {
+			ui.Row().Style(style.Height(28), style.Padding(0, dialogPad), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+				labelHelp(sec.help(), func() ui.Element { return sectionTitle(sec.label()) })
+			})
+			// The form scrolls with its bar in the 20px right-hand gutter; the JSON
+			// editor scrolls inside itself and takes the whole pane.
+			scrolls := st.state == loadReady && sec.form != secJSON
+			body := func() {
+				switch st.state {
+				case loadNone, loadBusy:
+					loadingLine(locales.CommonLoading())
+				case loadFailed:
+					if st.unsupp {
+						emptyBlock("circle-alert", locales.BucketSettingsUnsupported(), "", 200)
+						return
+					}
+					errorLine(st.err)
+					ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(style.AlignSelf(style.Start)).OnClick(func() {
+						st.state = loadNone
+						a.notifyDlg()
+					})
+				default:
+					a.settingsBody(sec, st)
+				}
+			}
+			if !scrolls {
+				ui.Column().Style(style.Grow(1), style.MinHeight(0), style.Padding(0, 20, 20, 20), style.Gap(16)).Children(body)
+				return
+			}
+			paneScroll(func() {
+				ui.Column().Style(style.Padding(0, 20, 20, 20), style.Gap(16)).Children(body)
+			})
 		})
 	})
 }
@@ -580,22 +690,24 @@ func secDangerIndex() int { return len(bsSections) }
 // in the bucket's menu: both act on the service, and reaching them through
 // here keeps them a deliberate step. Each button closes this dialog and opens
 // its own confirmation, which says again where the change goes.
-func (a *app) dangerPane(c *ui.Context) {
+func (a *app) dangerPane() {
 	bs := &a.mg.bs
 	name := bs.bucket
-	ui.Column(c.Key("pane:danger")).Grow(1).MinWidth(0).MinHeight(0).Padding(8, 0, 0, 0).Gap(12).Justify(ui.Start).Children(func() {
-		ui.Row(c).Height(28).Padding(0, dialogPad).AlignItems(ui.Center).Shrink(0).Children(func() {
-			sectionTitle(c, locales.BucketSettingsDangerName())
+	ui.Column().Key("pane:danger").Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Padding(8, 0, 0, 0), style.Gap(12), style.Justify(style.Start)).Children(func() {
+		ui.Row().Style(style.Height(28), style.Padding(0, dialogPad), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+			sectionTitle(locales.BucketSettingsDangerName())
 		})
-		paneScroll(c, func() {
-			ui.Column(c).Padding(0, 20, 20, 20).Gap(16).Children(func() {
-				a.remoteNotice(c, locales.BucketSettingsDangerNotice(), name)
-				dangerAction(c, locales.BucketDialogsEmptyAction(), locales.BucketSettingsDangerEmptyHelp(), locales.SidebarEmptyBucket(), func() {
+		paneScroll(func() {
+			ui.Column().Style(style.Padding(0, 20, 20, 20), style.Gap(16)).Children(func() {
+				a.remoteNotice(locales.BucketSettingsDangerNotice(), name)
+				dangerAction(locales.BucketDialogsEmptyAction(), locales.BucketSettingsDangerEmptyHelp(), locales.SidebarEmptyBucket(), func() {
 					bs.open = false
+					dlgSyncOpen(false, &bs.openSig)
 					a.openEmptyBucket(name)
 				})
-				dangerAction(c, locales.BucketDialogsDeleteButton(), locales.BucketSettingsDangerDeleteHelp(), locales.SidebarDeleteBucket(), func() {
+				dangerAction(locales.BucketDialogsDeleteButton(), locales.BucketSettingsDangerDeleteHelp(), locales.SidebarDeleteBucket(), func() {
 					bs.open = false
+					dlgSyncOpen(false, &bs.openSig)
 					a.openDeleteBucket(name)
 				})
 			})
@@ -605,156 +717,235 @@ func (a *app) dangerPane(c *ui.Context) {
 
 // dangerAction is one row of dangerPane: a title and what it does, and an
 // outlined Danger button that opens the confirmation.
-func dangerAction(c *ui.Context, title, help, button string, open func()) {
-	k := tk(c)
-	ui.Row(c.Key("danger:" + button)).Gap(16).AlignItems(ui.Center).Children(func() {
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, title).FontSize(sizeBody).FontWeight(500).TextColor(k.Text)
-			mutedText(c, help)
+func dangerAction(title, help, button string, open func()) {
+	ui.Row().Key("danger:"+button).Style(style.Gap(16), style.Align(style.Center)).Children(func() {
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Text(title).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text))
+			mutedText(help)
 		})
-		dangerOutlineButton(c, button, false).Shrink(0).OnClick(open)
+		dangerOutlineButton(button, false).Style(style.NoShrink(true)).OnClick(open)
 	})
 }
 
-func (a *app) settingsBody(c *ui.Context, sec bsSection, s *cfgState) {
+func (a *app) settingsBody(sec bsSection, st *cfgState) {
 	switch sec.form {
 	case secVersioning:
-		a.versioningForm(c, sec, s)
+		a.versioningForm(sec, st)
 	case secEncryption:
-		ui.Column(c).Gap(12).Children(func() {
-			formFieldHelp(c, locales.BucketSettingsDefaultEncryption(), locales.BucketSettingsDefaultEncryptionHelp(), "", func() {
-				selectBox(c, locales.BucketSettingsDefaultEncryption(), &s.sse, sseChoices(), 240)
+		sseSig := ui.NewSignal(st.sse)
+		kmsSig := ui.NewSignal(st.kms)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			sseSig.Set(st.sse)
+			kmsSig.Set(st.kms)
+		})
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			formFieldHelp(locales.BucketSettingsDefaultEncryption(), locales.BucketSettingsDefaultEncryptionHelp(), "", func() {
+				selectBox(locales.BucketSettingsDefaultEncryption(), sseSig, sseChoices(), 240).OnChange(func() {
+					st.sse = sseSig.Peek()
+					a.notifyDlg()
+				})
 			})
-			if s.sse == "aws:kms" {
-				formFieldHelp(c, locales.BucketSettingsKmsKeyId(), locales.BucketSettingsKmsKeyIdHelp(), "", func() {
-					inputBox(c, &s.kms, locales.BucketSettingsKmsKeyId(), locales.BucketSettingsKmsPlaceholder(), inputOpts{mono: true})
+			ui.Show(func() bool { return sseSig.Get() == "aws:kms" }, func() {
+				formFieldHelp(locales.BucketSettingsKmsKeyId(), locales.BucketSettingsKmsKeyIdHelp(), "", func() {
+					inputBox(kmsSig, locales.BucketSettingsKmsKeyId(), locales.BucketSettingsKmsPlaceholder(), inputOpts{mono: true}).OnChange(func() {
+						st.kms = kmsSig.Peek()
+						a.notifyDlg()
+					})
+				})
+			})
+		})
+		a.formFooter(sec, st, true)
+	case secPublicAccess:
+		var pabSigs [4]*ui.Signal[bool]
+		for i := range st.pab {
+			pabSigs[i] = ui.NewSignal(st.pab[i])
+		}
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			for i := range st.pab {
+				pabSigs[i].Set(st.pab[i])
+			}
+		})
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			labels, helps := pabLabels(), pabHelps()
+			for i := range st.pab {
+				idx := i
+				switchRowHelp(labels[idx], helps[idx], pabSigs[idx]).OnChange(func() {
+					st.pab[idx] = pabSigs[idx].Peek()
+					a.notifyDlg()
 				})
 			}
 		})
-		a.formFooter(c, sec, s, true)
-	case secPublicAccess:
-		ui.Column(c).Gap(4).Children(func() {
-			labels, helps := pabLabels(), pabHelps()
-			for i := range s.pab {
-				switchRowHelp(c, labels[i], helps[i], &s.pab[i])
-			}
-		})
-		a.formFooter(c, sec, s, true)
+		a.formFooter(sec, st, true)
 	case secOwnership:
-		formField(c, locales.BucketSettingsOwnershipName(), "", func() { selectBox(c, locales.BucketSettingsOwnershipName(), &s.owner, ownChoices(), 260) })
-		a.formFooter(c, sec, s, true)
+		ownerSig := ui.NewSignal(st.owner)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			ownerSig.Set(st.owner)
+		})
+		formField(locales.BucketSettingsOwnershipName(), "", func() {
+			selectBox(locales.BucketSettingsOwnershipName(), ownerSig, ownChoices(), 260).OnChange(func() {
+				st.owner = ownerSig.Peek()
+				a.notifyDlg()
+			})
+		})
+		a.formFooter(sec, st, true)
 	case secRequester:
-		switchRow(c, locales.BucketSettingsRequesterName(), &s.requester)
-		a.formFooter(c, sec, s, false)
+		reqSig := ui.NewSignal(st.requester)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			reqSig.Set(st.requester)
+		})
+		switchRow(locales.BucketSettingsRequesterName(), reqSig).OnChange(func() {
+			st.requester = reqSig.Peek()
+			a.notifyDlg()
+		})
+		a.formFooter(sec, st, false)
 	case secAccelerate:
-		switchRow(c, locales.BucketSettingsAccelerateName(), &s.accel)
-		a.formFooter(c, sec, s, false)
+		accSig := ui.NewSignal(st.accel)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			accSig.Set(st.accel)
+		})
+		switchRow(locales.BucketSettingsAccelerateName(), accSig).OnChange(func() {
+			st.accel = accSig.Peek()
+			a.notifyDlg()
+		})
+		a.formFooter(sec, st, false)
 	default:
-		a.jsonEditor(c, sec, s)
+		a.jsonEditor(sec, st)
 	}
 }
 
 // resultLine under a form: the last validate or save outcome.
-func (a *app) cfgMessage(c *ui.Context, s *cfgState) {
-	if s.msg == "" {
-		return
-	}
-	if s.msgOK {
-		resultLine(c, "check", tk(c).Success, s.msg)
-	} else {
-		resultLine(c, "circle-alert", tk(c).Danger, s.msg)
-	}
+func (a *app) cfgMessage(st *cfgState) {
+	ui.Dynamic(func() {
+		a.dlgRev.Get()
+		if st.msg == "" {
+			return
+		}
+		if st.msgOK {
+			resultLine("check", style.Palette.Success, st.msg)
+		} else {
+			resultLine("circle-alert", style.Palette.Danger, st.msg)
+		}
+	})
 }
 
-func (a *app) versioningForm(c *ui.Context, sec bsSection, s *cfgState) {
-	if s.server == "" {
-		ui.Column(c).Gap(12).Children(func() {
-			mutedText(c, locales.BucketSettingsNeverVersioned())
-			a.cfgMessage(c, s)
-			ui.Row(c).Children(func() {
-				if primaryButton(c, locales.BucketSettingsEnable(), s.saving).Clicked() {
-					s.verStatus = 0
-					a.saveCfg(sec, s, s.formJSON(sec.cfg), false)
-				}
+func (a *app) versioningForm(sec bsSection, st *cfgState) {
+	if st.server == "" {
+		ui.Column().Style(style.Gap(12)).Children(func() {
+			mutedText(locales.BucketSettingsNeverVersioned())
+			a.cfgMessage(st)
+			ui.Row().Children(func() {
+				primaryButton(locales.BucketSettingsEnable(), false).Disabled(func() bool {
+					a.dlgRev.Get()
+					return st.saving
+				}).OnClick(func() {
+					st.verStatus = 0
+					a.saveCfg(sec, st, st.formJSON(sec.cfg), false)
+				})
 			})
 		})
 		return
 	}
-	ui.Column(c).Gap(12).Children(func() {
-		formField(c, locales.CommonStatus(), "", func() {
-			segmented(c, &s.verStatus, locales.BucketSettingsVersioningName(), locales.CommonEnabled(), locales.CommonSuspended())
+	verSig := ui.NewSignal(st.verStatus)
+	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+		verSig.Set(st.verStatus)
+	})
+	ui.Column().Style(style.Gap(12)).Children(func() {
+		formField(locales.CommonStatus(), "", func() {
+			segmented(verSig, locales.BucketSettingsVersioningName(), locales.CommonEnabled(), locales.CommonSuspended()).OnChange(func() {
+				st.verStatus = verSig.Peek()
+				a.notifyDlg()
+			})
 		})
-		a.cfgMessage(c, s)
-		ui.Row(c).Justify(ui.End).Children(func() {
-			if primaryButton(c, locales.CommonSave(), s.saving || !s.formDirty()).Clicked() {
-				a.saveCfg(sec, s, s.formJSON(sec.cfg), false)
-			}
+		a.cfgMessage(st)
+		ui.Row().Style(style.Justify(style.End)).Children(func() {
+			primaryButton(locales.CommonSave(), false).Disabled(func() bool {
+				a.dlgRev.Get()
+				return st.saving || !st.formDirty()
+			}).OnClick(func() {
+				a.saveCfg(sec, st, st.formJSON(sec.cfg), false)
+			})
 		})
 	})
 }
 
 // formFooter is the message line and the buttons under a small form.
-func (a *app) formFooter(c *ui.Context, sec bsSection, s *cfgState, removable bool) {
-	a.cfgMessage(c, s)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if removable && s.server != "" {
-			if ghostDanger(c, locales.BucketSettingsRemoveButton(), locales.BucketSettingsRemoveTip(), s.saving).Clicked() {
-				a.askRemoveCfg(sec, s)
-			}
+func (a *app) formFooter(sec bsSection, st *cfgState, removable bool) {
+	a.cfgMessage(st)
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		if removable && st.server != "" {
+			ghostDanger(locales.BucketSettingsRemoveButton(), locales.BucketSettingsRemoveTip(), false).Disabled(func() bool {
+				a.dlgRev.Get()
+				return st.saving
+			}).OnClick(func() {
+				a.askRemoveCfg(sec, st)
+			})
 		}
-		ui.Spacer(c)
-		if primaryButton(c, locales.CommonSave(), s.saving || !s.formDirty()).Clicked() {
+		ui.Spacer()
+		primaryButton(locales.CommonSave(), false).Disabled(func() bool {
+			a.dlgRev.Get()
+			return st.saving || !st.formDirty()
+		}).OnClick(func() {
 			switch {
-			case sec.cfg == core.ConfigEncryption && s.sse == "none":
-				if s.server == "" {
+			case sec.cfg == core.ConfigEncryption && st.sse == "none":
+				if st.server == "" {
 					return
 				}
-				a.saveCfg(sec, s, "", true)
+				a.saveCfg(sec, st, "", true)
 			default:
-				a.saveCfg(sec, s, s.formJSON(sec.cfg), false)
+				a.saveCfg(sec, st, st.formJSON(sec.cfg), false)
 			}
-		}
+		})
 	})
 }
 
-func (a *app) jsonEditor(c *ui.Context, sec bsSection, s *cfgState) {
-	k := tk(c)
+func (a *app) jsonEditor(sec bsSection, st *cfgState) {
 	bs := &a.mg.bs
-	if s.server == "" && !s.configuring {
-		ui.Column(c).Grow(1).Center().Gap(4).Children(func() {
-			ui.Text(c, locales.BucketSettingsNotConfigured()).FontSize(sizeBody).FontWeight(500).TextColor(k.Text)
-			ui.Box(c).Height(8)
-			if secondaryButton(c, locales.BucketSettingsConfigure(), false).Clicked() {
-				s.draft, s.configuring, s.msg = bs.template(sec.cfg), true, ""
-			}
+	if st.server == "" && !st.configuring {
+		ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
+			ui.Text(locales.BucketSettingsNotConfigured()).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text))
+			ui.Box().Style(style.Height(8))
+			secondaryButton(locales.BucketSettingsConfigure(), false).OnClick(func() {
+				st.draft, st.configuring, st.msg = bs.template(sec.cfg), true, ""
+				a.notifyDlg()
+			})
 		})
 		return
 	}
-	a.codeEditor(c, sec, s)
-	a.cfgMessage(c, s)
-	changed := strings.TrimSpace(s.draft) != "" && s.draft != s.server
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if sec.deletable && s.server != "" {
-			if ghostDanger(c, locales.BucketSettingsRemoveButton(), locales.BucketSettingsRemoveTip(), s.saving).Clicked() {
-				a.askRemoveCfg(sec, s)
+	a.codeEditor(sec, st)
+	a.cfgMessage(st)
+	ui.Row().Style(style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		if sec.deletable && st.server != "" {
+			ghostDanger(locales.BucketSettingsRemoveButton(), locales.BucketSettingsRemoveTip(), false).Disabled(func() bool {
+				a.dlgRev.Get()
+				return st.saving
+			}).OnClick(func() {
+				a.askRemoveCfg(sec, st)
+			})
+		}
+		ui.Spacer()
+		secondaryButton(locales.BucketSettingsValidate(), false).Disabled(func() bool {
+			a.dlgRev.Get()
+			return st.saving
+		}).OnClick(func() {
+			a.validateCfg(st)
+		})
+		primaryButton(locales.CommonSave(), false).Disabled(func() bool {
+			a.dlgRev.Get()
+			changed := strings.TrimSpace(st.draft) != "" && st.draft != st.server
+			return st.saving || !changed
+		}).OnClick(func() {
+			if a.validateCfg(st) {
+				st.msg = ""
+				a.saveCfg(sec, st, st.draft, false)
 			}
-		}
-		ui.Spacer(c)
-		if secondaryButton(c, locales.BucketSettingsValidate(), s.saving).Clicked() {
-			a.validateCfg(s)
-		}
-		if primaryButton(c, locales.CommonSave(), s.saving || !changed).Clicked() && a.validateCfg(s) {
-			s.msg = ""
-			a.saveCfg(sec, s, s.draft, false)
-		}
+		})
 	})
 }
 
 // codeTheme colors the JSON editor from the design tokens alone: neutral
 // text, muted strings, subtle punctuation, Danger for invalid input.
-func codeTheme(c *ui.Context) *editor.Theme {
-	k := tk(c)
-	th := editor.DefaultTheme(c.Theme())
+func codeTheme(k tokens, uiTheme *ui.Theme) *editor.Theme {
+	th := editor.DefaultTheme(uiTheme)
 	th.Background, th.Text = k.Surface, k.Text
 	th.LineNumber, th.ActiveLineNumber = k.TextSubtle, k.TextMuted
 	th.ActiveLine = k.ActiveFill.Alpha(0.5)
@@ -775,34 +966,71 @@ func codeTheme(c *ui.Context) *editor.Theme {
 }
 
 // codeEditor is the JSON text of a section in mygo's code editor, kept in
-// step with s.draft (which the rest of the dialog reads and writes).
-func (a *app) codeEditor(c *ui.Context, sec bsSection, s *cfgState) {
-	k := tk(c)
-	if s.ed == nil {
-		buf := editor.NewBuffer(s.draft)
+// step with st.draft (which the rest of the dialog reads and writes).
+func (a *app) codeEditor(sec bsSection, st *cfgState) {
+	readTok := tokensReader()
+	readTheme := themeReader()
+	if st.ed == nil {
+		buf := editor.NewBuffer(st.draft)
 		buf.SetLanguage(editor.LanguageNamed("json"))
-		s.ed = &editor.State{Buffer: buf, NoFolding: true, Label: locales.BucketSettingsEditorLabel(sec.label())}
-		s.edText, s.edVer = s.draft, buf.Version()
-	} else if s.draft != s.edText { // set from outside: loaded, templated, reloaded
-		s.ed.Buffer.Reset(s.draft)
-		s.edText, s.edVer = s.draft, s.ed.Buffer.Version()
+		st.ed = &editor.State{
+			Buffer:    buf,
+			NoFolding: true,
+			Label:     locales.BucketSettingsEditorLabel(sec.label()),
+			Theme:     codeTheme(tkPeek(), ui.Untrack(readTheme)),
+		}
+		st.edText, st.edVer = st.draft, buf.Version()
 	}
-	s.ed.Label = locales.BucketSettingsEditorLabel(sec.label())
-	s.ed.Theme = codeTheme(c)
+
+	// Keep editor theme & label synced with theme cross-fade and locale changes.
+	type editorChrome struct {
+		tok   tokens
+		theme *ui.Theme
+		label string
+		lang  uint64
+	}
+	ui.WatchFunc(func() editorChrome {
+		lang := a.langRev.Get()
+		return editorChrome{
+			tok:   readTok(),
+			theme: readTheme(),
+			label: locales.BucketSettingsEditorLabel(sec.label()),
+			lang:  lang,
+		}
+	}, func(v, _ editorChrome) {
+		st.ed.Theme = codeTheme(v.tok, v.theme)
+		st.ed.Label = v.label
+		st.ed.Refresh()
+	}, func(x, y editorChrome) bool { return x == y })
+
+	// Follow external draft updates (reload, template) while the editor is mounted.
+	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+		if st.draft != st.edText {
+			st.ed.Buffer.Reset(st.draft)
+			st.edText, st.edVer = st.draft, st.ed.Buffer.Version()
+			st.ed.Refresh()
+		}
+	})
+
+	// Track user edits reactively via st.ed.Version() and sync back to st.draft.
+	ui.Watch(st.ed.Version, func(v, _ uint64) {
+		if v != st.edVer {
+			st.draft = st.ed.Buffer.String()
+			st.edText, st.edVer = st.draft, v
+			st.msg = ""
+			a.notifyDlg()
+		}
+	})
+
 	// An input like any other: Surface, a BorderStrong outline, Focus while it
 	// has the keyboard.
-	box := ui.Column(c.Key("jsonbox:" + string(sec.cfg))).Grow(1).MinHeight(120).Radius(RadiusControl).Background(k.Surface).Clip()
-	if s.ed.Focused() {
-		box.Border(1, k.Focus)
-	} else {
-		box.Border(1, k.BorderStrong)
-	}
+	box := ui.Column().Key("jsonbox:"+string(sec.cfg)).Style(
+		style.Grow(1), style.MinHeight(120), style.Radius(RadiusControl),
+		style.Background(style.Palette.Surface), style.Overflow(style.Clip),
+		style.BorderWidth(1), style.BorderColor(style.Palette.BorderStrong),
+		style.FocusWithin(style.BorderColor(style.Palette.Focus)),
+	)
 	box.Children(func() {
-		editor.View(c, s.ed).Grow(1).FillWidth()
+		editor.View(st.ed).Style(style.Grow(1), style.Width(style.Fill))
 	})
-	if v := s.ed.Buffer.Version(); v != s.edVer {
-		s.draft = s.ed.Buffer.String()
-		s.edText, s.edVer = s.draft, v
-		s.msg = ""
-	}
 }

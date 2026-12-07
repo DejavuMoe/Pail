@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,8 @@ type tagsForm struct {
 }
 
 func (t *tagsForm) load(key string, gen int, tags map[string]string) {
-	*t = tagsForm{key: key, gen: gen, ready: true, base: maps.Clone(tags), items: tagItems(tags)}
+	edit := t.edit.reset()
+	*t = tagsForm{key: key, gen: gen, ready: true, base: maps.Clone(tags), items: tagItems(tags), edit: edit}
 }
 
 // tagItems is tags as unedited rows, sorted by key.
@@ -99,23 +101,72 @@ func (a *app) ensureTags() {
 		return
 	}
 	t.load(keys[0], a.headGen, a.head.Tags)
+	a.notifyHead()
 }
 
 // tagsTab is the Tags tab: key/value rows with add and remove.
-func (a *app) tagsTab(c *ui.Context) {
-	a.ensureTags()
+func (a *app) tagsTab() {
+	type tagsReq struct {
+		scope   Scope
+		selLen  int
+		headRev uint64
+		listRev uint64
+		delOn   bool
+	}
+	ui.Watch(func() tagsReq {
+		return tagsReq{
+			scope:   a.scopeSig.Get(),
+			selLen:  a.selSet.Len(),
+			headRev: a.headRev.Get(),
+			listRev: a.listingRev.Get(),
+			delOn:   a.deletedModeSig.Get(),
+		}
+	}, func(_, _ tagsReq) {
+		a.ensureTags()
+	})
 	t := &a.mg.tags
-	if a.head.TagsErr != nil {
-		mutedText(c, locales.EditTagsUnavailable(humanError(a.head.TagsErr)))
-		return
+	type tagsMode struct {
+		state   int // 0 not ready, 1 err, 2 ready
+		langRev uint64
 	}
-	if !t.ready {
-		return
-	}
-	ui.Column(c).Gap(8).Children(func() {
-		labelHelp(c, locales.EditTagsHelp(), func() ui.Element { return sectionTitle(c, locales.EditTagsTitle()).FontSize(sizeBody) })
-		kvList(c, &t.edit, &t.items, kvOpts{prefix: "t", editable: true, maxItems: maxObjectTags, keyHint: locales.EditTagsKeyHint(),
-			addLabel: locales.EditTagsAdd(), errAt: t.errAt})
+	ui.DynamicOn(func() tagsMode {
+		a.headRev.Get()
+		st := 0
+		if a.head.TagsErr != nil {
+			st = 1
+		} else if t.ready {
+			st = 2
+		}
+		return tagsMode{state: st, langRev: a.langRev.Get()}
+	}, func(m tagsMode) {
+		switch m.state {
+		case 1:
+			mutedText(func() string {
+				a.headRev.Get()
+				a.langRev.Get()
+				if a.head.TagsErr == nil {
+					return ""
+				}
+				return locales.EditTagsUnavailable(humanError(a.head.TagsErr))
+			})
+		case 2:
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				labelHelp(locales.EditTagsHelp(), func() ui.Element { return sectionTitle(locales.EditTagsTitle()).Style(s.FontSize(sizeBody)) })
+				kvList(&t.edit, &t.items, kvOpts{
+					prefix:   "t",
+					editable: true,
+					maxItems: maxObjectTags,
+					keyHint:  locales.EditTagsKeyHint(),
+					addLabel: locales.EditTagsAdd(),
+					errAt:    t.errAt,
+					rev:      a.headRev,
+					onChange: func() {
+						t.fix = false
+						a.notifyHead()
+					},
+				})
+			})
+		}
 	})
 }
 
@@ -130,12 +181,14 @@ func (a *app) saveTags() {
 	}
 	if !t.valid() {
 		t.fix = true
+		a.notifyHead()
 		return
 	}
 	tags := t.result()
 	loc, key := a.scope, t.key
 	gen := t.gen
 	t.saving, t.err, t.fix = true, "", false
+	a.notifyHead()
 	a.bg(func() func() {
 		ctx, cancel := a.shortCtx()
 		defer cancel()
@@ -152,6 +205,7 @@ func (a *app) saveTags() {
 			t.saving = false
 			if err != nil {
 				t.err = humanError(err)
+				a.notifyHead()
 				return
 			}
 			t.base = maps.Clone(tags)
@@ -167,6 +221,7 @@ func (a *app) saveTags() {
 					it.baseVal, it.isNew, it.touched = base, !saved, saved && it.val != base
 				}
 			}
+			a.notifyHead()
 			a.toast(locales.CommonSaved())
 		}
 	})

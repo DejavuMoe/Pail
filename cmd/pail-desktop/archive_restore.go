@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -13,13 +14,14 @@ import (
 // Archive are copied back for a number of days before they can be read.
 
 type archiveForm struct {
-	open  bool
-	scope rewriteScope
-	est   estState
-	days  string
-	tier  int // index into archiveTiers
-	busy  bool
-	err   string
+	open    bool
+	openSig *ui.Signal[bool]
+	scope   rewriteScope
+	est     estState
+	days    string
+	tier    int // index into archiveTiers
+	busy    bool
+	err     string
 }
 
 var archiveTiers = []core.RestoreTier{core.TierStandard, core.TierBulk, core.TierExpedited}
@@ -42,14 +44,18 @@ func (a *app) openArchiveRestore() {
 	}
 	f := &a.objOps.ar
 	f.est.stop()
-	*f = archiveForm{open: true, scope: rewriteScope{loc: a.scope, keys: keys}, days: "7"}
+	sig := ensureSig(&f.openSig, false)
+	*f = archiveForm{open: true, openSig: sig, scope: rewriteScope{loc: a.scope, keys: keys}, days: "7"}
+	sig.Set(true)
 	a.countScope(&f.est, f.scope.selection(), a.selectionEstimate(keys))
 }
 
 func (a *app) closeArchiveRestore() {
 	f := &a.objOps.ar
 	f.open = false
+	dlgSyncOpen(false, &f.openSig)
 	f.est.stop()
+	a.notifyDlg()
 }
 
 func (a *app) submitArchiveRestore() {
@@ -61,16 +67,19 @@ func (a *app) submitArchiveRestore() {
 	sel, loc := f.scope.selection(), f.scope.loc
 	opt := core.ArchiveRestoreOptions{Days: days, Tier: archiveTiers[f.tier]}
 	f.busy, f.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		id, err := a.svc.RestoreArchived(sel, opt)
 		return func() {
 			f.busy = false
 			if err != nil {
 				f.err = humanError(err)
+				a.notifyDlg()
 				return
 			}
 			a.closeArchiveRestore()
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.follow(id, func(t Task) {
 				sum := a.bulkSummary(t)
 				switch {
@@ -94,53 +103,94 @@ func (a *app) submitArchiveRestore() {
 }
 
 // archiveDialog draws the Restore from archive dialog.
-func (a *app) archiveDialog(c *ui.Context) {
+func (a *app) archiveDialog() {
 	f := &a.objOps.ar
-	was := f.open
-	_, daysOK := f.archiveDays()
-	dialogW(c, &f.open, locales.ArchiveTitle(), 460, func() {
-		ui.Column(c).Gap(8).Children(func() {
-			fieldRow(c, locales.CommonAccount(), a.account().Name, false)
-			fieldRow(c, locales.CommonBucket(), f.scope.loc.Bucket, false)
-			fieldRow(c, locales.RewriteScope(), f.scope.describe(), false)
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if !on && prev && f.open {
+			a.closeArchiveRestore()
+		} else {
+			f.open = on
+		}
+	})
+	dialogW(openSig, func() string {
+		a.langRev.Get()
+		return locales.ArchiveTitle()
+	}, 460, func() {
+		daysSig := ui.NewSignal(f.days)
+		tierSig := ui.NewSignal(f.tier)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			daysSig.Set(f.days)
+			tierSig.Set(f.tier)
 		})
-		if len(f.scope.keys) > 1 {
-			keyListBlock(c, f.scope.keys)
-		}
-		daysErr := ""
-		if strings.TrimSpace(f.days) != "" && !daysOK {
-			daysErr = locales.ArchiveDaysInvalid(strconv.Itoa(core.MaxRestoreDays))
-		}
-		formFieldHelp(c, locales.ArchiveDays(), locales.ArchiveDaysHelp(), daysErr, func() {
-			in := inputBox(c, &f.days, locales.ArchiveDays(), "7", inputOpts{focus: true, invalid: daysErr != ""}).Width(120)
-			if in.Changed() {
-				f.err = ""
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				fieldRow(locales.CommonAccount(), a.account().Name, false)
+				fieldRow(locales.CommonBucket(), f.scope.loc.Bucket, false)
+				fieldRow(locales.RewriteScope(), f.scope.describe(), false)
+			})
+			if len(f.scope.keys) > 1 {
+				keyListBlock(f.scope.keys)
 			}
-			if in.Submitted() {
+		})
+		daysErr := func() string {
+			a.langRev.Get()
+			txt := strings.TrimSpace(daysSig.Get())
+			if txt == "" {
+				return ""
+			}
+			n, err := strconv.Atoi(txt)
+			if err != nil || n < 1 || n > core.MaxRestoreDays {
+				return locales.ArchiveDaysInvalid(strconv.Itoa(core.MaxRestoreDays))
+			}
+			return ""
+		}
+		formFieldHelp(locales.ArchiveDays(), locales.ArchiveDaysHelp(), daysErr, func() {
+			in := inputBox(daysSig, locales.ArchiveDays(), "7", inputOpts{
+				focus:     true,
+				width:     120,
+				invalidFn: func() bool { return daysErr() != "" },
+			})
+			in.OnChange(func() {
+				f.days = daysSig.Peek()
+				f.err = ""
+				a.notifyDlg()
+			})
+			in.OnSubmit(func() {
 				a.submitArchiveRestore()
-			}
+			})
 		})
-		formFieldHelp(c, locales.ArchiveTier(), locales.ArchiveTierHelp(), "", func() {
-			if segmented(c, &f.tier, locales.ArchiveTier(), archiveTierLabels()...) {
+		formFieldHelp(locales.ArchiveTier(), locales.ArchiveTierHelp(), "", func() {
+			segmented(tierSig, locales.ArchiveTier(), archiveTierLabels()...).OnChange(func() {
+				f.tier = tierSig.Peek()
 				f.err = ""
-			}
+				a.notifyDlg()
+			})
 		})
-		ui.Column(c).Gap(2).Children(func() {
-			countRow(c, &f.est)
-			if f.est.state == delFailed {
-				mutedText(c, f.est.err)
-			}
-			mutedText(c, locales.ArchiveNote())
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				countRow(&f.est)
+				if f.est.state == delFailed {
+					mutedText(f.est.err)
+				}
+				mutedText(locales.ArchiveNote())
+			})
 		})
 	}, func() {
-		if f.err != "" {
-			errorLine(c, f.err)
-		}
-		confirmButtons(c, primaryButton, locales.ArchiveSubmit(), f.busy || !daysOK, func() { f.open = false }, a.submitArchiveRestore)
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if f.err != "" {
+				errorLine(f.err)
+			}
+			_, daysOK := f.archiveDays()
+			confirmButtons(primaryButton, locales.ArchiveSubmit(), f.busy || !daysOK, a.closeArchiveRestore, a.submitArchiveRestore)
+		})
 	})
-	if was && !f.open {
-		a.closeArchiveRestore()
-	}
 }
 
 // restoreStatusText words an x-amz-restore value for the inspector.

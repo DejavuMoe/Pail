@@ -6,19 +6,21 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // aclForm is the Permissions tab of a single object.
 type aclForm struct {
-	key      string
-	gen      int
-	state    loadPhase
-	acl      core.ACL
-	err      string
-	unsupp   bool // the bucket or provider has no ACLs
-	canned   string
-	applying bool
+	key       string
+	gen       int
+	state     loadPhase
+	acl       core.ACL
+	err       string
+	unsupp    bool // the bucket or provider has no ACLs
+	canned    string
+	cannedSig *ui.Signal[string]
+	applying  bool
 }
 
 // cannedChoices are the canned ACLs a user can pick, labelled in the language
@@ -123,7 +125,9 @@ func (a *app) ensureACL() {
 	if f.key == key && f.state != loadNone {
 		return
 	}
-	*f = aclForm{key: key, state: loadBusy, gen: f.gen + 1}
+	sig := ensureSig(&f.cannedSig, "")
+	*f = aclForm{key: key, state: loadBusy, gen: f.gen + 1, cannedSig: sig}
+	sig.Set("")
 	gen, loc := f.gen, a.scope
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
@@ -138,59 +142,89 @@ func (a *app) ensureACL() {
 				f.state = loadFailed
 				f.unsupp = core.KindOf(err) == core.ErrUnsupported
 				f.err = plainError(err, locales.EditAclReadWhat())
+				a.notifyHead()
 				return
 			}
 			f.state, f.acl, f.canned = loadReady, acl, cannedOf(acl)
+			setSig(&f.cannedSig, f.canned)
+			a.notifyHead()
 		}
 	})
 }
 
 // permissionsTab is the Permissions tab: owner, grants and the canned ACL.
-func (a *app) permissionsTab(c *ui.Context) {
-	a.ensureACL()
+func (a *app) permissionsTab() {
+	type aclReq struct {
+		scope   Scope
+		selLen  int
+		inspTab int
+		delOn   bool
+		headRev uint64
+		listRev uint64
+	}
+	ui.Watch(func() aclReq {
+		return aclReq{
+			scope:   a.scopeSig.Get(),
+			selLen:  a.selSet.Len(),
+			inspTab: a.inspTabSig.Get(),
+			delOn:   a.deletedModeSig.Get(),
+			headRev: a.headRev.Get(),
+			listRev: a.listingRev.Get(),
+		}
+	}, func(_, _ aclReq) {
+		a.ensureACL()
+	})
 	f := &a.mg.acl
-	k := tk(c)
-	switch f.state {
-	case loadNone, loadBusy:
-		loadingLine(c, locales.EditAclLoading())
-		return
-	case loadFailed:
-		if f.unsupp {
-			emptyBlock(c, "shield", locales.EditAclDisabled(), "", 200)
+	ui.Dynamic(func() {
+		a.headRev.Get()
+		a.langRev.Get()
+		switch f.state {
+		case loadNone, loadBusy:
+			loadingLine(locales.EditAclLoading())
+			return
+		case loadFailed:
+			if f.unsupp {
+				emptyBlock("shield", locales.EditAclDisabled(), "", 200)
+				return
+			}
+			errorLine(f.err)
+			ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start)).OnClick(func() {
+				f.state = loadNone
+				a.notifyHead()
+			})
 			return
 		}
-		errorLine(c, f.err)
-		ghostButton(c, iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).AlignSelf(ui.Start).OnClick(func() { f.state = loadNone })
-		return
-	}
-	ui.Column(c).Gap(16).Children(func() {
-		ui.Column(c).Gap(8).Children(func() {
-			sectionTitle(c, locales.EditAclAccess()).FontSize(sizeBody)
-			choices := cannedChoices()
-			if f.canned == "" {
-				choices = append([]choice{{"", locales.EditAclCustom()}}, choices...)
-			}
-			formFieldHelp(c, locales.EditAclCanned(), locales.EditAclCannedHelp(), "", func() {
-				if selectBox(c, locales.EditAclCanned(), &f.canned, choices, 0) {
-					a.chooseCanned(f.canned)
+		cannedSig := ensureSig(&f.cannedSig, f.canned)
+		ui.Column().Style(s.Gap(16)).Children(func() {
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				sectionTitle(locales.EditAclAccess()).Style(s.FontSize(sizeBody))
+				choices := cannedChoices()
+				if f.canned == "" {
+					choices = append([]choice{{"", locales.EditAclCustom()}}, choices...)
+				}
+				formFieldHelp(locales.EditAclCanned(), locales.EditAclCannedHelp(), "", func() {
+					selectBox(locales.EditAclCanned(), cannedSig, choices, 0).OnChange(func() {
+						f.canned = cannedSig.Peek()
+						a.chooseCanned(f.canned)
+					})
+				})
+				if f.err != "" {
+					errorLine(f.err)
 				}
 			})
-			if f.err != "" {
-				errorLine(c, f.err)
-			}
-		})
-		ui.Column(c).Gap(8).Children(func() {
-			sectionTitle(c, locales.EditAclGrants()).FontSize(sizeBody)
-			kvRow(c, locales.EditAclOwner(), f.acl.Owner, true, kvCopy{locales.EditAclCopyOwnerId(), locales.EditAclOwnerCopied()})
-			if len(f.acl.Grants) == 0 {
-				mutedText(c, locales.CommonNone())
-			}
-			for i, g := range f.acl.Grants {
-				ui.Row(c.Key(i)).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, granteeLabel(g, f.acl.Owner)).FontSize(sizeBody).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0)
-					ui.Text(c, permissionLabel(g.Permission)).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(0)
-				})
-			}
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				sectionTitle(locales.EditAclGrants()).Style(s.FontSize(sizeBody))
+				kvRow(locales.EditAclOwner(), f.acl.Owner, true, kvCopy{locales.EditAclCopyOwnerId(), locales.EditAclOwnerCopied()})
+				if len(f.acl.Grants) == 0 {
+					mutedText(locales.CommonNone())
+				}
+				for i, g := range f.acl.Grants {
+					ui.Row().Key(i).Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(granteeLabel(g, f.acl.Owner)).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(permissionLabel(g.Permission)).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+					})
+				}
+			})
 		})
 	})
 }
@@ -210,8 +244,11 @@ func (a *app) chooseCanned(canned string) {
 		}
 		rows := append(a.scopeRows(loc), KV{locales.EditAclObject(), key})
 		a.confirm = confirmState{open: true, title: locales.EditAclMakePublicTitle(), rows: rows, message: msg, action: locales.EditAclMakePublic(), run: apply}
+		a.setConfirmOpen(true)
 		// Show what the ACL is until the user confirms.
 		f.canned = cannedOf(f.acl)
+		setSig(&f.cannedSig, f.canned)
+		a.notifyHead()
 		return
 	}
 	apply()
@@ -220,6 +257,7 @@ func (a *app) chooseCanned(canned string) {
 func (a *app) applyCanned(loc Scope, key, canned string) {
 	f := &a.mg.acl
 	f.applying, f.err = true, ""
+	a.notifyHead()
 	gen := f.gen
 	a.bg(func() func() {
 		ctx, cancel := a.shortCtx()
@@ -239,11 +277,15 @@ func (a *app) applyCanned(loc Scope, key, canned string) {
 			if err != nil {
 				f.err = plainError(err, locales.EditAclChangeWhat())
 				f.canned = cannedOf(f.acl)
+				setSig(&f.cannedSig, f.canned)
+				a.notifyHead()
 				return
 			}
 			if rerr == nil {
 				f.acl, f.canned = acl, cannedOf(acl)
+				setSig(&f.cannedSig, f.canned)
 			}
+			a.notifyHead()
 			a.toast(locales.EditAclUpdated())
 		}
 	})

@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -25,15 +26,18 @@ type objOpsState struct {
 // objOpsModalOpen reports whether one of these dialogs holds the keyboard.
 func (a *app) objOpsModalOpen() bool {
 	m := &a.objOps
-	return m.rw.open || m.bc.open || m.sg.open || m.ar.open
+	return dlgIsOpen(m.rw.open, m.rw.openSig) ||
+		dlgIsOpen(m.bc.open, m.bc.openSig) ||
+		dlgIsOpen(m.sg.open, m.sg.openSig) ||
+		dlgIsOpen(m.ar.open, m.ar.openSig)
 }
 
 // objOpsDialogs draws the object-operation dialogs.
-func (a *app) objOpsDialogs(c *ui.Context) {
-	a.rewriteDialog(c)
-	a.bucketCopyDialog(c)
-	a.signedDialog(c)
-	a.archiveDialog(c)
+func (a *app) objOpsDialogs() {
+	a.rewriteDialog()
+	a.bucketCopyDialog()
+	a.signedDialog()
+	a.archiveDialog()
 }
 
 // ---- scope counts ------------------------------------------------------------------------------
@@ -79,9 +83,11 @@ func (a *app) countScope(e *estState, sel core.Selection, known *core.Estimate) 
 	e.err = ""
 	if known != nil {
 		e.est, e.state = *known, delReady
+		a.notifyDlg()
 		return
 	}
 	e.est, e.state = core.Estimate{}, delCounting
+	a.notifyDlg()
 	gen := e.gen
 	ctx, cancel := a.timeout(2 * time.Minute)
 	e.cancel = cancel
@@ -94,26 +100,27 @@ func (a *app) countScope(e *estState, sel core.Selection, known *core.Estimate) 
 			}
 			if err != nil {
 				e.state, e.err = delFailed, humanError(err)
+				a.notifyDlg()
 				return
 			}
 			e.est, e.state = est, delReady
+			a.notifyDlg()
 		}
 	})
 }
 
 // countRow draws the summary line with its spinner while counting.
-func countRow(c *ui.Context, e *estState) {
-	countLine(c, e.state == delCounting, e.summary())
+func countRow(e *estState) {
+	countLine(e.state == delCounting, e.summary())
 }
 
 // countLine is a count summary in 13px / 500, after a 12px Spinner while counting.
-func countLine(c *ui.Context, counting bool, summary string) {
-	k := tk(c)
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+func countLine(counting bool, summary string) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 		if counting {
-			ui.Spinner(c).Size(12, 12)
+			ui.Spinner().Style(s.Width(12), s.Height(12))
 		}
-		ui.Text(c, summary).FontSize(sizeBody).FontWeight(500).TextColor(k.Text)
+		ui.Text(summary).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 	})
 }
 
@@ -139,15 +146,14 @@ func (a *app) selectionEstimate(keys []string) *core.Estimate {
 
 // keyListBlock is the dialog's list of keys: Sidebar fill, 12px mono, five
 // lines and then "and N more".
-func keyListBlock(c *ui.Context, keys []string) {
-	k := tk(c)
-	well(c, ui.Column(c).Gap(2).Padding(8, 10)).Children(func() {
+func keyListBlock(keys []string) {
+	well(ui.Column().Style(s.Gap(2), s.Padding(8, 10))).Children(func() {
 		for i, key := range keys {
 			if i == 5 {
-				ui.Text(c, locales.ScopeCountMore(groupInt(len(keys)-5))).FontSize(sizeSecondary).TextColor(k.TextMuted)
+				ui.Text(locales.ScopeCountMore(groupInt(len(keys)-5))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
 				break
 			}
-			mono(tipIfCut(ui.Text(c.Key(i), key).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().TruncateStart(), key))
+			mono(tipIfCut(ui.Text(key).Key(i).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true)).TruncateStart(), key))
 		}
 	})
 }

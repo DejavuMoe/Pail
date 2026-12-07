@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -43,7 +44,8 @@ func (a *app) downloadBucket(name string) {
 						a.toast(locales.BucketCopyDownloadFailed(humanError(err)))
 						return
 					}
-					a.transfersOpen, a.transTab = true, 0
+					a.setTransfersOpen(true)
+					a.setTransTab(0)
 					a.addWatch(gid, &watch{loc: loc, kind: "download", dest: dest})
 				}
 			})
@@ -55,6 +57,7 @@ func (a *app) downloadBucket(name string) {
 
 type bucketCopyForm struct {
 	open       bool
+	openSig    *ui.Signal[bool]
 	move       bool
 	confirming bool // a move waits for its second, Danger confirmation
 	src        Scope
@@ -112,17 +115,21 @@ func (a *app) openBucketCopy(name string, move bool) {
 	}
 	f := &a.objOps.bc
 	f.est.stop()
-	*f = bucketCopyForm{open: true, move: move, src: a.bucketRoot(name), conflict: string(a.svc.Settings().Conflict)}
+	sig := ensureSig(&f.openSig, false)
+	*f = bucketCopyForm{open: true, openSig: sig, move: move, src: a.bucketRoot(name), conflict: string(a.svc.Settings().Conflict)}
 	if ch := a.destChoices(name); len(ch) > 0 {
 		f.dest = ch[0].Value
 	}
+	sig.Set(true)
 	a.countScope(&f.est, core.Selection{Location: f.src, All: true}, nil)
 }
 
 func (a *app) closeBucketCopy() {
 	f := &a.objOps.bc
 	f.open = false
+	dlgSyncOpen(false, &f.openSig)
 	f.est.stop()
+	a.notifyDlg()
 }
 
 func (f *bucketCopyForm) canSubmit() bool {
@@ -138,6 +145,7 @@ func (a *app) submitBucketCopy() {
 	src, dest, move := f.src, f.destScope(a.accountID), f.move
 	opt := core.CopyOptions{Conflict: core.ConflictPolicy(f.conflict), Move: move}
 	f.busy, f.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		id, err := a.svc.Copy(core.Selection{Location: src, All: true}, dest, opt)
 		return func() {
@@ -145,95 +153,147 @@ func (a *app) submitBucketCopy() {
 			if err != nil {
 				f.err = humanError(err)
 				f.confirming = false
+				a.notifyDlg()
 				return
 			}
 			a.closeBucketCopy()
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.follow(id, a.copyDone(move, src, dest))
 		}
 	})
 }
 
-func (a *app) bucketCopyDialog(c *ui.Context) {
+func (a *app) bucketCopyDialog() {
 	f := &a.objOps.bc
-	was := f.open
-	title := locales.BucketCopyCopyTitle()
-	if f.move {
-		title = locales.BucketCopyMoveTitle()
-	}
-	if f.confirming {
-		title = locales.BucketCopyMoveConfirmTitle(f.src.Bucket)
-	}
-	dialogW(c, &f.open, title, 440, func() {
-		dest := f.destScope(a.accountID)
-		where := dest.Bucket + "/" + dest.Prefix
-		ui.Column(c).Gap(8).Children(func() {
-			fieldRow(c, locales.CommonAccount(), a.account().Name, false)
-			fieldRow(c, locales.BucketCopyFrom(), f.src.Bucket, false)
-			if f.confirming {
-				fieldRow(c, locales.BucketCopyTo(), where, true)
-			}
-		})
-		if f.confirming {
-			ui.Column(c).Gap(2).Children(func() {
-				countRow(c, &f.est)
-				mutedText(c, locales.BucketCopyMoveWarning(f.src.Bucket))
-			})
+	openSig := dlgOpenSig(f.open, &f.openSig)
+	ui.Watch(openSig.Get, func(on, prev bool) {
+		if !on && prev && f.open {
+			a.closeBucketCopy()
 		} else {
+			f.open = on
+		}
+	})
+	dialogW(openSig, func() string {
+		a.dlgRev.Get()
+		a.langRev.Get()
+		if f.confirming {
+			return locales.BucketCopyMoveConfirmTitle(f.src.Bucket)
+		}
+		if f.move {
+			return locales.BucketCopyMoveTitle()
+		}
+		return locales.BucketCopyCopyTitle()
+	}, 440, func() {
+		destSig := ui.NewSignal(f.dest)
+		prefixSig := ui.NewSignal(f.prefix)
+		conflictSig := ui.NewSignal(f.conflict)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			destSig.Set(f.dest)
+			prefixSig.Set(f.prefix)
+			conflictSig.Set(f.conflict)
+		})
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			dest := f.destScope(a.accountID)
+			where := dest.Bucket + "/" + dest.Prefix
+			ui.Column().Style(style.Gap(8)).Children(func() {
+				fieldRow(locales.CommonAccount(), a.account().Name, false)
+				fieldRow(locales.BucketCopyFrom(), f.src.Bucket, false)
+				if f.confirming {
+					fieldRow(locales.BucketCopyTo(), where, true)
+				}
+			})
+		})
+		ui.Show(func() bool {
+			a.dlgRev.Get()
+			return f.confirming
+		}, func() {
+			ui.Dynamic(func() {
+				a.dlgRev.Get()
+				a.langRev.Get()
+				ui.Column().Style(style.Gap(2)).Children(func() {
+					countRow(&f.est)
+					mutedText(locales.BucketCopyMoveWarning(f.src.Bucket))
+				})
+			})
+		}, func() {
 			choices := a.destChoices(f.src.Bucket)
-			formField(c, locales.BucketCopyTargetBucket(), "", func() {
+			formField(locales.BucketCopyTargetBucket(), "", func() {
 				if len(choices) == 0 {
-					mutedText(c, locales.BucketCopyNoOther())
+					mutedText(locales.BucketCopyNoOther())
 					return
 				}
-				if selectBox(c, locales.BucketCopyTargetBucket(), &f.dest, choices, 0) {
+				selectBox(locales.BucketCopyTargetBucket(), destSig, choices, 0).OnChange(func() {
+					f.dest = destSig.Peek()
 					f.err = ""
-				}
+					a.notifyDlg()
+				})
 			})
-			formFieldHelp(c, locales.BucketCopyTargetPrefix(), locales.BucketCopyTargetPrefixHelp(), f.prefixError(), func() {
-				in := inputBox(c, &f.prefix, locales.BucketCopyTargetPrefix(), locales.BucketCopyPrefixPlaceholder(), inputOpts{mono: true, invalid: f.prefixError() != ""})
-				if in.Changed() {
-					f.err = ""
-				}
-				if in.Submitted() {
-					a.bucketCopyGo()
-				}
-			})
-			formField(c, locales.BucketCopyIfExists(), "", func() {
-				selectBox(c, locales.BucketCopyConflictPolicy(), &f.conflict, conflictChoices(), 0)
-			})
-			countRow(c, &f.est)
-		}
-	}, func() {
-		if f.err != "" {
-			errorLine(c, f.err)
-		}
-		buttonRow(c, func() {
-			switch {
-			case f.confirming:
-				if secondaryButton(c, locales.CommonBack(), f.busy).Clicked() {
-					f.confirming = false
-				}
-				if dangerButton(c, locales.BucketCopyMoveEverything(), f.busy).Clicked() {
-					a.submitBucketCopy()
-				}
-			default:
-				if secondaryButton(c, locales.CommonCancel(), false).Clicked() {
-					f.open = false
-				}
-				label := locales.BucketCopyCopyContents()
-				if f.move {
-					label = locales.BucketCopyContinue()
-				}
-				if primaryButton(c, label, !f.canSubmit()).Clicked() {
-					a.bucketCopyGo()
-				}
+			prefixErr := func() string {
+				a.dlgRev.Get()
+				a.langRev.Get()
+				return f.prefixError()
 			}
+			formFieldHelp(locales.BucketCopyTargetPrefix(), locales.BucketCopyTargetPrefixHelp(), prefixErr, func() {
+				in := inputBox(prefixSig, locales.BucketCopyTargetPrefix(), locales.BucketCopyPrefixPlaceholder(), inputOpts{
+					mono:      true,
+					invalidFn: func() bool { return prefixErr() != "" },
+				})
+				in.OnChange(func() {
+					f.prefix = prefixSig.Peek()
+					f.err = ""
+					a.notifyDlg()
+				})
+				in.OnSubmit(func() {
+					a.bucketCopyGo()
+				})
+			})
+			formField(locales.BucketCopyIfExists(), "", func() {
+				selectBox(locales.BucketCopyConflictPolicy(), conflictSig, conflictChoices(), 0).OnChange(func() {
+					f.conflict = conflictSig.Peek()
+					a.notifyDlg()
+				})
+			})
+			ui.Dynamic(func() {
+				a.dlgRev.Get()
+				a.langRev.Get()
+				countRow(&f.est)
+			})
+		})
+	}, func() {
+		ui.Dynamic(func() {
+			a.dlgRev.Get()
+			a.langRev.Get()
+			if f.err != "" {
+				errorLine(f.err)
+			}
+			buttonRow(func() {
+				switch {
+				case f.confirming:
+					secondaryButton(locales.CommonBack(), f.busy).OnClick(func() {
+						f.confirming = false
+						a.notifyDlg()
+					})
+					dangerButton(locales.BucketCopyMoveEverything(), f.busy).OnClick(func() {
+						a.submitBucketCopy()
+					})
+				default:
+					secondaryButton(locales.CommonCancel(), false).OnClick(func() {
+						a.closeBucketCopy()
+					})
+					label := locales.BucketCopyCopyContents()
+					if f.move {
+						label = locales.BucketCopyContinue()
+					}
+					primaryButton(label, !f.canSubmit()).OnClick(func() {
+						a.bucketCopyGo()
+					})
+				}
+			})
 		})
 	})
-	if was && !f.open {
-		a.closeBucketCopy()
-	}
 }
 
 // bucketCopyGo is the primary button: a copy starts, a move goes on to its
@@ -245,6 +305,7 @@ func (a *app) bucketCopyGo() {
 	}
 	if f.move {
 		f.confirming = true
+		a.notifyDlg()
 		return
 	}
 	a.submitBucketCopy()

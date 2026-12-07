@@ -9,6 +9,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -103,19 +104,71 @@ func (a *app) bulkSummary(t Task) bulkSummary {
 	return s
 }
 
-// mgFrame runs once per frame after the view: task callbacks and the cached
-// bucket facts the open views need.
-func (a *app) mgFrame(c *ui.Context) {
-	a.pollFollows()
-	if a.browsing() {
-		a.ensureVersioning(a.accountID, a.scope.Bucket)
+// mgFrame installs reactive watchers for task follow-ups, cached bucket
+// versioning, and dialog open signal synchronization.
+func (a *app) mgFrame() {
+	ui.Watch(a.tasksRev.Get, func(_, _ uint64) {
+		a.pollFollows()
+	})
+	type verTarget struct {
+		acct, bucket, tool string
 	}
+	ui.Watch(func() verTarget {
+		return verTarget{
+			acct:   a.accountIDSig.Get(),
+			bucket: a.scopeSig.Get().Bucket,
+			tool:   a.toolSig.Get(),
+		}
+	}, func(t, _ verTarget) {
+		if t.tool == "" && t.bucket != "" {
+			a.ensureVersioning(t.acct, t.bucket)
+		}
+	})
+	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+		a.syncOwnedDialogs()
+	})
+}
+
+func dlgOpenSig(open bool, sig **ui.Signal[bool]) *ui.Signal[bool] {
+	return ensureSig(sig, open)
+}
+
+func dlgIsOpen(open bool, sig *ui.Signal[bool]) bool {
+	return open || (sig != nil && sig.Peek())
+}
+
+func dlgSyncOpen(open bool, sig **ui.Signal[bool]) {
+	if *sig != nil {
+		(*sig).Set(open)
+	}
+}
+
+func (a *app) syncOwnedDialogs() {
+	dlgSyncOpen(a.mg.nb.open, &a.mg.nb.openSig)
+	dlgSyncOpen(a.mg.db.open, &a.mg.db.openSig)
+	dlgSyncOpen(a.mg.eb.open, &a.mg.eb.openSig)
+	dlgSyncOpen(a.mg.bs.open, &a.mg.bs.openSig)
+	dlgSyncOpen(a.objOps.rw.open, &a.objOps.rw.openSig)
+	dlgSyncOpen(a.objOps.bc.open, &a.objOps.bc.openSig)
+	dlgSyncOpen(a.objOps.sg.open, &a.objOps.sg.openSig)
+	dlgSyncOpen(a.objOps.ar.open, &a.objOps.ar.openSig)
+	dlgSyncOpen(a.links.share.open, &a.links.share.openSig)
+	dlgSyncOpen(a.links.paste.open, &a.links.paste.openSig)
+	dlgSyncOpen(a.tl.secrets.open, &a.tl.secrets.openSig)
+	dlgSyncOpen(a.vu.create.open, &a.vu.create.openSig)
+	dlgSyncOpen(a.vu.unlock.open, &a.vu.unlock.openSig)
+	dlgSyncOpen(a.vu.change.open, &a.vu.change.openSig)
+	dlgSyncOpen(a.vu.toKeychain.open, &a.vu.toKeychain.openSig)
+	dlgSyncOpen(a.vu.reset.open, &a.vu.reset.openSig)
 }
 
 // mgModalOpen reports whether one of the management dialogs holds the keyboard.
 func (a *app) mgModalOpen() bool {
 	m := &a.mg
-	return m.nb.open || m.db.open || m.eb.open || m.bs.open
+	return dlgIsOpen(m.nb.open, m.nb.openSig) ||
+		dlgIsOpen(m.db.open, m.db.openSig) ||
+		dlgIsOpen(m.eb.open, m.eb.openSig) ||
+		dlgIsOpen(m.bs.open, m.bs.openSig)
 }
 
 // mgTyping reports whether an inline text field of these features is editing,
@@ -171,11 +224,16 @@ func (a *app) ensureVersioning(acct, bucket string) {
 				return
 			}
 			a.mg.ver[k] = &verInfo{state: loadReady, status: parseVersioning(js)}
+			a.notifyHead()
+			a.notifyDlg()
 		}
 	})
 }
 
-func (a *app) invalidateVersioning(acct, bucket string) { delete(a.mg.ver, verKey(acct, bucket)) }
+func (a *app) invalidateVersioning(acct, bucket string) {
+	delete(a.mg.ver, verKey(acct, bucket))
+	a.notifyHead()
+}
 
 func parseVersioning(js string) string {
 	var v struct{ Status string }
@@ -187,79 +245,128 @@ func parseVersioning(js string) string {
 
 // inlineEdit is the one text field that is being edited in place in a view.
 type inlineEdit struct {
-	id    string
-	draft string
-	fresh int // frames to wait before a lost focus ends the edit
+	id       string
+	draft    string
+	idSig    *ui.Signal[string]
+	draftSig *ui.Signal[string]
 }
 
-func (e *inlineEdit) start(id, draft string) { e.id, e.draft, e.fresh = id, draft, 3 }
-func (e *inlineEdit) stop()                  { e.id = "" }
-func (e *inlineEdit) on(id string) bool      { return e.id == id }
+func (e *inlineEdit) start(id, draft string) {
+	e.id, e.draft = id, draft
+	setSig(&e.idSig, id)
+	setSig(&e.draftSig, draft)
+}
 
-// inlineInput draws the edit field and reports whether the edit ended and, if
-// it did, whether the text typed is kept (Enter, focus moved away) or not
-// (Escape).
-func inlineInput(c *ui.Context, e *inlineEdit, label, placeholder string, o inputOpts) (done, keep bool) {
+func (e *inlineEdit) stop() {
+	e.id = ""
+	setSig(&e.idSig, "")
+}
+
+func (e *inlineEdit) reset() inlineEdit {
+	idSig := setSig(&e.idSig, "")
+	draftSig := setSig(&e.draftSig, "")
+	return inlineEdit{idSig: idSig, draftSig: draftSig}
+}
+
+func (e *inlineEdit) on(id string) bool {
+	return ensureSig(&e.idSig, e.id).Get() == id
+}
+
+// inlineInput draws the edit field and invokes onDone when the edit ends,
+// reporting the typed draft and whether it is kept (Enter, focus moved away)
+// or discarded (Escape).
+func inlineInput(e *inlineEdit, label, placeholder string, o inputOpts, onDone func(draft string, keep bool)) {
 	o.focus = true
-	in := inputBox(c, &e.draft, label, placeholder, o)
-	switch {
-	case in.Submitted():
-		return true, true
-	case in.Shortcut(0, ui.KeyEscape):
-		return true, false
-	case e.fresh > 0:
-		e.fresh--
-	case !in.Focused():
-		return true, true
+	draftSig := ensureSig(&e.draftSig, e.draft)
+	editID := e.id
+	done := false
+	finish := func(keep bool) {
+		if done {
+			return
+		}
+		done = true
+		if onDone != nil {
+			onDone(draftSig.Peek(), keep)
+		}
 	}
-	return false, false
+	in := inputBox(draftSig, label, placeholder, o)
+	in.OnChange(func() {
+		e.draft = draftSig.Peek()
+	})
+	in.OnSubmit(func() {
+		finish(true)
+	})
+	in.OnShortcut(0, ui.KeyEscape, func() {
+		finish(false)
+	})
+	hadFocus := false
+	in.OnFocus(func(focused bool) {
+		if focused {
+			hadFocus = true
+			return
+		}
+		if hadFocus && e.id == editID {
+			finish(true)
+		}
+	})
 }
 
 // valueButton is a click-to-edit value: plain text that gains a hover fill when
-// it can be edited. It returns the button for Clicked.
-func valueButton(c *ui.Context, key, text string, subtle, monospace, editable bool, tip string) ui.Element {
-	k := tk(c)
+// it can be edited.
+func valueButton(key, text string, subtle, monospace, editable bool, tip string) ui.Element {
 	label := tip
 	if !editable {
 		label = text
 	}
-	b := ui.ButtonBase(c.Key(key)).Label(label).Height(24).Padding(0, 6).Margin(0, 0, 0, -6).Radius(RadiusControl).AlignItems(ui.Center).Justify(ui.Start).MinWidth(0).Disabled(!editable)
+	attrs := []style.Attr{
+		style.Height(24), style.Padding(0, 6), style.Margin(0, 0, 0, -6),
+		style.Radius(RadiusControl), style.Align(style.Center), style.Justify(style.Start),
+		style.MinWidth(0),
+	}
+	if editable {
+		attrs = append(attrs, style.Hover(style.Background(style.Palette.SurfaceHover)))
+	}
+	b := ui.ButtonBase().Key(key).Label(label).Style(attrs...).Disabled(!editable)
 	if tip != "" && editable {
 		b.Tooltip(tip)
 	} else if !editable {
 		tipIfCut(b, text)
 	}
-	if editable && b.Hovered() {
-		b.Background(k.SurfaceHover)
-	}
 	return b.Children(func() {
-		col := k.Text
-		if subtle {
-			col = k.TextSubtle
-		}
-		t := ui.Text(c, text).FontSize(sizeBody).TextColor(col).SingleLine().MinWidth(0)
+		sz := sizeBody
 		if monospace {
-			mono(t.FontSize(sizeSecondary))
+			sz = sizeSecondary
+		}
+		colAttr := style.TextColor(style.Palette.Text)
+		if subtle {
+			colAttr = fgTok(func(k tokens) style.Color { return k.TextSubtle })
+		}
+		t := ui.Text(text).Style(style.FontSize(sz), colAttr, style.SingleLine(true), style.MinWidth(0))
+		if monospace {
+			mono(t)
 		}
 	})
 }
 
 // badge is a small neutral pill ("Latest", "Deleted").
-func badge(c *ui.Context, label string) ui.Element {
-	k := tk(c)
-	return ui.Box(c.Key("badge:"+label)).Padding(1, 6).Radius(RadiusSmall).Background(k.ActiveFill).Shrink(0).Center().Children(func() {
-		ui.Text(c, label).FontSize(sizeSecondary).FontWeight(500).TextColor(k.TextMuted).SingleLine()
+func badge(label string) ui.Element {
+	return ui.Box().Key("badge:"+label).Style(
+		style.Padding(1, 6), style.Radius(RadiusSmall),
+		bgTok(func(k tokens) style.Color { return k.ActiveFill }),
+		style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center),
+	).Children(func() {
+		ui.Text(label).Style(style.FontSize(sizeSecondary), style.FontWeight(500), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 	})
 }
 
 // noteLine is a muted one-line note with an optional leading icon.
-func noteLine(c *ui.Context, s string) {
-	mutedText(c, s).SingleLine()
+func noteLine(s string) {
+	mutedText(s).Style(style.SingleLine(true))
 }
 
 // errorLine is a danger icon with a wrapping message.
-func errorLine(c *ui.Context, msg string) {
-	resultLine(c, "circle-alert", tk(c).Danger, msg)
+func errorLine(msg string) {
+	resultLine("circle-alert", style.Palette.Danger, msg)
 }
 
 // plainError words a service error for a dialog: the three kinds the design

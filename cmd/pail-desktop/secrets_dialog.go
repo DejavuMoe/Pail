@@ -6,6 +6,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,13 +15,17 @@ import (
 // never shown again.
 type secretsState struct {
 	open        bool
+	openSig     *ui.Signal[bool]
 	name, value string
 	err         string
 	busy        bool
 }
 
 func (a *app) openSecrets() {
-	a.tl.secrets = secretsState{open: true}
+	sig := ensureSig(&a.tl.secrets.openSig, false)
+	a.tl.secrets = secretsState{open: true, openSig: sig}
+	sig.Set(true)
+	a.notifyDlg()
 }
 
 func (a *app) secretAdd() {
@@ -31,13 +36,16 @@ func (a *app) secretAdd() {
 		return
 	case name == "":
 		s.err = locales.SecretsEnterName()
+		a.notifyDlg()
 		return
 	case s.value == "":
 		s.err = locales.SecretsEnterValue()
+		a.notifyDlg()
 		return
 	}
 	value := s.value
 	s.busy, s.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		err := a.svc.SetSecret(name, value)
 		return func() {
@@ -48,9 +56,11 @@ func (a *app) secretAdd() {
 						a.secretAdd()
 					}
 				})
+				a.notifyDlg()
 				return
 			}
 			s.name, s.value = "", ""
+			a.notifyDlg()
 			a.toast(locales.SecretsSaved(name))
 		}
 	})
@@ -69,72 +79,110 @@ func (a *app) secretAskDelete(name string) {
 				return func() {
 					if err != nil {
 						s.err = humanError(err)
+						a.notifyDlg()
 						return
 					}
+					a.notifyDlg()
 					a.toast(locales.SecretsDeleted(name))
 				}
 			})
 		},
 	}
+	a.setConfirmOpen(true)
 }
 
-func (a *app) secretsDialog(c *ui.Context) {
-	k := tk(c)
+func (a *app) secretsDialog() {
 	s := &a.tl.secrets
-	if !s.open {
-		return
-	}
-	refs := a.svc.SecretRefs()
-	dialog(c, &s.open, locales.SecretsTitle(), func() {
-		well(c, ui.Column(c).Gap(2).Padding(8, 10).MaxHeight(168)).Children(func() {
-			if len(refs) == 0 {
-				ui.Text(c, locales.SecretsNone()).FontSize(sizeSecondary).TextColor(k.TextMuted)
-				return
-			}
-			ui.Scroll(c).MaxHeight(152).ScrollbarInsets(0, 0, 0, 0).Children(func() {
-				ui.Column(c).Padding(0, scrollGutter, 0, 0).Children(func() {
-					for i, r := range refs {
-						ui.Row(c.Key("sref:" + strconv.Itoa(i))).Height(controlH).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Icon(c, icons.Get("key-round")).FontSize(14).TextColor(k.TextMuted).Shrink(0)
-							mono(ui.Text(c, r).FontSize(sizeSecondary).TextColor(k.Text).SingleLine().Grow(1).MinWidth(0))
-							if iconButton(c, icons.Get("trash-2"), locales.SecretsDeleteLabel(r)).Clicked() {
-								a.secretAskDelete(r)
-							}
-						})
-					}
+	openSig := dlgOpenSig(s.open, &s.openSig)
+	ui.Watch(openSig.Get, func(on, _ bool) { s.open = on })
+	dialog(openSig, func() string {
+		a.langRev.Get()
+		return locales.SecretsTitle()
+	}, func() {
+		nameSig := ui.NewSignal(s.name)
+		valSig := ui.NewSignal(s.value)
+		ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
+			nameSig.Set(s.name)
+			valSig.Set(s.value)
+		})
+		well(ui.Column().Style(style.Gap(2), style.Padding(8, 10), style.MaxHeight(168))).Children(func() {
+			ui.Dynamic(func() {
+				a.dlgRev.Get()
+				a.langRev.Get()
+				refs := a.svc.SecretRefs()
+				if len(refs) == 0 {
+					ui.Text(locales.SecretsNone()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
+					return
+				}
+				ui.ScrollView().Style(style.MaxHeight(152)).ScrollbarInsets(style.Pad(0, 0, 0, 0)).Children(func() {
+					ui.Column().Style(style.Padding(0, scrollGutter, 0, 0)).Children(func() {
+						for i, r := range refs {
+							ref := r
+							ui.Row().Key("sref:"+strconv.Itoa(i)).Style(style.Height(controlH), style.Gap(8), style.Align(style.Center)).Children(func() {
+								ui.Icon(icons.Get("key-round")).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+								mono(ui.Text(ref).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true), style.Grow(1), style.MinWidth(0)))
+								iconButton(icons.Get("trash-2"), locales.SecretsDeleteLabel(ref)).OnClick(func() {
+									a.secretAskDelete(ref)
+								})
+							})
+						}
+					})
 				})
 			})
 		})
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					in := inputBox(c, &s.name, locales.SecretsNameLabel(), locales.CommonName(), inputOpts{mono: true, invalid: s.err != "" && strings.TrimSpace(s.name) == ""})
-					if in.Changed() {
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+					in := inputBox(nameSig, locales.SecretsNameLabel(), locales.CommonName(), inputOpts{
+						mono: true,
+						invalidFn: func() bool {
+							a.dlgRev.Get()
+							return s.err != "" && strings.TrimSpace(nameSig.Get()) == ""
+						},
+					})
+					in.OnChange(func() {
+						s.name = nameSig.Peek()
 						s.err = ""
-					}
+						a.notifyDlg()
+					})
 				})
-				ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-					in := inputBox(c, &s.value, locales.SecretsValueLabel(), locales.CommonValue(), inputOpts{password: true})
-					if in.Changed() {
+				ui.Box().Style(style.Grow(1), style.Basis(0), style.MinWidth(0)).Children(func() {
+					in := inputBox(valSig, locales.SecretsValueLabel(), locales.CommonValue(), inputOpts{password: true})
+					in.OnChange(func() {
+						s.value = valSig.Peek()
 						s.err = ""
-					}
-					if in.Submitted() {
+						a.notifyDlg()
+					})
+					in.OnSubmit(func() {
 						a.secretAdd()
-					}
+					})
 				})
-				if secondaryButton(c, locales.CommonAdd(), s.busy).Clicked() {
+				secondaryButton(locales.CommonAdd(), false).Disabled(func() bool {
+					a.dlgRev.Get()
+					return s.busy
+				}).OnClick(func() {
 					a.secretAdd()
-				}
+				})
 			})
-			if s.err != "" {
-				ui.Text(c, s.err).FontSize(sizeSecondary).TextColor(k.Danger)
-			}
+			ui.Show(func() bool {
+				a.dlgRev.Get()
+				return s.err != ""
+			}, func() {
+				ui.Text(func() string {
+					a.dlgRev.Get()
+					return s.err
+				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger))
+			})
 		})
 	}, func() {
-		buttonRow(c, func() {
-			if primaryButton(c, locales.CommonDone(), false).Clicked() {
-				s.open = false
-			}
+		ui.DynamicOn(a.langRev.Get, func(_ uint64) {
+			buttonRow(func() {
+				primaryButton(locales.CommonDone(), false).OnClick(func() {
+					s.open = false
+					openSig.Set(false)
+					a.notifyDlg()
+				})
+			})
 		})
 	})
 }
