@@ -108,10 +108,30 @@ jobs:
         run: |
           test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
           go vet -tags pail_demo,pail_pprof ./cmd/pail-desktop
-          go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.2 vet ./cmd/pail-desktop
+          # The version is the one go.mod pins, so the vet tool cannot drift from the library.
+          go run "github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)" vet ./cmd/pail-desktop
           node --test scripts/*.test.mjs
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
           sh scripts/test-publish-site.sh
+
+  # The size budgets of all six targets, before a tag: the release builder makes
+  # real release archives (production tags, no cgo) and the verifier checks them
+  # against tools/verify-release/budget.json, as the release workflow does.
+  budgets:
+    name: Release budgets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build and verify all six targets
+        run: |
+          go run ./tools/release -version 0.1.0-ci
+          go run ./tools/verify-release -dir build/release/0.1.0-ci -version 0.1.0-ci -budget tools/verify-release/budget.json
 
   # One job per line of .github/staticcheck.matrix, so that the platforms are
   # checked at the same time.
