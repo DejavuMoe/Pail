@@ -40,6 +40,9 @@ func (a *app) listScope() {
 	// each ending takes its own copy.
 	base := opEntry{what: tookList, ran: true, account: scope.AccountID, accountName: acct.Name, where: scopeText(scope)}
 	a.loading, a.listErr = true, ""
+	if a.rowsSig != nil {
+		a.notifyListing()
+	}
 	go func() {
 		token := ""
 		for first := true; ; first = false {
@@ -77,6 +80,9 @@ func (a *app) listScope() {
 						failed := base
 						failed.state, failed.d, failed.err = opFailed, took, a.listErr
 						a.noteOp(failed)
+					}
+					if a.rowsSig != nil {
+						a.notifyListing()
 					}
 					return
 				}
@@ -121,15 +127,37 @@ func (a *app) applySelectAfter() {
 // pruneSelection drops selected keys that are no longer listed.
 func (a *app) pruneSelection() {
 	a.rebuildRows()
-	var gone []string
-	for k := range a.sel.All() {
+	if a.selSet == nil || a.selSet.PeekLen() == 0 {
+		return
+	}
+	for _, k := range a.selSet.PeekKeys() {
 		if _, ok := a.byKey[k]; !ok {
-			gone = append(gone, k)
+			a.selSet.Delete(k)
 		}
 	}
-	for _, k := range gone {
-		a.sel.Remove(k)
+}
+
+// activeSort returns the current multi-column sort priority order. If a caller
+// or test modified a.sort directly, it takes precedence and syncs a.sortBy.
+func (a *app) activeSort() []ui.SortOrder {
+	if len(a.sortBy) > 0 && a.sortBy[0] == a.sort {
+		return a.sortBy
 	}
+	if a.sort.Column != "" || a.sort.Descending {
+		a.sortBy = []ui.SortOrder{a.sort}
+		return a.sortBy
+	}
+	return []ui.SortOrder{{Column: "name"}}
+}
+
+// sortedBySize reports whether any active sort column is "size".
+func (a *app) sortedBySize() bool {
+	for _, o := range a.activeSort() {
+		if o.Column == "size" {
+			return true
+		}
+	}
+	return false
 }
 
 // rebuildEvery is how often the rows are rebuilt while a listing is still
@@ -137,19 +165,20 @@ func (a *app) pruneSelection() {
 // page of a huge folder would cost more than loading it.
 const rebuildEvery = 250 * time.Millisecond
 
-// rowsDue reports whether this frame should rebuild the rows. A changed sort,
+// rowsDue reports whether this turn should rebuild the rows. A changed sort,
 // search or a finished listing rebuilds at once; pages that arrive during a
-// listing wait for the next rebuildEvery, and a timer brings that frame about
+// listing wait for the next rebuildEvery, and a timer brings that turn about
 // when no other event does.
 func (a *app) rowsDue() bool {
-	if !a.rowsDirty && !a.sizeDirty && a.sort == a.sortSeen {
+	sortChanged := a.sort != a.sortSeen || !slices.Equal(a.activeSort(), a.vc.sortBySeen)
+	if !a.rowsDirty && !a.sizeDirty && !sortChanged {
 		return false
 	}
 	// Folder sizes that arrive while the rows are sorted by size are batched
 	// like the pages of a listing: each one moves a folder, but a sort per
 	// size would cost more than the moves are worth.
 	waits := a.loading || a.sizeDirty && !a.rowsDirty
-	if !waits || a.sort != a.sortSeen || a.rebuiltAt.IsZero() {
+	if !waits || sortChanged || a.rebuiltAt.IsZero() {
 		return true
 	}
 	wait := rebuildEvery - time.Since(a.rebuiltAt)
@@ -170,7 +199,7 @@ type sortedCache struct {
 	ok      bool
 	rawGen  uint64
 	rawN    int
-	sort    ui.SortOrder
+	sortBy  []ui.SortOrder
 	sizeGen uint64
 	all     []Entry
 	lower   []string
@@ -181,11 +210,12 @@ type sortedCache struct {
 // rebuildRows filters and sorts raw into rows: folders always first.
 func (a *app) rebuildRows() {
 	a.selSum.ok = false // which chosen rows show depends on the rows
+	order := a.activeSort()
 	sc := &a.vc.srt
-	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && sc.sort == a.sort && sc.sizeGen == a.sizeGen) {
+	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && slices.Equal(sc.sortBy, order) && sc.sizeGen == a.sizeGen) {
 		a.vc.builds.sorted++
-		all, lower, pos := a.sortEntries()
-		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sort: a.sort, sizeGen: a.sizeGen, all: all, lower: lower, pos: pos}
+		all, lower, pos := a.sortEntries(order)
+		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizeGen: a.sizeGen, all: all, lower: lower, pos: pos}
 	}
 	a.shareRaw()
 	q := strings.ToLower(strings.TrimSpace(a.search))
@@ -207,15 +237,19 @@ func (a *app) rebuildRows() {
 	// The cached entries and index are read-only once installed.
 	a.rows, a.byKey = rows, byKey
 	a.rowsGen++
-	a.sel.touch() // which chosen keys are listed, and their rows, may differ
 	a.rowsDirty, a.sizeDirty = false, false
 	a.sortSeen = a.sort
+	a.vc.sortBySeen = slices.Clone(order)
 	a.rebuiltAt = time.Now()
+	if a.rowsSig != nil {
+		a.notifyListing()
+	}
 }
 
-// sortEntries orders indices so entries move once. The names were folded as
-// the listing arrived (rawIndex); pos is made when raw is to share the result.
-func (a *app) sortEntries() ([]Entry, []string, []int32) {
+// sortEntries orders indices according to sortBy priority so entries move once.
+// The names were folded as the listing arrived (rawIndex); pos is made when
+// raw is to share the result.
+func (a *app) sortEntries(sortBy []ui.SortOrder) ([]Entry, []string, []int32) {
 	if a.raw == nil {
 		return nil, nil, nil
 	}
@@ -231,13 +265,14 @@ func (a *app) sortEntries() ([]Entry, []string, []int32) {
 		}
 		return i
 	}
-	desc := a.sort.Descending
-	col := a.sort.Column
 	var exts []string // the Type column's keys, made once rather than per comparison
-	if col == "type" {
-		exts = make([]string, len(a.raw))
-		for i := range a.raw {
-			exts[i] = extOf(a.raw[i])
+	for _, s := range sortBy {
+		if s.Column == "type" {
+			exts = make([]string, len(a.raw))
+			for i := range a.raw {
+				exts[i] = extOf(a.raw[i])
+			}
+			break
 		}
 	}
 	slices.SortFunc(order, func(i, j int) int {
@@ -248,42 +283,45 @@ func (a *app) sortEntries() ([]Entry, []string, []int32) {
 			}
 			return 1
 		}
-		d := 0
-		if x.Folder && col == "size" {
-			// Folders whose size is known sort by it; the others, as if empty.
-			xs, _ := a.knownFolderSize(x.Key)
-			ys, _ := a.knownFolderSize(y.Key)
-			if d = cmp.Compare(xs, ys); desc {
-				d = -d
-			}
-		}
-		if !x.Folder {
-			switch col {
+		for _, s := range sortBy {
+			d := 0
+			switch s.Column {
+			case "name", "":
+				d = strings.Compare(names[i], names[j])
 			case "size":
-				d = cmp.Compare(x.Size, y.Size)
+				if x.Folder {
+					// Folders whose size is known sort by it; the others, as if empty.
+					xs, _ := a.knownFolderSize(x.Key)
+					ys, _ := a.knownFolderSize(y.Key)
+					d = cmp.Compare(xs, ys)
+				} else {
+					d = cmp.Compare(x.Size, y.Size)
+				}
 			case "type":
-				d = strings.Compare(exts[i], exts[j])
+				if !x.Folder {
+					d = strings.Compare(exts[i], exts[j])
+				}
 			case "modified":
-				d = x.Modified.Compare(y.Modified)
+				if !x.Folder {
+					d = x.Modified.Compare(y.Modified)
+				}
 			case "class":
-				d = strings.Compare(x.StorageClass, y.StorageClass)
+				if !x.Folder {
+					d = strings.Compare(x.StorageClass, y.StorageClass)
+				}
 			}
-			if desc {
-				d = -d
-			}
-		}
-		if d == 0 {
-			// Ties (and folders) fall back to the name; only the name
-			// column itself reverses with the sort direction.
-			d = strings.Compare(names[i], names[j])
-			if col == "name" && desc {
-				d = -d
+			if d != 0 {
+				if s.Descending {
+					d = -d
+				}
+				return d
 			}
 		}
-		if d == 0 {
-			d = cmp.Compare(at(i), at(j)) // keep listing order for equal rows
+		// Ties (and folders without a size/name sort) fall back to ascending name.
+		if d := strings.Compare(names[i], names[j]); d != 0 {
+			return d
 		}
-		return d
+		return cmp.Compare(at(i), at(j)) // keep listing order for equal rows
 	})
 	rows, lower := make([]Entry, len(order)), make([]string, len(order))
 	var pos []int32

@@ -5,30 +5,41 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // statusBar is the one-line summary under the window.
-func (a *app) statusBar(c *ui.Context) {
-	k := tk(c)
-	ui.Row(c).Height(statusBarH).Padding(0, 16).Gap(6).AlignItems(ui.Center).Clip().
-		Background(k.Sidebar).BorderWidth(1, 0, 0, 0).BorderColor(k.Border).Children(func() {
-		part := func(s string) { ui.Text(c, s).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine() }
-		// The keys keep each count's identity as the parts around it come and go.
-		count := func(key, s string) { countText(c, key, s, k.TextMuted) }
-		dot := func() { ui.Text(c, "·").FontSize(sizeSecondary).TextColor(k.TextSubtle) }
+func (a *app) statusBar() {
+	ui.Row().Style(
+		style.Height(statusBarH), style.Padding(0, 16), style.Gap(6),
+		style.Align(style.Center), style.Overflow(style.Clip),
+		bgTok(func(k tokens) style.Color { return k.Sidebar }),
+		style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
+	).Children(func() {
+		dot := func() {
+			ui.Text("·").Style(
+				style.FontSize(sizeSecondary),
+				fgTok(func(k tokens) style.Color { return k.TextSubtle }),
+			)
+		}
 		// The left side is about the folder only: the account is in the sidebar's
 		// switcher and the region in the inspector. Tool views leave it empty.
-		if a.tool == "" {
-			a.statusBrowse(part, count, dot)
-		}
-		ui.Spacer(c)
-		a.tookIndicator(c, count)
-		a.lockIndicator(c)
-		if !a.hasAccount() && len(a.tasks) == 0 {
-			return
-		}
-		a.transferCounts(c, part)
+		ui.Show(func() bool { return a.toolSig.Get() == "" }, func() {
+			a.statusBrowse(dot)
+		})
+		ui.Spacer()
+		a.tookIndicator()
+		a.lockIndicator()
+		showTransfers := ui.NewMemo(func() bool {
+			a.accountsSig.Get()
+			a.accountIDSig.Get()
+			a.tasksRev.Get()
+			return a.hasAccount() || len(a.tasks) > 0
+		})
+		ui.Show(showTransfers, func() {
+			a.transferCounts()
+		})
 	})
 }
 
@@ -36,33 +47,43 @@ func (a *app) statusBar(c *ui.Context) {
 // bar, as one small button that shows or hides the transfers panel (the
 // "transfers" command). It is the way to the panel while no task shows its
 // strip (transfersBar).
-func (a *app) transferCounts(c *ui.Context, part func(string)) {
-	k := tk(c)
-	// Files that are queued or running, as the tray counts them (a.tv).
-	up, down := a.tv.up, a.tv.down
+func (a *app) transferCounts() {
 	cmd := a.cmd("transfers")
-	b := ui.ButtonBase(c.Key("transfers")).Label(cmd.text()).Tooltip(cmd.tooltip()).Expanded(a.transfersOpen).
-		Height(20).Padding(0, 6).Gap(6).Radius(RadiusKeycap).AlignItems(ui.Center)
-	switch {
-	case b.Pressed():
-		b.Background(k.SurfacePressed)
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
+	b := ui.ButtonBase().Key("transfers").
+		Label(func() string {
+			a.langRev.Get()
+			return cmd.text()
+		}).
+		Tooltip(func() string {
+			a.langRev.Get()
+			return cmd.tooltip()
+		}).
+		Expanded(a.transfersOpenSig).
+		Style(
+			style.Height(20), style.Padding(0, 6), style.Gap(6),
+			style.Radius(RadiusKeycap), style.Align(style.Center),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed)),
+		)
 	b.Children(func() {
-		for i, n := range []struct {
-			icon  string
-			count int
-		}{{"arrow-up", up}, {"arrow-down", down}} {
-			ui.Row(c.Key(i)).Gap(3).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, icons.Get(n.icon)).FontSize(12).TextColor(k.TextMuted)
-				part(fmt.Sprint(n.count))
-			})
-		}
+		ui.Row().Key(0).Style(style.Gap(3), style.Align(style.Center)).Children(func() {
+			ui.Icon(icons.Get("arrow-up")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Text(func() string {
+				a.tasksRev.Get()
+				return fmt.Sprint(a.tv.up)
+			}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		})
+		ui.Row().Key(1).Style(style.Gap(3), style.Align(style.Center)).Children(func() {
+			ui.Icon(icons.Get("arrow-down")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Text(func() string {
+				a.tasksRev.Get()
+				return fmt.Sprint(a.tv.down)
+			}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+		})
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.run("transfers", "statusbar")
-	}
+	})
 }
 
 // tookIndicator shows how long the last finished operation took, left of the
@@ -71,59 +92,96 @@ func (a *app) transferCounts(c *ui.Context, part func(string)) {
 // has finished. When only operations that failed or were canceled are on the
 // list (the last success went with an account switch, or there was none), the
 // timer shows without a time.
-func (a *app) tookIndicator(c *ui.Context, count func(key, s string)) {
-	if a.took.what == "" && len(a.ops) == 0 {
-		a.opsOpen = false
-		return
-	}
-	k := tk(c)
-	text, tip := "", locales.RecentOpsTitle()
-	if a.took.what != "" {
-		text, tip = humanDuration(a.took.d), a.took.tip()
-	}
-	b := ui.ButtonBase(c.Key("took")).Label(tip).Tooltip(tip+" · "+locales.StatusbarRecentHint()).Expanded(a.opsOpen).
-		Height(20).Padding(0, 6).Gap(3).Radius(RadiusKeycap).AlignItems(ui.Center)
-	switch {
-	case a.opsOpen:
-		b.Background(k.SurfacePressed) // pressed while its list shows
-	case b.Hovered():
-		b.Background(k.SurfaceHover)
-	}
-	b.Children(func() {
-		ui.Icon(c, icons.Get("history")).FontSize(12).TextColor(k.TextMuted) // it opens the recent operations
-		if text != "" {
-			count("took", text)
+func (a *app) tookIndicator() {
+	hasOps := ui.NewMemo(func() bool {
+		a.opsRev.Get()
+		return a.took.what != "" || len(a.ops) > 0
+	})
+	ui.Watch(hasOps.Get, func(on, _ bool) {
+		if !on && a.opsOpen {
+			a.setOpsOpen(false)
 		}
 	})
-	if b.Clicked() {
-		a.opsOpen = !a.opsOpen
-	}
-	a.recentOpsPopover(c, b)
+	ui.Show(hasOps, func() {
+		tipMemo := ui.NewMemo(func() string {
+			a.opsRev.Get()
+			a.langRev.Get()
+			if a.took.what != "" {
+				return a.took.tip()
+			}
+			return locales.RecentOpsTitle()
+		})
+		textMemo := ui.NewMemo(func() string {
+			a.opsRev.Get()
+			if a.took.what != "" {
+				return humanDuration(a.took.d)
+			}
+			return ""
+		})
+		b := ui.ButtonBase().Key("took").
+			Label(tipMemo).
+			Tooltip(func() string {
+				a.langRev.Get()
+				return tipMemo.Get() + " · " + locales.StatusbarRecentHint()
+			}).
+			Expanded(a.opsOpenSig).
+			Style(
+				style.Height(20), style.Padding(0, 6), style.Gap(3),
+				style.Radius(RadiusKeycap), style.Align(style.Center),
+				style.Hover(style.Background(style.Palette.SurfaceHover)),
+				style.When(a.opsOpenSig, style.Background(style.Palette.SurfacePressed)),
+			)
+		b.Children(func() {
+			ui.Icon(icons.Get("history")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+			ui.Show(func() bool { return textMemo.Get() != "" }, func() {
+				countText("took", textMemo, style.Palette.TextMuted)
+			})
+		})
+		b.OnClick(func() {
+			a.setOpsOpen(!a.opsOpen)
+		})
+		a.recentOpsPopover(b)
+	})
 }
 
-func (a *app) statusBrowse(part func(string), count func(key, s string), dot func()) {
-	if _, ok := a.bucket(); !ok {
-		return
-	}
-	items := locales.CommonItems(len(a.rows))
-	if a.search != "" {
-		items = locales.StatusbarItemsOf(len(a.rows), groupInt(len(a.raw)))
-	}
-	if a.loading {
-		items = locales.StatusbarLoading(items)
-	}
-	// While the folder loads, its count grows with every page: it changes at
-	// once, and rolls again for the changes that follow (a filter, a refresh).
-	count("items", items)
-	// Two or more chosen rows have the selection bar above, which says the
-	// same; the status bar names a single choice only. A folder has no size
-	// to give.
-	switch folders, files, bytes := a.selectedInfo(); {
-	case files == 1 && folders == 0:
-		dot()
-		count("selected", locales.StatusbarSelected("1", humanBytes(bytes)))
-	case folders == 1 && files == 0:
-		dot()
-		count("selected", locales.SelbarSelected(1))
-	}
+func (a *app) statusBrowse(dot func()) {
+	hasBucket := ui.NewMemo(func() bool {
+		a.navRev.Get()
+		a.scopeSig.Get()
+		_, ok := a.bucket()
+		return ok
+	})
+	ui.Show(hasBucket, func() {
+		itemsMemo := ui.NewMemo(func() string {
+			a.listingRev.Get()
+			a.langRev.Get()
+			items := locales.CommonItems(len(a.rows))
+			if a.searchSig.Get() != "" {
+				items = locales.StatusbarItemsOf(len(a.rows), groupInt(len(a.raw)))
+			}
+			if a.loadingSig.Get() {
+				items = locales.StatusbarLoading(items)
+			}
+			return items
+		})
+		countText("items", itemsMemo, style.Palette.TextMuted)
+		// Two or more chosen rows have the selection bar above, which says the
+		// same; the status bar names a single choice only. A folder has no size
+		// to give.
+		selMemo := ui.NewMemo(func() string {
+			a.langRev.Get()
+			switch folders, files, bytes := a.selectedInfo(); {
+			case files == 1 && folders == 0:
+				return locales.StatusbarSelected("1", humanBytes(bytes))
+			case folders == 1 && files == 0:
+				return locales.SelbarSelected(1)
+			default:
+				return ""
+			}
+		})
+		ui.Show(func() bool { return selMemo.Get() != "" }, func() {
+			dot()
+			countText("selected", selMemo, style.Palette.TextMuted)
+		})
+	})
 }

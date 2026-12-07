@@ -34,19 +34,35 @@ func (a *app) toggleFlat() {
 	}
 	a.objOps.flat = !a.objOps.flat
 	a.mg.ren = renameState{}
-	a.sel.Clear()
+	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
+	if a.flatSig != nil {
+		a.flatSig.Set(a.objOps.flat)
+	}
 	a.reload()
 }
 
 // flatToggle is the "Flat" toggle of the path bar.
-func (a *app) flatToggle(c *ui.Context) {
-	tip := locales.FlatListTip()
-	if a.mg.del.on {
-		tip = locales.FlatListUnavailable()
+func (a *app) flatToggle() {
+	type key struct {
+		on, del, compact bool
+		lang             uint64
 	}
-	if ghostToggle(c, icons.Get("layers"), locales.FlatListLabel(), tip, a.objOps.flat, a.mg.del.on, a.lay.compact).Clicked() {
-		a.toggleFlat()
-	}
+	ui.DynamicOn(func() key {
+		return key{
+			on:      a.flatSig.Get(),
+			del:     a.deletedModeSig.Get(),
+			compact: a.layout().compact,
+			lang:    a.langRev.Get(),
+		}
+	}, func(k key) {
+		tip := locales.FlatListTip()
+		if k.del {
+			tip = locales.FlatListUnavailable()
+		}
+		ghostToggle(icons.Get("layers"), locales.FlatListLabel(), tip, k.on, k.del, k.compact).OnClick(func() {
+			a.toggleFlat()
+		})
+	})
 }
