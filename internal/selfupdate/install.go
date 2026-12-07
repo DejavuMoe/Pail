@@ -79,10 +79,11 @@ func installUpdate(ctx context.Context, fence *Fence, get getter, m updatefmt.Ma
 	// is exiting (fence); a swap that has started finishes, and the fence holds
 	// the exit back until it has.
 	commit := func() error {
-		if !fence.enter() {
+		leave, ok := fence.Enter()
+		if !ok {
 			return ErrExiting
 		}
-		defer fence.leave()
+		defer leave()
 		if err := ctx.Err(); err != nil {
 			return err
 		}
