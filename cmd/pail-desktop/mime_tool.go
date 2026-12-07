@@ -15,84 +15,33 @@ import (
 )
 
 // MIME types tool: the user's extension -> Content-Type table, edited as a
-// draft and saved as a whole.
+// draft and saved as a whole. The draft's rows are in one store; each row's
+// text boxes keep their text in signals of their own and write it back to the
+// row as it is typed, so that a row keeps its focus however the rest changes.
 
-type mimeRow struct{ ext, typ string }
-
-type mimeEntry struct {
-	id     int
-	extSig *ui.Signal[string]
-	typSig *ui.Signal[string]
+// mimeRow is a row of the draft; id is its identity (it is kept as the rows
+// around it come and go).
+type mimeRow struct {
+	id       int
+	ext, typ string
 }
 
+type mimeTool struct {
+	saved  map[string]string
+	rows   []mimeRow
+	nextID int
+	addErr string
+	err    string
+	saving bool
+}
+
+// mimeState is the tool's store and the boxes that are not rows: the new
+// entry and the file name to try.
 type mimeState struct {
-	gen      int
-	saved    map[string]string
-	rows     []mimeRow
-	addExt   string
-	addType  string
-	addErr   string
-	err      string
-	saving   bool
-	testName string
-
-	// Reactive signals for MyGo 1.0 views.
-	rev         *ui.Signal[uint64]
-	nextID      int
-	entries     []mimeEntry
-	entriesSig  *ui.Signal[[]mimeEntry]
-	addExtSig   *ui.Signal[string]
-	addTypeSig  *ui.Signal[string]
-	testNameSig *ui.Signal[string]
-}
-
-func (m *mimeState) initSigs() {
-	if m.rev == nil {
-		m.rev = revSig()
-	}
-	if len(m.entries) != len(m.rows) {
-		m.rebuildEntries(false)
-	}
-	if m.entriesSig == nil {
-		m.entriesSig = ui.NewSignalFunc(m.entries, nil)
-	}
-	ensureSig(&m.addExtSig, m.addExt)
-	ensureSig(&m.addTypeSig, m.addType)
-	ensureSig(&m.testNameSig, m.testName)
-}
-
-func (m *mimeState) rebuildEntries(notify bool) {
-	m.entries = make([]mimeEntry, len(m.rows))
-	for i, r := range m.rows {
-		m.nextID++
-		m.entries[i] = mimeEntry{
-			id:     m.nextID,
-			extSig: sigOf(r.ext),
-			typSig: sigOf(r.typ),
-		}
-	}
-	if notify && m.entriesSig != nil {
-		m.entriesSig.Set(m.entries)
-	}
-}
-
-func (m *mimeState) indexByID(id int) int {
-	for i, e := range m.entries {
-		if e.id == id {
-			return i
-		}
-	}
-	return -1
-}
-
-func (m *mimeState) track() {
-	if m.rev != nil {
-		m.rev.Get()
-	}
-}
-
-func (m *mimeState) bump() {
-	bumpRev(m.rev)
+	st       *ui.Store[mimeTool]
+	addExt   *ui.Signal[string]
+	addType  *ui.Signal[string]
+	testName *ui.Signal[string]
 }
 
 func mimeColumns() []ui.TableColumn {
@@ -116,7 +65,7 @@ func normExt(s string) string {
 }
 
 // table is the draft as a map plus the first duplicated extension.
-func (m *mimeState) table() (map[string]string, string) {
+func (m mimeTool) table() (map[string]string, string) {
 	out := map[string]string{}
 	dup := ""
 	for _, r := range m.rows {
@@ -132,14 +81,19 @@ func (m *mimeState) table() (map[string]string, string) {
 	return out, dup
 }
 
-func (m *mimeState) dirty() bool {
+func (m mimeTool) dirty() bool {
 	t, dup := m.table()
 	return dup != "" || !maps.Equal(t, m.saved)
 }
 
+// index is where row id is, -1 once it is gone.
+func (m mimeTool) index(id int) int {
+	return slices.IndexFunc(m.rows, func(r mimeRow) bool { return r.id == id })
+}
+
 // draftType is the Content-Type of name under the draft: the custom table,
 // then the platform's table, then application/octet-stream.
-func (m *mimeState) draftType(name string) string {
+func (m mimeTool) draftType(name string) string {
 	ext := strings.ToLower(filepath.Ext(name))
 	if ext == "" {
 		return "application/octet-stream"
@@ -154,87 +108,71 @@ func (m *mimeState) draftType(name string) string {
 	return "application/octet-stream"
 }
 
-func (a *app) mimeEnter() {
-	m := &a.tl.mime
-	*m = mimeState{gen: m.gen + 1}
-	a.mimeLoadSaved(false)
-	// Create fresh signals on enter (zero OwnedWrites if called during toolView mount).
-	m.initSigs()
-}
-
-func (a *app) mimeReload() {
-	a.mimeLoadSaved(true)
-}
-
-func (a *app) mimeLoadSaved(notify bool) {
-	m := &a.tl.mime
-	m.saved = a.svc.MIMETypes()
-	m.rows = m.rows[:0]
-	for _, e := range slices.Sorted(maps.Keys(m.saved)) {
-		m.rows = append(m.rows, mimeRow{e, m.saved[e]})
+// loadSaved makes the draft the saved table.
+func (m *mimeTool) loadSaved(saved map[string]string) {
+	m.saved = saved
+	m.rows = m.rows[:0:0]
+	for _, e := range slices.Sorted(maps.Keys(saved)) {
+		m.nextID++
+		m.rows = append(m.rows, mimeRow{m.nextID, e, saved[e]})
 	}
 	m.err = ""
-	m.rebuildEntries(notify)
-	if notify {
-		m.bump()
-	}
+}
+
+func (a *app) mimeEnter() {
+	t := mimeTool{}
+	t.loadSaved(a.svc.MIMETypes())
+	a.tl.mime = mimeState{st: ui.NewStore(t), addExt: sigOf(""), addType: sigOf(""), testName: sigOf("")}
+}
+
+// mimeReload throws the draft away for the saved table.
+func (a *app) mimeReload() {
+	a.tl.mime.st.Update(func(t *mimeTool) { t.loadSaved(a.svc.MIMETypes()) })
 }
 
 func (a *app) mimeAdd() {
 	m := &a.tl.mime
-	ext, typ := normExt(m.addExt), strings.TrimSpace(m.addType)
+	ext, typ := normExt(m.addExt.Peek()), strings.TrimSpace(m.addType.Peek())
+	var problem string
 	switch {
 	case ext == "":
-		m.addErr = locales.MimeEnterExt()
-		m.bump()
-		return
+		problem = locales.MimeEnterExt()
 	case typ == "" || !strings.Contains(typ, "/"):
-		m.addErr = locales.MimeEnterType()
-		m.bump()
+		problem = locales.MimeEnterType()
+	case slices.ContainsFunc(m.st.Peek().rows, func(r mimeRow) bool { return normExt(r.ext) == ext }):
+		problem = locales.MimeAlreadyListed(ext)
+	}
+	if problem != "" {
+		m.st.Update(func(t *mimeTool) { t.addErr = problem })
 		return
 	}
-	for _, r := range m.rows {
-		if normExt(r.ext) == ext {
-			m.addErr = locales.MimeAlreadyListed(ext)
-			m.bump()
-			return
-		}
-	}
-	m.rows = append([]mimeRow{{ext, typ}}, m.rows...)
-	m.nextID++
-	entry := mimeEntry{id: m.nextID, extSig: sigOf(ext), typSig: sigOf(typ)}
-	m.entries = append([]mimeEntry{entry}, m.entries...)
-	if m.entriesSig != nil {
-		m.entriesSig.Set(m.entries)
-	}
-	m.addExt, m.addType, m.addErr = "", "", ""
-	if m.addExtSig != nil {
-		m.addExtSig.Set("")
-	}
-	if m.addTypeSig != nil {
-		m.addTypeSig.Set("")
-	}
-	m.bump()
+	m.st.Update(func(t *mimeTool) {
+		t.nextID++
+		t.rows = slices.Insert(slices.Clone(t.rows), 0, mimeRow{t.nextID, ext, typ})
+		t.addErr = ""
+	})
+	m.addExt.Set("")
+	m.addType.Set("")
 }
 
 func (a *app) mimeSave() {
 	m := &a.tl.mime
-	if m.saving {
+	st := m.st
+	cur := st.Peek()
+	if cur.saving {
 		return
 	}
-	t, dup := m.table()
+	table, dup := cur.table()
 	if dup != "" {
-		m.err = locales.MimeDuplicate(dup)
-		m.bump()
+		st.Update(func(t *mimeTool) { t.err = locales.MimeDuplicate(dup) })
 		return
 	}
-	m.saving, m.err = true, ""
-	m.bump()
-	gen := m.gen
+	st.Update(func(t *mimeTool) { t.saving, t.err = true, "" })
 	a.bg(func() func() {
-		err := a.svc.SaveMIMETypes(t)
+		err := a.svc.SaveMIMETypes(table)
 		return func() {
-			if gen != m.gen {
+			if a.tl.mime.st != st {
+				// The tool was left and entered again: its draft is not this one.
 				if err != nil {
 					a.toast(humanError(err))
 				} else {
@@ -242,17 +180,17 @@ func (a *app) mimeSave() {
 				}
 				return
 			}
-			m.saving = false
 			if err != nil {
-				m.err = humanError(err)
-				m.bump()
+				st.Update(func(t *mimeTool) { t.saving, t.err = false, humanError(err) })
 				return
 			}
-			m.saved = t
-			if !m.dirty() {
+			var dirty bool
+			st.Update(func(t *mimeTool) {
+				t.saving, t.saved = false, table
+				dirty = t.dirty()
+			})
+			if !dirty {
 				a.mimeReload()
-			} else {
-				m.bump()
 			}
 			a.toast(locales.MimeSaved())
 		}
@@ -261,139 +199,128 @@ func (a *app) mimeSave() {
 
 func (a *app) mimeView() {
 	m := &a.tl.mime
-	m.initSigs()
-	addErrFn := func() string {
-		m.track()
-		return m.addErr
+	st := m.st
+	addErr := st.Select(func(t *mimeTool) string { return t.addErr })
+	addInvalid := func() bool { return addErr.Get() != "" }
+	dirty := st.Select(func(t *mimeTool) bool { return t.dirty() })
+	saving := st.Select(func(t *mimeTool) bool { return t.saving })
+	errText := st.Select(func(t *mimeTool) string { return t.err })
+	ids := st.SelectFunc(func(t *mimeTool) []int {
+		out := make([]int, len(t.rows))
+		for i, r := range t.rows {
+			out[i] = r.id
+		}
+		return out
+	}, slices.Equal[[]int])
+	empty := ui.NewMemo(func() bool { return len(ids.Get()) == 0 })
+	// A cleared error as the user types again.
+	clearErr := func() {
+		if st.Peek().addErr != "" {
+			st.Update(func(t *mimeTool) { t.addErr = "" })
+		}
 	}
-	addInvalid := func() bool { return addErrFn() != "" }
 
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Row().Style(style.Padding(12, 16, 8, 16), style.Gap(8), style.Align(style.Start), style.NoShrink(true)).Children(func() {
 			ui.Box().Style(style.Width(160), style.NoShrink(true)).Children(func() {
 				formFieldHelp(locales.MimeExtension(), locales.MimeExtensionHelp(), "", func() {
-					in := inputBox(m.addExtSig, locales.MimeNewExt(), ".ext", inputOpts{mono: true, invalidFn: addInvalid})
-					in.OnSubmit(func() {
-						m.addExt = m.addExtSig.Peek()
-						a.mimeAdd()
-					})
-					in.OnChange(func() {
-						m.addExt = m.addExtSig.Peek()
-						if m.addErr != "" {
-							m.addErr = ""
-							m.bump()
-						}
-					})
+					in := inputBox(m.addExt, locales.MimeNewExt(), ".ext", inputOpts{mono: true, invalidFn: addInvalid})
+					in.OnSubmit(a.mimeAdd)
+					in.OnChange(clearErr)
 				})
 			})
 			ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-				formFieldHelp(locales.MimeContentType(), locales.MimeContentTypeHelp(), addErrFn, func() {
-					in := inputBox(m.addTypeSig, locales.MimeNewType(), "type/subtype", inputOpts{mono: true, invalidFn: addInvalid})
-					in.OnSubmit(func() {
-						m.addType = m.addTypeSig.Peek()
-						a.mimeAdd()
-					})
-					in.OnChange(func() {
-						m.addType = m.addTypeSig.Peek()
-						if m.addErr != "" {
-							m.addErr = ""
-							m.bump()
-						}
-					})
+				formFieldHelp(locales.MimeContentType(), locales.MimeContentTypeHelp(), addErr.Get, func() {
+					in := inputBox(m.addType, locales.MimeNewType(), "type/subtype", inputOpts{mono: true, invalidFn: addInvalid})
+					in.OnSubmit(a.mimeAdd)
+					in.OnChange(clearErr)
 				})
 			})
 			ui.Box().Style(style.Margin(18, 0, 0, 0)).Children(func() {
-				secondaryButton(locales.CommonAdd(), false).OnClick(func() {
-					a.mimeAdd()
-				})
+				secondaryButton(locales.CommonAdd(), false).OnClick(a.mimeAdd)
 			})
 		})
-		emptyMemo := ui.NewMemo(func() bool {
-			return len(m.entriesSig.Get()) == 0
-		})
-		ui.Show(emptyMemo, func() {
+		ui.Show(empty, func() {
 			emptyBlock("file-type", locales.MimeEmpty(), "", 0)
 		}, func() {
-			toolTable(m.entriesSig, func(e mimeEntry) int { return e.id }, mimeColumns(), func(e mimeEntry, col int) {
-				rowNum := func() string {
-					if idx := m.indexByID(e.id); idx >= 0 {
-						return strconv.Itoa(idx + 1)
+			toolTable(ids, func(id int) int { return id }, mimeColumns(), func(id, col int) {
+				row, at := st.Peek().rows, st.Peek().index(id)
+				if at < 0 {
+					return
+				}
+				pos := st.Select(func(t *mimeTool) string { return strconv.Itoa(max(t.index(id), 0) + 1) })
+				// Each box keeps its text in a signal and tells the row as it changes.
+				edit := func(set func(*mimeRow, string)) func(*ui.Signal[string]) {
+					return func(sig *ui.Signal[string]) {
+						st.Update(func(t *mimeTool) {
+							if i := t.index(id); i >= 0 {
+								set(&t.rows[i], sig.Peek())
+							}
+						})
 					}
-					return "1"
 				}
 				switch col {
 				case 0:
+					sig := ui.NewSignal(row[at].ext)
 					ui.Box().Key("ext").Style(style.Height(24)).Children(func() {
-						in := ui.TextInputBase(e.extSig)
+						in := ui.TextInputBase(sig)
 						mono(in.Key("mx").Label(func() string {
-							m.track()
-							return locales.MimeExtensionN(rowNum())
+							return locales.MimeExtensionN(pos.Get())
 						}).Style(style.FontSize(sizeSecondary), style.Grow(1), style.MinWidth(0))).OnChange(func() {
-							if idx := m.indexByID(e.id); idx >= 0 && idx < len(m.rows) {
-								m.rows[idx].ext = e.extSig.Peek()
-								m.bump()
-							}
+							edit(func(r *mimeRow, v string) { r.ext = v })(sig)
 						})
 					})
 				case 1:
+					sig := ui.NewSignal(row[at].typ)
 					ui.Box().Key("typ").Style(style.Height(24)).Children(func() {
-						in := ui.TextInputBase(e.typSig)
+						in := ui.TextInputBase(sig)
 						mono(in.Key("mt").Label(func() string {
-							m.track()
-							return locales.MimeContentTypeN(rowNum())
+							return locales.MimeContentTypeN(pos.Get())
 						}).Style(style.FontSize(sizeSecondary), style.Grow(1), style.MinWidth(0))).OnChange(func() {
-							if idx := m.indexByID(e.id); idx >= 0 && idx < len(m.rows) {
-								m.rows[idx].typ = e.typSig.Peek()
-								m.bump()
-							}
+							edit(func(r *mimeRow, v string) { r.typ = v })(sig)
 						})
 					})
 				case 2:
-					iconButton(icons.Get("trash-2"), locales.MimeDeleteExt(e.extSig.Peek())).
-						Label(func() string { return locales.MimeDeleteExt(e.extSig.Get()) }).
+					ext := st.Select(func(t *mimeTool) string {
+						if i := t.index(id); i >= 0 {
+							return t.rows[i].ext
+						}
+						return ""
+					})
+					iconButton(icons.Get("trash-2"), locales.MimeDeleteExt(row[at].ext)).
+						Label(func() string { return locales.MimeDeleteExt(ext.Get()) }).
 						Style(style.Width(22), style.Height(22)).
 						OnClick(func() {
-							if idx := m.indexByID(e.id); idx >= 0 {
-								m.rows = slices.Delete(slices.Clone(m.rows), idx, idx+1)
-								m.entries = slices.Delete(slices.Clone(m.entries), idx, idx+1)
-								m.entriesSig.Set(m.entries)
-								m.bump()
-							}
+							st.Update(func(t *mimeTool) {
+								if i := t.index(id); i >= 0 {
+									t.rows = slices.Delete(slices.Clone(t.rows), i, i+1)
+								}
+							})
 						})
 				}
 			}).Label(locales.MimeTableLabel())
 		})
 		testStrip(locales.MimeTest(), locales.MimeTestHelp(), func() {
-			inputBox(m.testNameSig, locales.MimeFileName(), locales.MimeFileName(), inputOpts{width: 260, mono: true}).OnChange(func() {
-				m.testName = m.testNameSig.Peek()
-				m.bump()
-			})
-			ui.Show(func() bool {
-				m.track()
-				return strings.TrimSpace(m.testNameSig.Get()) != "" || strings.TrimSpace(m.testName) != ""
-			}, func() {
+			inputBox(m.testName, locales.MimeFileName(), locales.MimeFileName(), inputOpts{width: 260, mono: true})
+			ui.Show(func() bool { return strings.TrimSpace(m.testName.Get()) != "" }, func() {
 				ui.Text(locales.MimeDraftResult()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				mono(ui.Text(func() string {
-					m.track()
-					name := m.testNameSig.Get()
-					if name == "" {
-						name = m.testName
-					}
-					return m.draftType(strings.TrimSpace(name))
+					t := st.Get()
+					return t.draftType(strings.TrimSpace(m.testName.Get()))
 				}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Text), style.SingleLine(true)))
 			})
 			ui.Spacer()
-			ui.Show(func() bool { m.track(); return m.err != "" }, func() {
-				ui.Text(func() string { m.track(); return m.err }).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
+			ui.Show(func() bool { return errText.Get() != "" }, func() {
+				ui.Text(errText.Get).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger), style.SingleLine(true), style.MinWidth(0))
 			})
-			ui.Show(func() bool { m.track(); return m.dirty() }, func() {
+			ui.Show(dirty, func() {
 				ghostButton(nil, locales.CommonRevert(), locales.MimeDiscardTip(), false).
-					Disabled(func() bool { m.track(); return m.saving }).
-					OnClick(func() { a.mimeReload() })
+					Disabled(saving).
+					OnClick(a.mimeReload)
 			})
 			primaryButton(locales.CommonSave(), false).
-				Disabled(func() bool { m.track(); return !m.dirty() || m.saving }).
-				OnClick(func() { a.mimeSave() })
+				Disabled(func() bool { return !dirty.Get() || saving.Get() }).
+				OnClick(a.mimeSave)
 		})
 	})
 }

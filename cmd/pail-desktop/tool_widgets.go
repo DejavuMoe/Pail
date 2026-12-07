@@ -198,3 +198,31 @@ func toolPane(key string, w float32, children func()) {
 		s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0),
 	).Children(children)
 }
+
+// onAnswer calls apply, on the UI thread, with each answer of r as it lands
+// (and with its error, which a viewAsync hands over as a value). It is how a
+// tool keeps what a read brought in its own store: the store is what the view
+// binds to, the read is how it got there, and a superseded or unmounted read
+// never gets here.
+func onAnswer[T any](r viewRead[T], apply func(T, error)) {
+	ui.Watch(func() uint64 { return r.x.Get().n }, func(uint64, uint64) {
+		l := r.x.Peek()
+		apply(l.val, l.err)
+	})
+}
+
+// fetching reports, tracked, whether r is fetching for a key that changed
+// while it still shows the answer of the last (a refresh is quiet). It holds
+// its binding until r has a first answer, so ask it only once one landed.
+func fetching[T any](r viewRead[T]) bool {
+	return ui.IsPending(func() { r.value() })
+}
+
+// boundResultLine is resultLine whose message is bound: an icon and a line of
+// text that says what msg says now.
+func boundResultLine(icon string, col s.Color, msg func() string) {
+	ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
+		ui.Icon(icons.Get(icon)).Style(s.FontSize(14), s.TextColor(col), s.NoShrink(true), s.Margin(1, 0, 1, 0))
+		ui.Text(msg).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0))
+	})
+}

@@ -3,7 +3,6 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -31,8 +30,7 @@ func toolText(id string) (title, line string) {
 
 // toolState is the state of the tool views; each part lives in its own file.
 type toolState struct {
-	active  string             // the tool whose state is loaded
-	syncSig *ui.Signal[uint64] // bumped when toolSync transitions active tool state
+	active  string // the tool whose state is loaded
 	rules   rulesState
 	mime    mimeState
 	mp      mpState
@@ -49,12 +47,7 @@ func (a *app) toolSync() {
 	if a.tl.active == a.tool {
 		return
 	}
-	prev := a.tl.active
 	a.tl.active = a.tool
-	switch prev {
-	case "cloudfront":
-		a.cfLeave()
-	}
 	switch a.tool {
 	case "rules":
 		a.rulesEnter()
@@ -67,7 +60,6 @@ func (a *app) toolSync() {
 	case "sync":
 		a.syncEnter()
 	}
-	bumpRev(a.tl.syncSig)
 }
 
 // toolHeader is the left end of the top bar while a tool is open: a back
@@ -104,19 +96,10 @@ func (a *app) toolHeader() {
 
 // toolView replaces the browser in the main area, below the top bar.
 func (a *app) toolView() {
-	type toolKey struct {
-		tool string
-		lang string
-		sync uint64
-	}
-	ui.DynamicOn(func() toolKey {
-		var sync uint64
-		if a.tl.syncSig != nil {
-			sync = a.tl.syncSig.Get()
-		}
-		return toolKey{tool: a.toolSig.Get(), lang: i18n.Locale(), sync: sync}
-	}, func(key toolKey) {
-		switch key.tool {
+	// A tool's own state and reads are the view's: this rebuilds only when the
+	// tool changes, and the old tool's reads are cancelled with it.
+	ui.DynamicOn(a.toolSig.Get, func(tool string) {
+		switch tool {
 		case "settings":
 			a.settingsView()
 		case "rules":
@@ -130,16 +113,16 @@ func (a *app) toolView() {
 		case "sync":
 			a.syncView()
 		default:
-			title, line := toolText(key.tool)
+			title, line := toolText(tool)
 			emptyBlock("info", title, line, 0)
 		}
-		a.toolDialogs()
+		a.toolDialogs(tool)
 	})
 }
 
 // toolDialogs draws the dialogs that belong to the open tool.
-func (a *app) toolDialogs() {
-	switch a.tool {
+func (a *app) toolDialogs(tool string) {
+	switch tool {
 	case "rules":
 		a.secretsDialog()
 	case "cloudfront":
