@@ -43,17 +43,17 @@ func (a *app) onEvent(e core.Event) {
 		in.urgent = true
 	}
 	post, quiet := false, false
-	var wait time.Duration
 	switch {
+	case in.closed:
+		// the app has stopped: nothing will apply it
 	case in.scheduled:
 		// an apply is on its way and takes this event too
 	case !progress:
 		post = true
 	case time.Since(in.lastApply) >= progressEvery:
 		post, quiet = true, true
-	case !in.timerSet:
-		in.timerSet = true
-		wait = progressEvery - time.Since(in.lastApply)
+	case in.timer == nil:
+		in.timer = time.AfterFunc(progressEvery-time.Since(in.lastApply), a.inboxTimer)
 	}
 	if post {
 		in.scheduled = true
@@ -64,16 +64,20 @@ func (a *app) onEvent(e core.Event) {
 		a.postProgress(a.applyInbox)
 	case post:
 		a.post(a.applyInbox)
-	case wait > 0:
-		time.AfterFunc(wait, a.inboxTimer)
 	}
 }
 
 // inboxTimer brings the progress that waited for its slot to the UI thread.
+// Once the app has stopped (stopInbox) it does nothing: a timer that fired as
+// close ran neither posts nor sets another.
 func (a *app) inboxTimer() {
 	in := &a.inbox
 	in.mu.Lock()
-	in.timerSet = false
+	in.timer = nil
+	if in.closed {
+		in.mu.Unlock()
+		return
+	}
 	post := len(in.events) > 0 && !in.scheduled
 	quiet := post && !in.urgent
 	if post {
@@ -100,8 +104,28 @@ func (a *app) postProgress(fn func()) {
 	a.postQuiet(fn)
 }
 
+// stopInbox stops the progress timer and refuses the events that come after:
+// the app has stopped (close).
+func (a *app) stopInbox() {
+	in := &a.inbox
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.closed = true
+	in.events = nil
+	if in.timer != nil {
+		in.timer.Stop()
+		in.timer = nil
+	}
+}
+
 // applyInbox folds the queued task events into the task list and settles the
 // watches of the groups and tasks they touched.
+//
+// It does so in two steps. First every event is folded in, a task dropped in
+// this batch (Clear finished) only marked: its last outcome stays in the list.
+// Then the watches and the followed tasks are settled against those outcomes,
+// and only after that are the dropped tasks taken out. A task that finished
+// and was cleared in the same batch so still reports its finish, once.
 func (a *app) applyInbox() {
 	in := &a.inbox
 	in.mu.Lock()
@@ -116,7 +140,7 @@ func (a *app) applyInbox() {
 	}
 	a.applies++
 	touched := map[string]bool{}
-	var gone map[int]bool // positions of the tasks dropped in this batch
+	var gone map[string]bool // the tasks dropped in this batch, and not sent again after
 	for _, e := range evs {
 		t := e.Task
 		touched[t.ID] = true
@@ -134,25 +158,34 @@ func (a *app) applyInbox() {
 			delete(a.retryWatches, t.ID)
 			if ok {
 				if gone == nil {
-					gone = map[int]bool{}
+					gone = map[string]bool{}
 				}
-				gone[i] = true
-				delete(a.taskIdx, t.ID)
+				gone[t.ID] = true
 			}
 		case ok:
+			delete(gone, t.ID) // dropped and sent again: the new one stays
 			a.tasks[i] = t
 		default:
 			a.taskIdx[t.ID] = len(a.tasks)
 			a.tasks = append(a.tasks, t)
 		}
 	}
-	if len(gone) > 0 {
-		a.compactTasks(gone)
-	}
+	// Settle what the delivered outcomes finish, the dropped tasks still listed.
 	for k := range touched {
 		if a.watches[k] != nil {
 			a.checkWatch(k)
 		}
+	}
+	a.pollFollows()
+	if len(gone) > 0 {
+		at := make(map[int]bool, len(gone))
+		for id := range gone {
+			if i, ok := a.taskIdx[id]; ok {
+				at[i] = true
+				delete(a.taskIdx, id)
+			}
+		}
+		a.compactTasks(at)
 	}
 	a.syncKeepRunning()
 	a.refreshTransfers()

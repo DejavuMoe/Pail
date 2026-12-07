@@ -264,9 +264,8 @@ type appPlatform struct {
 	// localeSet shows a language (App.SetLocale), langSave keeps the choice.
 	localeSet func(tag string)
 	langSave  func(tag string) error
-	// langBusy: a langSave runs off the UI thread; langDirty: a newer choice waits.
-	langBusy, langDirty bool
-	langPending         string
+	// langW writes the choices with langSave, one at a time (i18n.go).
+	langW langWriter
 	// mem hands the heap back to the system when much of it was dropped
 	// (memory.go); nil in apps the tests build bare.
 	mem *memPolicy
@@ -324,8 +323,9 @@ type appListing struct {
 	// it) are replaced: what is derived from them (viewcache.go) is kept until then.
 	rawGen, rowsGen, sizeGen uint64
 	vc                       viewCache
-	rebuiltAt                time.Time // when the rows were last rebuilt
-	rebuildWake              bool      // a timer is set to bring the next rebuild about
+	rebuiltAt                time.Time   // when the rows were last rebuilt
+	rebuildWake              bool        // a timer is set to bring the next rebuild about
+	rebuildTimer             *time.Timer // that timer, stopped by close
 	loading                  bool
 	loadingSig               *ui.Signal[bool]
 	flatSig                  *ui.Signal[bool]
@@ -442,9 +442,10 @@ type appCommands struct {
 type eventInbox struct {
 	mu        sync.Mutex
 	events    []core.Event
-	scheduled bool // an apply is queued for the UI thread
-	urgent    bool // the queued events hold more than progress
-	timerSet  bool // a timer will bring the progress that waited
+	scheduled bool        // an apply is queued for the UI thread
+	urgent    bool        // the queued events hold more than progress
+	timer     *time.Timer // brings the progress that waited; nil when none is set
+	closed    bool        // the app has stopped: events are dropped
 	lastApply time.Time
 }
 
@@ -581,10 +582,16 @@ func newApp(svc *core.Service, opts options) *app {
 	return a
 }
 
-// close stops background work and the task subscription.
+// close stops background work, the task subscription and the timers that
+// would bring work to the UI thread later.
 func (a *app) close() {
 	a.unsub()
 	a.stop()
+	a.stopInbox()
+	if a.rebuildTimer != nil {
+		a.rebuildTimer.Stop()
+		a.rebuildTimer = nil
+	}
 	a.queue.close()
 	// What was queued is dropped with its counts: nothing waits for it any more.
 	a.busyOps.Store(0)

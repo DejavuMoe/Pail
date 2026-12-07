@@ -251,6 +251,12 @@ func main() {
 		log.Print(err)
 	}
 
+	// The language and settings the user chose are written before the app
+	// stops: close drops the UI work still queued, and a write in flight
+	// would be cut short by the exit.
+	if err := a.flushWrites(shutdownTimeout); err != nil {
+		log.Printf("save settings: %v", err)
+	}
 	a.close()
 	// The single instance lock is held by the process until it exits: a
 	// second launch meanwhile waits, without a word, for this one to end.

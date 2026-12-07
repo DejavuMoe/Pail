@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/ui"
 )
@@ -44,8 +45,13 @@ func (a *app) listScope() {
 		a.notifyListing()
 	}
 	go func() {
+		defer cancel() // the listing ended, failed or was left: its context goes
 		token := ""
+		seen := map[string]bool{} // the page tokens asked with
 		for first := true; ; first = false {
+			if token != "" {
+				seen[token] = true
+			}
 			page, err := a.svc.List(ctx, scope, core.ListOptions{Token: token, Flat: flat})
 			if ctx.Err() != nil {
 				// Left before it ended: another folder was opened, or the account changed.
@@ -65,6 +71,10 @@ func (a *app) listScope() {
 			if err == nil {
 				lower = foldNames(page.Entries)
 			}
+			// A server that hands back a page token it gave before would have
+			// the listing go round forever, showing the same pages again: the
+			// page is kept and the listing stops there, saying so.
+			stalled := err == nil && page.NextToken != "" && seen[page.NextToken]
 			isFirst, took := first, time.Since(began)
 			a.post(func() {
 				if gen != a.listGen {
@@ -93,6 +103,18 @@ func (a *app) listScope() {
 				}
 				a.rawGen++
 				a.rowsDirty = true
+				if stalled {
+					a.listErr, a.loading = locales.ObjectsListStalled(), false
+					if !quiet {
+						failed := base
+						failed.state, failed.d, failed.n, failed.err = opFailed, took, len(a.raw), a.listErr
+						a.noteOp(failed)
+					}
+					if a.rowsSig != nil {
+						a.notifyListing()
+					}
+					return
+				}
 				if page.NextToken == "" {
 					a.loading = false
 					a.rawSettled = true // the rows rebuilt next take raw over (shareRaw)
@@ -105,7 +127,7 @@ func (a *app) listScope() {
 					a.applySelectAfter()
 				}
 			})
-			if err != nil || page.NextToken == "" {
+			if err != nil || stalled || page.NextToken == "" {
 				return
 			}
 			token = page.NextToken
@@ -187,7 +209,13 @@ func (a *app) rowsDue() bool {
 	}
 	if !a.rebuildWake {
 		a.rebuildWake = true
-		time.AfterFunc(wait, func() { a.post(func() { a.rebuildWake = false }) })
+		ctx := a.ctx
+		a.rebuildTimer = time.AfterFunc(wait, func() {
+			if ctx != nil && ctx.Err() != nil {
+				return // the app stopped as the timer fired
+			}
+			a.post(func() { a.rebuildWake, a.rebuildTimer = false, nil })
+		})
 	}
 	return false
 }

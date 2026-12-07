@@ -8410,6 +8410,18 @@ func (msgs Messages) ObjectsListFailed(bucket string, detail string) string {
 	return Catalog.Format(msgs.locale, "objectsListFailed", map[string]any{"bucket": bucket, "detail": detail})
 }
 
+// ObjectsListStalled says "The server sent a page marker it had sent before, so the listing stopped there"
+// in the language the app shows.
+func ObjectsListStalled() string {
+	return i18n.Say(func(l string) string { return In(l).ObjectsListStalled() })
+}
+
+// ObjectsListStalled says "The server sent a page marker it had sent before, so the listing stopped there"
+// in the language of msgs.
+func (msgs Messages) ObjectsListStalled() string {
+	return Catalog.Format(msgs.locale, "objectsListStalled", nil)
+}
+
 // ObjectsLoading says "Loading {bucket}…"
 // in the language the app shows.
 func ObjectsLoading(bucket string) string {

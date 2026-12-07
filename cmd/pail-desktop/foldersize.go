@@ -169,7 +169,13 @@ func (a *app) sizeFolders(keys []string) {
 func (a *app) pumpSizes() {
 	for a.sizes.running < folderSizeWorkers && len(a.sizes.queue) > 0 {
 		id := a.sizes.queue[0]
+		// The slot is cleared as it is taken, and the empty queue lets go of
+		// its array: a long queue drained keeps none of its keys.
+		a.sizes.queue[0] = ""
 		a.sizes.queue = a.sizes.queue[1:]
+		if len(a.sizes.queue) == 0 {
+			a.sizes.queue = nil
+		}
 		if fs := a.sizes.by[id]; fs != nil && fs.state == sizeQueued {
 			a.walkFolder(fs)
 		}
