@@ -128,7 +128,7 @@ func TestUpdatesAtStart(t *testing.T) {
 	h.mustHave("Pail 0.7.1 is available")
 	// The toast's View opens the Updates section.
 	h.mustClick("View")
-	h.waitFor("the updates section", func() bool { return h.a.tool == "settings" && h.a.srail.want == "" })
+	h.waitFor("the updates section", func() bool { return h.a.toolSig.Peek() == "settings" && h.a.srail.want == "" })
 	h.settle()
 	if cur := h.a.srail.current(); cur != "updates" {
 		t.Errorf("the rail marks %q", cur)

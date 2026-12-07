@@ -49,7 +49,7 @@ func TestBucketCopyAndMoveNeverCrossAccounts(t *testing.T) {
 		t.Run(map[bool]string{false: "copy", true: "move"}[move], func(t *testing.T) {
 			h := newRawHarness(t, "light", true)
 			second := h.secondAccount()
-			first := h.a.accountID
+			first := h.a.accountIDSig.Peek()
 			bc := &h.a.objOps.bc
 
 			h.a.openBucketCopy("acme-logs", move)
@@ -108,13 +108,13 @@ func TestBucketConfigRemoveConfirmationIsRetiredWithItsDialog(t *testing.T) {
 	h.a.openBucketSettings("acme-assets")
 	h.settle()
 	h.a.askRemoveCfg(sec, bs.sec(sec.cfg))
-	stale := h.a.confirm.run
-	if !h.a.confirm.open || stale == nil {
+	stale := h.a.confirm.Peek().run
+	if !h.a.confirmOpenSig.Peek() || stale == nil {
 		t.Fatal("the confirmation did not open")
 	}
 	h.a.openBucketSettings("acme-logs")
 	h.settle()
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Error("the confirmation of the dialog that went stays open")
 	}
 	stale() // the answer that was already on its way
@@ -128,10 +128,10 @@ func TestBucketConfigRemoveConfirmationIsRetiredWithItsDialog(t *testing.T) {
 
 	// Closing the dialog retires it too.
 	h.a.askRemoveCfg(sec, bs.sec(sec.cfg))
-	closed := h.a.confirm.run
+	closed := h.a.confirm.Peek().run
 	bs.setOpen(false)
 	h.settle()
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Error("the confirmation stays open after its dialog closed")
 	}
 	closed()
@@ -146,7 +146,7 @@ func TestBucketConfigRemoveConfirmationIsRetiredWithItsDialog(t *testing.T) {
 	h.a.openBucketSettings("acme-assets")
 	h.settle()
 	h.a.askRemoveCfg(sec, bs.sec(sec.cfg))
-	live := h.a.confirm.run
+	live := h.a.confirm.Peek().run
 	bs.st().Set(bsDialog{id: nextFormID(), target: h.a.targetOf("acme-logs")}) // changed behind its back
 	live()
 	h.settle()
@@ -297,7 +297,7 @@ func TestVaultRetryIsTiedToItsAccountForm(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.fillAccount("Alpha", h.env.Srv.URL, "ak", "sk")
 	h.a.saveAccount()
-	h.waitFor("the unlock dialog", func() bool { return h.a.vu.unlock.open })
+	h.waitFor("the unlock dialog", func() bool { return h.a.vu.unlock.isOpen() })
 	if got := len(h.env.Svc.Accounts()); got != accounts {
 		t.Fatalf("a locked save stored an account (%d)", got)
 	}
@@ -308,12 +308,12 @@ func TestVaultRetryIsTiedToItsAccountForm(t *testing.T) {
 	h.fillAccount("Beta", h.env.Srv.URL, "ak2", "sk2")
 	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.submitUnlock()
-	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.open && h.vaultState().Unlocked })
+	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.isOpen() && h.vaultState().Unlocked })
 	h.settle()
 	if got := len(h.env.Svc.Accounts()); got != accounts {
 		t.Fatalf("unlocking submitted the other form: %d accounts, want %d", got, accounts)
 	}
-	if !h.a.af.open || h.a.af.now().name != "Beta" || h.a.af.now().saving {
+	if !h.a.afOpenSig.Peek() || h.a.af.now().name != "Beta" || h.a.af.now().saving {
 		t.Fatalf("form B was changed by the retry of form A: %+v", h.a.af.now())
 	}
 }
@@ -367,12 +367,12 @@ func TestMultipartAbortIsGatedOnTargetAndStore(t *testing.T) {
 	// what Abort is for.
 	m.st.Update(func(t *mpTool) { t.at.prefix = "other/"; t.reload++ })
 	h.a.mpAskAbort()
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatal("Abort was offered over the rows of the previous prefix")
 	}
 	m.st.Update(func(t *mpTool) { t.at.prefix = ""; t.reload++ }) // back
 	h.settle()
-	h.waitFor("the list again", func() bool { return m.st.Peek().shows(h.a.accountID) })
+	h.waitFor("the list again", func() bool { return m.st.Peek().shows(h.a.accountIDSig.Peek()) })
 
 	// The confirmation is answered after the tool was opened again: the new
 	// tool's choice stays.
@@ -380,10 +380,10 @@ func TestMultipartAbortIsGatedOnTargetAndStore(t *testing.T) {
 		m.sel.Add(u.UploadID)
 	}
 	h.a.mpAskAbort()
-	if !h.a.confirm.open {
+	if !h.a.confirmOpenSig.Peek() {
 		t.Fatal("Abort was not offered over the list it was asked of")
 	}
-	run := h.a.confirm.run
+	run := h.a.confirm.Peek().run
 	oldSel := m.sel
 	h.a.closeTool()
 	h.settle()
@@ -502,7 +502,7 @@ func TestMultiHeadStartsNothingWithAnEndedContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	infos, ok := h.a.headAll(ctx, h.a.scope, keys)
+	infos, ok := h.a.headAll(ctx, h.a.scopeSig.Peek(), keys)
 	if ok || infos != nil {
 		t.Fatalf("headAll under an ended context reported success: %v", ok)
 	}
@@ -516,10 +516,10 @@ func TestMultiHeadStartsNothingWithAnEndedContext(t *testing.T) {
 func TestRestoreChoiceTellsAReselectedItemFromTheOriginal(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	if len(h.a.rows) < 2 {
+	if len(h.a.rowsSig.Peek()) < 2 {
 		t.Fatal("need two rows")
 	}
-	x, y := h.a.rows[0].Key, h.a.rows[1].Key
+	x, y := h.a.rowsSig.Peek()[0].Key, h.a.rowsSig.Peek()[1].Key
 	h.a.selSet.Replace(x)
 	c := h.a.choice()
 	if !c.held(h.a) {

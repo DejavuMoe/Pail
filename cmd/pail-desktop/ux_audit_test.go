@@ -84,7 +84,6 @@ func bucketSettingsCase(section string) auditCase {
 					h.a.mg.bs.pick(i)
 				}
 			}
-			h.a.notifyDlg()
 			h.settle()
 			h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady || s.state == loadFailed })
 			h.settle()
@@ -98,7 +97,6 @@ func dialogCases() []auditCase {
 		{name: "account-add-aws", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
 			h.a.openAccountForm(false)
 			h.a.af.update(func(f *acctState) { f.provider = 0 })
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "account-add-s3-advanced", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
@@ -116,9 +114,8 @@ func dialogCases() []auditCase {
 		}},
 		{name: "bucket-empty-versioned", footer: []string{"Cancel", "Empty bucket"}, setup: func(h *harness) {
 			h.a.openEmptyBucket("acme-versioned")
-			h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, "acme-versioned") })
+			h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), "acme-versioned") })
 			h.a.mg.eb.st().Update(func(f *emptyBucketState) { f.all = true })
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "account-edit-cdn-errors", footer: []string{"Test connection", "Cancel", "Save"}, setup: func(h *harness) {
@@ -126,7 +123,6 @@ func dialogCases() []auditCase {
 			h.settle()
 			h.a.af.update(func(f *acctState) { f.advanced = true })
 			h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "ftp://cdn.example.com", "Not_A_Bucket" })
-			h.a.notifyDlg()
 			h.settle()
 			h.mustClick("Save")
 		}},
@@ -137,7 +133,6 @@ func dialogCases() []auditCase {
 			h.a.af.update(func(f *acctState) {
 				f.test, f.testMsg = testFailed, "Can't reach the server. Check the connection and the endpoint"
 			})
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "chrome-about", footer: []string{"Close"}, setup: func(h *harness) { h.a.run("about", "test"); h.settle() }},
@@ -147,13 +142,11 @@ func dialogCases() []auditCase {
 			h.a.openNewBucket()
 			h.a.mg.nb.st().Update(func(f *newBucketState) { f.name = "Bad_Name" })
 			h.a.mg.nb.st().Update(func(f *newBucketState) { f.err = "BucketAlreadyOwnedByYou: you already own this bucket" })
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "bucket-delete", footer: []string{"Cancel", "Delete bucket"}, setup: func(h *harness) {
 			h.a.openDeleteBucket("acme-backups")
 			h.a.mg.db.st().Update(func(f *deleteBucketState) { f.err, f.notEmpty = "The bucket you tried to delete is not empty", true })
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "bucket-empty", footer: []string{"Cancel", "Empty bucket"}, setup: func(h *harness) { h.a.openEmptyBucket("acme-assets"); h.settle() }},
@@ -170,8 +163,8 @@ func dialogCases() []auditCase {
 		}},
 		{name: "folder-new", footer: []string{"Cancel", "Create"}, setup: func(h *harness) { h.a.setNewFolderOpen(true); h.settle() }},
 		{name: "confirm-generic", footer: []string{"Cancel", "Remove"}, setup: func(h *harness) {
-			h.a.confirm = confirmState{open: true, title: "Remove configuration?", rows: h.a.scopeRows(Scope{Bucket: bkt}), danger: true, action: "Remove",
-				message: "The bucket goes back to the provider's default for this setting."}
+			h.a.confirm.Set(confirmState{title: "Remove configuration?", rows: h.a.scopeRows(Scope{Bucket: bkt}), danger: true, action: "Remove",
+				message: "The bucket goes back to the provider's default for this setting."})
 			h.a.setConfirmOpen(true)
 			h.settle()
 		}},
@@ -190,7 +183,6 @@ func dialogCases() []auditCase {
 			h.a.openBucketCopy(bkt, true)
 			h.settle()
 			h.a.objOps.bc.update(func(f *bucketCopyData) { f.confirming = true })
-			h.a.notifyDlg()
 			h.settle()
 		}},
 		{name: "signed-url-options", footer: []string{"Cancel", "Generate"}, setup: func(h *harness) {
@@ -302,7 +294,7 @@ func browserCases() []auditCase {
 			h.settle()
 		}},
 		{name: "browser-folder-selected", setup: func(h *harness) { h.mustClick("assets") }},
-		{name: "browser-no-match", setup: func(h *harness) { h.a.search = "zzzz"; h.a.rebuildRows(); h.settle() }},
+		{name: "browser-no-match", setup: func(h *harness) { h.a.setSearch("zzzz"); h.a.rebuildRows(); h.settle() }},
 		{name: "browser-inspector-closed", setup: func(h *harness) { h.a.setInspectorOpen(false); h.settle() }},
 		{name: "browser-toast", setup: func(h *harness) {
 			h.a.toast("Bucket name copied")

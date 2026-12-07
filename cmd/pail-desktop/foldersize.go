@@ -73,9 +73,9 @@ func sizeKey(account, bucket, folder string) string {
 	return account + "\x00" + bucket + "\x00" + folder
 }
 
-// sizeOf is the size entry of a folder row of the open folder in sizes.
-func (a *app) sizeOf(sizes *folderSizes, folderKey string) (folderSize, bool) {
-	fs, ok := sizes.by[sizeKey(a.scope.AccountID, a.scope.Bucket, folderKey)]
+// sizeOf is the size entry of a folder row of the folder sc in sizes.
+func (a *app) sizeOf(sizes *folderSizes, sc Scope, folderKey string) (folderSize, bool) {
+	fs, ok := sizes.by[sizeKey(sc.AccountID, sc.Bucket, folderKey)]
 	return fs, ok
 }
 
@@ -87,7 +87,7 @@ func (a *app) folderSizeOf(folderKey string) *folderSize {
 		return nil
 	}
 	sizes := a.sizes.Get()
-	if fs, ok := a.sizeOf(&sizes, folderKey); ok {
+	if fs, ok := a.sizeOf(&sizes, a.scopeSig.Get(), folderKey); ok {
 		return &fs
 	}
 	return nil
@@ -100,7 +100,7 @@ func (a *app) knownFolderSize(folderKey string) (int64, bool) {
 		return 0, false
 	}
 	sizes := a.sizes.Peek()
-	if fs, ok := a.sizeOf(&sizes, folderKey); ok && fs.state == sizeReady {
+	if fs, ok := a.sizeOf(&sizes, a.scopeSig.Peek(), folderKey); ok && fs.state == sizeReady {
 		return fs.est.Bytes, true
 	}
 	return 0, false
@@ -156,10 +156,10 @@ func (a *app) sizeFolders(keys []string) {
 	}
 	a.sizes.Update(func(sz *folderSizes) {
 		for _, k := range keys {
-			if fs, ok := a.sizeOf(sz, k); ok && (fs.state == sizeQueued || fs.state == sizeRunning) {
+			if fs, ok := a.sizeOf(sz, a.scopeSig.Peek(), k); ok && (fs.state == sizeQueued || fs.state == sizeRunning) {
 				continue
 			}
-			s := a.scope
+			s := a.scopeSig.Peek()
 			s.Prefix = k
 			id := sizeKey(s.AccountID, s.Bucket, k)
 			if sz.by == nil {

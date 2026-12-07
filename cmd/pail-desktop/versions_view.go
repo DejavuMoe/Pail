@@ -525,8 +525,8 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 		title, message, action = locales.VersionsDeleteManyTitle(), locales.VersionsDeleteManyMsg(), locales.VersionsDeleteManyAction()
 		rows = append(rows, KV{locales.VersionsVersions(), locales.CommonVersions(len(refs))})
 	}
-	a.confirm = confirmState{
-		open: true, title: title, rows: rows, danger: true,
+	a.askConfirm(confirmState{
+		title: title, rows: rows, danger: true,
 		message: message, action: action,
 		run: func() {
 			a.bg(func() func() {
@@ -560,21 +560,22 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // ---- deleted items ------------------------------------------------------------------------
 
 // deletedMode lists the keys of the open folder whose latest version is a
-// delete marker, so they can be restored.
+// delete marker, so they can be restored. deletedModeSig says whether the
+// table shows them.
 type deletedMode struct {
-	on     bool
 	bucket string
 	keys   map[string]bool
 }
 
-func (a *app) isDeletedRow(key string) bool { return a.mg.del.on && a.mg.del.keys[key] }
+func (a *app) isDeletedRow(key string) bool {
+	return a.deletedModeSig.Peek() && a.mg.del.keys[key]
+}
 
 // toggleDeleted switches between the live listing and the deleted items.
 func (a *app) toggleDeleted() {
@@ -582,18 +583,18 @@ func (a *app) toggleDeleted() {
 	if !a.browsing() {
 		return
 	}
-	d.on = !d.on
-	if d.on {
-		a.objOps.flat = false // the deleted listing is a folder view
+	on := !a.deletedModeSig.Peek()
+	if on {
+		a.flatSig.Set(false) // the deleted listing is a folder view
 	}
-	d.bucket = a.scope.Bucket
-	if !d.on {
+	d.bucket = a.scopeSig.Peek().Bucket
+	if !on {
 		d.keys = nil
 	}
+	a.deletedModeSig.Set(on)
 	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
-	a.notifyListing()
 	a.reload()
 }
 
@@ -601,12 +602,12 @@ func (a *app) toggleDeleted() {
 // reports whether it took the reload.
 func (a *app) reloadHook() bool {
 	d := &a.mg.del
-	if !d.on {
+	if !a.deletedModeSig.Peek() {
 		return false
 	}
-	if d.bucket != a.scope.Bucket {
-		d.on, d.keys = false, nil
-		a.notifyListing()
+	if d.bucket != a.scopeSig.Peek().Bucket {
+		d.keys = nil
+		a.deletedModeSig.Set(false)
 		return false
 	}
 	a.reloadDeleted()
@@ -620,9 +621,8 @@ func (a *app) reloadDeleted() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.cancelList = cancel
 	a.listGen++
-	gen, scope := a.listGen, a.scope
-	a.loading, a.listErr = true, ""
-	a.notifyListing()
+	gen, scope := a.listGen, a.scopeSig.Peek()
+	a.setListState(true, "")
 	go func() {
 		defer cancel()
 		entries, err := a.collectDeleted(ctx, scope)
@@ -633,10 +633,8 @@ func (a *app) reloadDeleted() {
 			if gen != a.listGen {
 				return
 			}
-			a.loading = false
 			if err != nil {
-				a.listErr = plainError(err, locales.VersionsListDeletedWhat())
-				a.notifyListing()
+				a.setListState(false, plainError(err, locales.VersionsListDeletedWhat()))
 				return
 			}
 			keys := map[string]bool{}
@@ -651,7 +649,7 @@ func (a *app) reloadDeleted() {
 			a.rowsDirty = true
 			a.pruneSelection()
 			a.applySelectAfter()
-			a.notifyListing()
+			a.setLoading(false)
 		})
 	}()
 }
@@ -740,14 +738,14 @@ func (a *app) restoreSelected() {
 	if len(keys) == 0 {
 		return
 	}
-	a.submitRestore(core.Selection{Location: a.scope, Keys: keys}, a.scope)
+	a.submitRestore(core.Selection{Location: a.scopeSig.Peek(), Keys: keys}, a.scopeSig.Peek())
 }
 
 // restoreAll restores every deleted item below the open folder. Restoring
 // deletes nothing (each item gets its latest version back, which deleting it
 // again undoes), so the command itself is the decision.
 func (a *app) restoreAll() {
-	loc := a.scope
+	loc := a.scopeSig.Peek()
 	a.submitRestore(core.Selection{Location: loc, All: true}, loc)
 }
 
@@ -761,12 +759,12 @@ type restoreChoice struct {
 }
 
 func (a *app) choice() restoreChoice {
-	return restoreChoice{scope: a.scope, gen: a.selGen(), sig: a.selectionSig()}
+	return restoreChoice{scope: a.scopeSig.Peek(), gen: a.selGen(), sig: a.selectionSig()}
 }
 
 // held reports whether the choice is still the one c was taken from.
 func (c restoreChoice) held(a *app) bool {
-	return a.scope == c.scope && a.selGen() == c.gen && a.selectionSig() == c.sig
+	return a.scopeSig.Peek() == c.scope && a.selGen() == c.gen && a.selectionSig() == c.sig
 }
 
 func (a *app) submitRestore(sel core.Selection, loc Scope) {

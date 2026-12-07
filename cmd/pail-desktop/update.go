@@ -141,7 +141,7 @@ func (a *app) checkUpdates(quiet bool) {
 				st.Update(func(s *updState) { s.phase = updLatest })
 			default:
 				st.Update(func(s *updState) { s.phase, s.up = updFound, up })
-				if quiet || a.tool != "settings" {
+				if quiet || a.toolSig.Peek() != "settings" {
 					a.toastAction(locales.UpdatesAvailableToast(up.Version), locales.UpdatesView(), a.openUpdates)
 				}
 			}
@@ -195,7 +195,7 @@ func (a *app) installUpdate() {
 			case err != nil:
 				msg := locales.UpdatesInstallFailed(updateError(err))
 				st.Update(func(s *updState) { s.phase, s.err = updFailed, msg })
-				if a.tool != "settings" {
+				if a.toolSig.Peek() != "settings" {
 					a.toast(msg)
 				}
 			default:
@@ -226,7 +226,7 @@ func (a *app) restartForUpdate() {
 
 // openUpdates shows the Updates section of Settings.
 func (a *app) openUpdates() {
-	if a.tool != "settings" {
+	if a.toolSig.Peek() != "settings" {
 		a.openTool("settings")
 	}
 	a.srail.ask("updates")

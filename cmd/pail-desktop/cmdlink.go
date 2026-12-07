@@ -100,7 +100,7 @@ func (a *app) installCommand() {
 		}
 		linked := err == nil && cmdLinked(cmdLinkPath, target)
 		return func() {
-			a.sf.cmdLinked = linked
+			a.sf.update(func(s *settingsState) { s.cmdLinked = linked })
 			switch {
 			case errors.Is(err, errTranslocated):
 				a.toast(locales.SettingsCommandMoveFirst())

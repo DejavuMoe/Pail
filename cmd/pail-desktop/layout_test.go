@@ -199,9 +199,9 @@ func TestObjectTableKeepsItsLastColumnClearAtTheMinimumWindow(t *testing.T) {
 		t.Fatalf("column tier at 960 = %d, want 2", h.a.lay.colTier)
 	}
 	var date string
-	for i := range h.a.rows {
-		if !h.a.rows[i].Folder && !h.a.rows[i].Modified.IsZero() {
-			date = formatTime(h.a.rows[i].Modified)
+	for i := range h.a.rowsSig.Peek() {
+		if !h.a.rowsSig.Peek()[i].Folder && !h.a.rowsSig.Peek()[i].Modified.IsZero() {
+			date = formatTime(h.a.rowsSig.Peek()[i].Modified)
 			break
 		}
 	}
@@ -257,8 +257,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w < 60 {
 		t.Fatalf("the unfolded filter is %v wide", w)
 	}
-	if !h.a.filter.open || !h.a.filter.seen {
-		t.Fatalf("the unfolded filter did not take the keyboard: %+v", h.a.filter)
+	if !h.a.filterSig.Peek().open || !h.a.filterSig.Peek().seen {
+		t.Fatalf("the unfolded filter did not take the keyboard: %+v", h.a.filterSig.Peek())
 	}
 	h.snap("pathbar-compact-open-light")
 	// Esc on the empty box folds it.
@@ -267,8 +267,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w != 28 {
 		t.Errorf("Esc left the filter %v wide", w)
 	}
-	if h.a.filter != (pathFilter{}) {
-		t.Errorf("Esc left the filter state %+v", h.a.filter)
+	if h.a.filterSig.Peek() != (pathFilter{}) {
+		t.Errorf("Esc left the filter state %+v", h.a.filterSig.Peek())
 	}
 
 	// It stays unfolded while it holds text, even without the keyboard.
@@ -276,15 +276,15 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	h.settle()
 	h.tt.Type("man")
 	h.settle()
-	if h.a.search != "man" {
-		t.Fatalf("typed %q into the filter", h.a.search)
+	if h.a.searchSig.Peek() != "man" {
+		t.Fatalf("typed %q into the filter", h.a.searchSig.Peek())
 	}
 	h.mustClick("manifest.json")
 	if w := width(); w < 60 {
 		t.Errorf("a filter with text folded: %v wide", w)
 	}
 	// Emptied and left, it folds.
-	h.a.search = ""
+	h.a.setSearch("")
 	h.a.rebuildRows()
 	h.a.openFilter()
 	h.settle()
@@ -297,8 +297,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	// The command opens it as well.
 	h.runCmd("search")
 	h.settle()
-	if w := width(); w < 60 || !h.a.filter.seen {
-		t.Errorf("Ctrl+F: the filter is %v wide, state %+v", w, h.a.filter)
+	if w := width(); w < 60 || !h.a.filterSig.Peek().seen {
+		t.Errorf("Ctrl+F: the filter is %v wide, state %+v", w, h.a.filterSig.Peek())
 	}
 
 	// A wide bar always shows the box and forgets what was asked.
@@ -309,8 +309,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w < 60 {
 		t.Errorf("a wide path bar shows the filter %v wide", w)
 	}
-	if h.a.filter != (pathFilter{}) {
-		t.Errorf("a wide path bar keeps filter state %+v", h.a.filter)
+	if h.a.filterSig.Peek() != (pathFilter{}) {
+		t.Errorf("a wide path bar keeps filter state %+v", h.a.filterSig.Peek())
 	}
 }
 
@@ -323,8 +323,8 @@ func TestPanelsAreNotNarrowedAtTheMinimumWindow(t *testing.T) {
 	for _, sz := range auditSizes {
 		h.resize(sz.w, sz.h)
 	}
-	if h.a.sidebarW != 248 || h.a.inspWSig.Peek() != 320 {
-		t.Errorf("panel widths %v / %v after shrinking to 960, want 248 / 320", h.a.sidebarW, h.a.inspWSig.Peek())
+	if h.a.sidebarWSig.Peek() != 248 || h.a.inspWSig.Peek() != 320 {
+		t.Errorf("panel widths %v / %v after shrinking to 960, want 248 / 320", h.a.sidebarWSig.Peek(), h.a.inspWSig.Peek())
 	}
 	// Every command stays reachable: icon only, but on screen.
 	h.expectOnScreen("en", auditSizes[1], "Refresh", "More")
@@ -397,7 +397,7 @@ func TestSplitDividersAvoidTheAccent(t *testing.T) {
 	h.settle()
 	k := tokensFor(false)
 	dividers := map[string]ui.Point{
-		"sidebar":   {X: h.a.sidebarW + 0.5, Y: 400},
+		"sidebar":   {X: h.a.sidebarWSig.Peek() + 0.5, Y: 400},
 		"inspector": {X: float32(testW) - h.a.inspWSig.Peek() - 0.5, Y: 400},
 		"transfers": {X: 700, Y: float32(testH-statusBarH) - h.a.transHSig.Peek() - 0.5},
 	}
@@ -414,21 +414,21 @@ func TestSplitDividersAvoidTheAccent(t *testing.T) {
 	}
 	// Dragging the sidebar divider turns it TextSubtle, and it falls back to
 	// BorderStrong once it has been still for a moment.
-	x, y := h.a.sidebarW+0.5, float32(400)
+	x, y := h.a.sidebarWSig.Peek()+0.5, float32(400)
 	h.tt.MoveTo(ui.Point{X: x, Y: y})
 	h.tt.Press(ui.Point{X: x, Y: y}, 0)
 	h.tt.MoveTo(ui.Point{X: x + 30, Y: y})
 	h.tt.Frame()
-	if h.a.sidebarW < 270 {
-		t.Fatalf("the drag did not move the sidebar divider: %v", h.a.sidebarW)
+	if h.a.sidebarWSig.Peek() < 270 {
+		t.Fatalf("the drag did not move the sidebar divider: %v", h.a.sidebarWSig.Peek())
 	}
-	if got := px(h.tt.Image(), h.a.sidebarW+0.5, y); !near(got, k.TextSubtle, 4) {
+	if got := px(h.tt.Image(), h.a.sidebarWSig.Peek()+0.5, y); !near(got, k.TextSubtle, 4) {
 		t.Errorf("a dragged divider is %v, want TextSubtle %v", got, k.TextSubtle)
 	}
 	h.tt.Release(ui.Point{X: x + 30, Y: y})
 	h.tt.Advance(time.Second)
 	h.tt.Frame()
-	if got := px(h.tt.Image(), h.a.sidebarW+0.5, y); near(got, k.Accent, 4) || near(got, k.TextSubtle, 4) {
+	if got := px(h.tt.Image(), h.a.sidebarWSig.Peek()+0.5, y); near(got, k.Accent, 4) || near(got, k.TextSubtle, 4) {
 		t.Errorf("a divider at rest is %v", got)
 	}
 }

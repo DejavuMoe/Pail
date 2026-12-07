@@ -22,7 +22,7 @@ func bucketsHarness(t *testing.T, n int) *harness {
 		env.Srv.CreateBucket(bucketName(i), false)
 	}
 	h := attach(t, env, "light")
-	h.waitFor("the buckets", func() bool { return len(h.a.buckets) == n })
+	h.waitFor("the buckets", func() bool { return len(h.a.bucketsSig.Peek()) == n })
 	h.settle()
 	return h
 }
@@ -98,8 +98,8 @@ func TestPerfSidebarVirtualizesBuckets(t *testing.T) {
 				t.Fatalf("after the jump the first bucket shows %d times, want %d: its row gone", c, firstShown-1)
 			}
 			h.mustClick(bucketName(n - 1))
-			if a.scope.Bucket != bucketName(n-1) || !a.isNavSel("b:"+bucketName(n-1)) {
-				t.Fatalf("clicking the last bucket opened %q (chosen %q), want %s", a.scope.Bucket, a.navSel, bucketName(n-1))
+			if a.scopeSig.Peek().Bucket != bucketName(n-1) || !a.isNavSel("b:"+bucketName(n-1)) {
+				t.Fatalf("clicking the last bucket opened %q (chosen %q), want %s", a.scopeSig.Peek().Bucket, a.navSelSig.Peek(), bucketName(n-1))
 			}
 
 			// The filter, from the keyboard: type, Tab past its Clear, Enter.
@@ -120,8 +120,8 @@ func TestPerfSidebarVirtualizesBuckets(t *testing.T) {
 			}
 			h.tt.Key(0, ui.KeyEnter)
 			h.settle()
-			if a.scope.Bucket != tail {
-				t.Fatalf("Enter on the filtered row opened %q, want %s", a.scope.Bucket, tail)
+			if a.scopeSig.Peek().Bucket != tail {
+				t.Fatalf("Enter on the filtered row opened %q, want %s", a.scopeSig.Peek().Bucket, tail)
 			}
 
 			// Cleared, the list is whole again, the bucket chosen in view.

@@ -51,7 +51,7 @@ func (a *app) openArchiveRestore() {
 	d := &a.objOps.ar
 	d.init()
 	d.est.stop()
-	form := archiveData{scope: rewriteScope{loc: a.scope, keys: keys}, days: "7"}
+	form := archiveData{scope: rewriteScope{loc: a.scopeSig.Peek(), keys: keys}, days: "7"}
 	id := d.show(form)
 	a.countScope(&d.est, form.scope.selection(), a.selectionEstimate(keys), func(e estState) {
 		if d.current(id) {

@@ -91,7 +91,7 @@ func (a *app) noteOp(e opEntry) {
 		e.at = time.Now()
 	}
 	e.d = max(e.d, 0)
-	mine := e.account == a.accountID
+	mine := e.account == a.accountIDSig.Peek()
 	if mine && e.state == opDone {
 		a.took = opTime{what: e.what, d: e.d}
 	}
@@ -128,7 +128,7 @@ func scopeText(s Scope) string {
 
 // accountNameOf is the name of the saved account id, "" when there is none.
 func (a *app) accountNameOf(id string) string {
-	for _, ac := range a.accounts {
+	for _, ac := range a.accountsSig.Peek() {
 		if ac.ID == id {
 			return ac.Name
 		}

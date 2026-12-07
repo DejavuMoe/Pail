@@ -324,24 +324,18 @@ func (a *app) table() {
 	readTheme := themeReader()
 	realTheme := ui.NewMemo(readTheme)
 
-	// The rename, cut and deleted marks of the rows. Other files write them
-	// (mg.ren, mg.clip, mg.del) and announce them with notifyListing; a watch
-	// turns them into answers per key, so that a mark that moves wakes the
-	// rows it is about rather than every row.
-	renKey := ui.NewMemo(func() string {
-		a.listingRev.Get()
-		return a.mg.ren.key
-	})
+	// The rename, cut and deleted marks of the rows (mg.ren, mg.clip, mg.del):
+	// a selector and a watch turn them into answers per key, so that a mark
+	// that moves wakes the rows it is about rather than every row.
+	renKey := a.mg.ren.Select(func(r *renameState) string { return r.key })
 	renaming := ui.NewSelector[string](renKey)
 	cut, deleted := ui.NewSet[string](), ui.NewSet[string]()
 	// While no row is marked, as most of the time, a row asks only this: its
 	// own answers are made once there is something to ask about.
 	anyMark := ui.NewMemo(func() bool { return cut.Len() > 0 || deleted.Len() > 0 })
-	ui.Watch(func() uint64 {
-		a.scopeSig.Get()
-		a.deletedModeSig.Get()
-		return a.listingRev.Get()
-	}, func(_, _ uint64) { a.markRows(cut, deleted) })
+	ui.WatchFunc(func() rowMarks {
+		return rowMarks{a.scopeSig.Get(), a.deletedModeSig.Get(), a.rawSig.Get(), a.mg.clip.Get()}
+	}, func(_, _ rowMarks) { a.markRows(cut, deleted) }, sameMarks)
 
 	type tableColsKey struct{ tier int }
 	ui.DynamicOn(func() tableColsKey {
@@ -394,7 +388,7 @@ func (a *app) table() {
 
 		// Keep a.cursor aligned with the active selection for Shift+F10 context menus.
 		ui.Watch(a.selGen, func(_, _ uint64) {
-			if a.cursor >= 0 && a.cursor < len(a.rows) && a.selSet.PeekHas(a.rows[a.cursor].Key) {
+			if a.cursor >= 0 && a.cursor < len(a.rowsSig.Peek()) && a.selSet.PeekHas(a.rowsSig.Peek()[a.cursor].Key) {
 				return
 			}
 			a.cursor = -1
@@ -505,23 +499,23 @@ func (a *app) table() {
 					SortBy(a.sortBySig).
 					Columns(viewLayoutSig).
 					DragRows(func(rows []int) any {
-						if a.mg.del.on || a.mg.ren.key != "" {
+						if a.deletedModeSig.Peek() || a.mg.ren.Peek().key != "" {
 							return nil
 						}
 						keys := make([]string, 0, len(rows))
 						for _, i := range rows {
-							if i >= 0 && i < len(a.rows) {
-								keys = append(keys, a.rows[i].Key)
+							if i >= 0 && i < len(a.rowsSig.Peek()) {
+								keys = append(keys, a.rowsSig.Peek()[i].Key)
 							}
 						}
 						if len(keys) == 0 {
 							return nil
 						}
-						return draggedRows{src: a.scope, keys: keys}
+						return draggedRows{src: a.scopeSig.Peek(), keys: keys}
 					}).
 					DragLabel(func(rows []int) string {
-						if len(rows) > 0 && rows[0] >= 0 && rows[0] < len(a.rows) {
-							return a.rows[rows[0]].Name
+						if len(rows) > 0 && rows[0] >= 0 && rows[0] < len(a.rowsSig.Peek()) {
+							return a.rowsSig.Peek()[rows[0]].Name
 						}
 						return ""
 					}).
@@ -590,7 +584,7 @@ func (a *app) table() {
 			tb.Rows.OnShortcut(0, ui.KeyEscape, func() {
 				if a.drag.on {
 					a.dragSelCancel()
-				} else if a.selSet.PeekLen() > 0 && a.mg.ren.key == "" {
+				} else if a.selSet.PeekLen() > 0 && a.mg.ren.Peek().key == "" {
 					a.clearSelection()
 				}
 			})
@@ -619,7 +613,7 @@ func (a *app) dropHintRoom() float32 {
 	if a.bodyHMemo != nil {
 		bh = a.bodyHMemo.Get()
 	}
-	rows := a.rows
+	rows := a.rowsSig.Peek()
 	if a.rowsSig != nil {
 		rows = a.rowsSig.Get()
 	}
@@ -813,7 +807,7 @@ func (a *app) emptyState() {
 // dropDest is the folder rows dropped on e move into; false for anything that
 // is not a folder.
 func (a *app) dropDest(e *Entry) (Scope, bool) {
-	if !e.Folder || a.mg.del.on {
+	if !e.Folder || a.deletedModeSig.Peek() {
 		return Scope{}, false
 	}
 	return a.folderScope(e.Key), true
@@ -910,17 +904,30 @@ func b2f(b bool) float32 {
 	return 0
 }
 
+// rowMarks is what the cut and deleted marks of the rows follow: the deleted
+// view's keys come with its listing (raw).
+type rowMarks struct {
+	scope   Scope
+	deleted bool
+	raw     rawShown
+	clip    clipData
+}
+
+func sameMarks(x, y rowMarks) bool {
+	return x.scope == y.scope && x.deleted == y.deleted && x.raw == y.raw && sameClip(x.clip, y.clip)
+}
+
 // markRows makes cut the rows of the open folder that wait to be moved and
 // deleted those the deleted view marks: Replace wakes the rows that came or
 // went alone.
 func (a *app) markRows(cut, deleted *ui.Set[string]) {
 	var keys []string
-	if c := a.mg.clip; c.cut && c.loc == a.scope {
+	if c := a.mg.clip.Peek(); c.cut && c.loc == a.scopeSig.Peek() {
 		keys = c.keys
 	}
 	cut.Replace(keys...)
 	keys = keys[:0:0]
-	if a.mg.del.on {
+	if a.deletedModeSig.Peek() {
 		for k, on := range a.mg.del.keys {
 			if on {
 				keys = append(keys, k)
@@ -941,7 +948,7 @@ type clipIndex struct {
 // inClip reports whether key is on the in-app clipboard. The set is made once
 // per clipboard so cut-row checks stay O(1).
 func (a *app) inClip(key string) bool {
-	keys := a.mg.clip.keys
+	keys := a.mg.clip.Peek().keys
 	c := &a.clipIdx
 	if len(keys) == 0 {
 		return false

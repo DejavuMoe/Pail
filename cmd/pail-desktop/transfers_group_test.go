@@ -276,7 +276,7 @@ func TestGroupRowPauseResumeAndCancelWholeFolder(t *testing.T) {
 func TestDownloadFinishKeepsSizesAndListing(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	loc := h.a.scope
+	loc := h.a.scopeSig.Peek()
 	if loc.Bucket == "" {
 		t.Fatal("no bucket open")
 	}
@@ -304,7 +304,7 @@ func TestSyncRunFinishIsToldAndRecorded(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "synced.txt"), []byte("sync me"), 0o600)
 	job, err := h.env.Svc.SaveSyncJob(core.SyncJob{
 		Name: "nightly", LocalDir: dir, Direction: "upload", Mode: "new", Compare: "size_time",
-		Remote: core.Location{AccountID: h.a.accountID, Bucket: bkt, Prefix: "synced/"},
+		Remote: core.Location{AccountID: h.a.accountIDSig.Peek(), Bucket: bkt, Prefix: "synced/"},
 	})
 	if err != nil {
 		t.Fatal(err)

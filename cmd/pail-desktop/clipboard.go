@@ -22,6 +22,11 @@ var clipSeq uint64
 
 func (c clipData) has() bool { return len(c.keys) > 0 }
 
+// sameClip is the equality of the clipboard's signal.
+func sameClip(x, y clipData) bool {
+	return x.gen == y.gen && x.cut == y.cut && x.loc == y.loc && slices.Equal(x.keys, y.keys)
+}
+
 // draggedRows is the in-app drag payload carried when dragging rows from the
 // object table onto a folder row or breadcrumb segment.
 type draggedRows struct {
@@ -31,9 +36,13 @@ type draggedRows struct {
 
 // liveSelection is a selection of listed objects (not the deleted view) that
 // the table shows: chosen rows the folder filter hides do not count.
-func liveSelection(a *app) bool { return a.browsing() && a.selectedCount() > 0 && !a.mg.del.on }
+func liveSelection(a *app) bool {
+	return a.browsing() && a.selectedCount() > 0 && !a.deletedModeSig.Peek()
+}
 
-func canPaste(a *app) bool { return a.browsing() && a.mg.clip.has() && !a.mg.del.on }
+func canPaste(a *app) bool {
+	return a.browsing() && a.mg.clip.Peek().has() && !a.deletedModeSig.Peek()
+}
 
 // copySelection puts the selection on the in-app clipboard.
 func (a *app) copySelection(cut bool) {
@@ -42,16 +51,13 @@ func (a *app) copySelection(cut bool) {
 		return
 	}
 	clipSeq++
-	a.mg.clip = clipData{loc: a.scope, keys: keys, cut: cut, gen: clipSeq}
-	if a.rowsSig != nil {
-		a.notifyListing()
-	}
+	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), keys: keys, cut: cut, gen: clipSeq})
 }
 
 // isCutRow reports whether key waits to be moved from the open folder.
 func (a *app) isCutRow(key string) bool {
-	c := a.mg.clip
-	return c.cut && c.loc == a.scope && a.keyInClip(key)
+	c := a.mg.clip.Peek()
+	return c.cut && c.loc == a.scopeSig.Peek() && a.keyInClip(key)
 }
 
 func (a *app) keyInClip(key string) bool { return a.inClip(key) }
@@ -59,18 +65,18 @@ func (a *app) keyInClip(key string) bool { return a.inClip(key) }
 // paste copies or moves the clipboard into the open folder, also from
 // another account (the objects then stream through Pail).
 func (a *app) paste() {
-	cl := a.mg.clip
+	cl := a.mg.clip.Peek()
 	if !cl.has() || !a.browsing() {
 		return
 	}
-	a.transferKeys(cl.loc, cl.keys, a.scope, cl.cut, cl.cut)
+	a.transferKeys(cl.loc, cl.keys, a.scopeSig.Peek(), cl.cut, cl.cut)
 }
 
 // transferKeys copies or moves keys of src into the folder dest. clearClip
 // empties the clipboard it was started from once a move was queued.
 func (a *app) transferKeys(src Scope, keys []string, dest Scope, move, clearClip bool) {
 	opt := core.CopyOptions{Conflict: a.svc.Settings().Conflict, Move: move}
-	gen := a.mg.clip.gen // the clipboard this transfer was started from
+	gen := a.mg.clip.Peek().gen // the clipboard this transfer was started from
 	a.bg(func() func() {
 		id, err := a.svc.Copy(core.Selection{Location: src, Keys: keys}, dest, opt)
 		return func() {
@@ -80,11 +86,8 @@ func (a *app) transferKeys(src Scope, keys []string, dest Scope, move, clearClip
 			}
 			// Only the clipboard the move was started from is emptied: a copy or
 			// cut made while it ran is the user's, and stays.
-			if clearClip && a.mg.clip.gen == gen {
-				a.mg.clip = clipData{}
-				if a.rowsSig != nil {
-					a.notifyListing()
-				}
+			if clearClip && a.mg.clip.Peek().gen == gen {
+				a.mg.clip.Set(clipData{})
 			}
 			a.follow(id, a.copyDone(move, src, dest))
 		}
@@ -162,7 +165,7 @@ func (a *app) dropTarget(e ui.Element, destFn func() (Scope, bool), over *ui.Sig
 
 // folderScope is the scope of a folder key below the open folder.
 func (a *app) folderScope(key string) Scope {
-	s := a.scope
+	s := a.scopeSig.Peek()
 	s.Prefix = key
 	return s
 }

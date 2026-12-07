@@ -29,7 +29,6 @@ func (h *harness) fillAccount(name, endpoint, access, secret string) {
 	h.a.af.update(func(f *acctState) {
 		f.provider, f.name, f.endpoint, f.access, f.secret = 1, name, endpoint, access, secret
 	})
-	h.a.notifyDlg()
 	h.settle()
 }
 
@@ -48,7 +47,7 @@ func TestWelcomeShownWithoutAccounts(t *testing.T) {
 	h.mustNotHave("BUCKETS", "Name", "Transfers")
 	h.snap("welcome-light")
 	h.mustClick("Add account")
-	if !h.a.af.open {
+	if !h.a.afOpenSig.Peek() {
 		t.Fatal("the welcome button did not open the account dialog")
 	}
 	h.mustHave("Add account", "Provider", "Test connection", "Save")
@@ -68,24 +67,21 @@ func TestAccountDialogValidation(t *testing.T) {
 	}
 	// S3-compatible shows the endpoint and path-style, and checks the URL.
 	h.a.af.update(func(f *acctState) { f.provider, f.endpoint = 1, "ftp://nope" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Endpoint", "Path-style addressing", "Use an http:// or https:// URL")
 	// Credentials follow the select.
 	h.a.af.update(func(f *acctState) { f.creds = core.CredProfile })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Profile", "Enter a profile name")
 	h.mustNotHave("Secret access key")
 	h.a.af.update(func(f *acctState) { f.creds = core.CredAnonymous })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Profile", "Access key ID")
 	// Advanced opens on click.
 	h.mustClick("Advanced")
 	h.mustHave("Role ARN", "External ID", "Session name", "Checksum mode", "Skip TLS verification")
 	h.mustClick("Cancel")
-	if h.a.af.open {
+	if h.a.afOpenSig.Peek() {
 		t.Fatal("Cancel left the dialog open")
 	}
 }
@@ -107,7 +103,6 @@ func TestAccountTestConnectionSuccessAndFailure(t *testing.T) {
 	}
 
 	h.a.af.update(func(f *acctState) { f.endpoint = closedPortURL(t) })
-	h.a.notifyDlg()
 	h.mustClick("Test connection")
 	h.waitFor("failed test", func() bool { return h.a.af.now().test == testFailed })
 	if !strings.Contains(h.a.af.now().testMsg, "Can't reach the server") {
@@ -125,18 +120,17 @@ func TestAccountSaveAddsAndSwitches(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.fillAccount("Staging", h.env.Srv.URL, "demo", "demo-secret")
 	h.a.af.update(func(f *acctState) { f.path = true })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
+	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.afOpenSig.Peek() })
 	accts := h.env.Svc.Accounts()
 	got := accts[1]
 	if got.Name != "Staging" || got.Provider != core.ProviderS3 || got.Endpoint != h.env.Srv.URL || !got.PathStyle || got.AccessKeyID != "demo" {
 		t.Fatalf("saved account = %+v", got)
 	}
-	if h.a.accountID != got.ID {
-		t.Fatalf("the new account is not selected: %q", h.a.accountID)
+	if h.a.accountIDSig.Peek() != got.ID {
+		t.Fatalf("the new account is not selected: %q", h.a.accountIDSig.Peek())
 	}
-	h.waitFor("buckets of the new account", func() bool { return len(h.a.buckets) == len(demoBuckets) })
+	h.waitFor("buckets of the new account", func() bool { return len(h.a.bucketsSig.Peek()) == len(demoBuckets) })
 	h.mustHave("Staging")
 	h.snap("accounts-switched-light")
 }
@@ -155,7 +149,7 @@ func TestAccountSwitcherMenuListsAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.a.af.open || h.a.af.now().editing != "" {
+	if !h.a.afOpenSig.Peek() || h.a.af.now().editing != "" {
 		t.Fatalf("Add account… did not open an empty form: %+v", h.a.af)
 	}
 }
@@ -170,11 +164,10 @@ func TestEditAccountKeepsSecretWhenLeftEmpty(t *testing.T) {
 	}
 	h.mustHave("Edit account")
 	h.a.af.update(func(f *acctState) { f.name = "Demo renamed" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("renamed", func() bool { return h.env.Svc.Accounts()[0].Name == "Demo renamed" && !h.a.af.open })
+	h.waitFor("renamed", func() bool { return h.env.Svc.Accounts()[0].Name == "Demo renamed" && !h.a.afOpenSig.Peek() })
 	// The old secret still works: the buckets load again.
-	h.waitFor("buckets reloaded", func() bool { return len(h.a.buckets) == len(demoBuckets) && h.a.bucketsErr == "" })
+	h.waitFor("buckets reloaded", func() bool { return len(h.a.bucketsSig.Peek()) == len(demoBuckets) && h.a.bucketsErrSig.Peek() == "" })
 	h.mustHave("Demo renamed")
 }
 
@@ -201,7 +194,7 @@ func TestRemoveAccountConfirmsAndExplains(t *testing.T) {
 	h.settle()
 	h.mustClick("Remove")
 	h.waitFor("account removed", func() bool { return len(h.env.Svc.Accounts()) == 1 })
-	h.waitFor("fell back to the other account", func() bool { return h.a.accountID == h.env.Account.ID })
+	h.waitFor("fell back to the other account", func() bool { return h.a.accountIDSig.Peek() == h.env.Account.ID })
 	// Buckets of the cloud are untouched.
 	if got := h.env.Srv.Buckets(); len(got) != len(demoBuckets) {
 		t.Errorf("server buckets changed: %v", got)
@@ -476,12 +469,11 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 			h.a.setAfOpen(false)
 			h.a.openAccountForm(false)
 			h.a.af.update(func(f *acctState) { f.name = "later-unsent-account" })
-			h.a.notifyDlg()
 			old()
-			if f, s := h.a.af, h.a.af.now(); !f.open || s.name != "later-unsent-account" || s.saving || s.saveErr != "" || h.a.accountID != h.env.Account.ID {
-				t.Fatalf("old account save changed new dialog/selection: open=%v name=%q saving=%v err=%q account=%q", f.open, s.name, s.saving, s.saveErr, h.a.accountID)
+			if open, s := h.a.afOpenSig.Peek(), h.a.af.now(); !open || s.name != "later-unsent-account" || s.saving || s.saveErr != "" || h.a.accountIDSig.Peek() != h.env.Account.ID {
+				t.Fatalf("old account save changed new dialog/selection: open=%v name=%q saving=%v err=%q account=%q", open, s.name, s.saving, s.saveErr, h.a.accountIDSig.Peek())
 			}
-			added := slices.ContainsFunc(h.a.accounts, func(a Account) bool { return a.Name == "first-account" })
+			added := slices.ContainsFunc(h.a.accountsSig.Peek(), func(a Account) bool { return a.Name == "first-account" })
 			if added == fail {
 				t.Fatalf("saved account missing/wrong: added=%v fail=%v", added, fail)
 			}
@@ -493,18 +485,18 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 // "enter the secret" message.
 func TestMissingSecretClearsTheBucketList(t *testing.T) {
 	h := newHarness(t, "light")
-	if len(h.a.buckets) == 0 {
+	if len(h.a.bucketsSig.Peek()) == 0 {
 		t.Fatal("no buckets to begin with")
 	}
-	for i := range h.a.accounts {
-		if h.a.accounts[i].ID == h.a.accountID {
-			h.a.accounts[i].SecretMissing = true
+	for i := range h.a.accountsSig.Peek() {
+		if h.a.accountsSig.Peek()[i].ID == h.a.accountIDSig.Peek() {
+			h.a.accountsSig.Peek()[i].SecretMissing = true
 		}
 	}
 	h.a.loadBuckets(false)
 	h.settle()
-	if h.a.bucketsFix != fixSecret || len(h.a.buckets) != 0 {
-		t.Errorf("fix %d, %d buckets still listed", h.a.bucketsFix, len(h.a.buckets))
+	if h.a.bucketsFix != fixSecret || len(h.a.bucketsSig.Peek()) != 0 {
+		t.Errorf("fix %d, %d buckets still listed", h.a.bucketsFix, len(h.a.bucketsSig.Peek()))
 	}
 }
 
@@ -515,13 +507,11 @@ func TestAccountTestResultFollowsTheForm(t *testing.T) {
 	h.a.openAccountForm(true)
 	h.settle()
 	h.a.af.update(func(f *acctState) { f.saveErr = "the keychain refused" }) // as a failed save leaves it
-	h.a.notifyDlg()
 	h.a.testAccount()
 	h.waitFor("test done", func() bool { return h.a.af.now().test == testOK })
 	h.settle()
 	h.mustHave("Connected")
 	h.a.af.update(func(f *acctState) { f.endpoint = "http://elsewhere.invalid:9000" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Connected")
 }

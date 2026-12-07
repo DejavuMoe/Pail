@@ -9,7 +9,7 @@ func TestLanguageSaysTheBrowserAgainInPlace(t *testing.T) {
 	h := newHarness(t, "light")
 	a := h.a
 	var files []string
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		if !e.Folder {
 			files = append(files, e.Key)
 		}
@@ -36,8 +36,8 @@ func TestLanguageSaysTheBrowserAgainInPlace(t *testing.T) {
 	}
 	// The rows were not made again: only their texts in the language were
 	// said again, once each.
-	if got := a.vc.builds.rowText - texts; got == 0 || got > len(a.rows) {
-		t.Fatalf("the switch formatted %d row texts, want 1..%d", got, len(a.rows))
+	if got := a.vc.builds.rowText - texts; got == 0 || got > len(a.rowsSig.Peek()) {
+		t.Fatalf("the switch formatted %d row texts, want 1..%d", got, len(a.rowsSig.Peek()))
 	}
 	if made > 31 {
 		t.Fatalf("switching the language made %d nodes, want at most the inspector's 31", made)

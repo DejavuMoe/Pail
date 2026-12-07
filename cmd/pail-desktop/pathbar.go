@@ -74,7 +74,7 @@ func (a *app) pathBar() {
 						dest := sc
 						dest.Prefix = prefixAt(i)
 						a.dropTarget(seg, func() (Scope, bool) {
-							if a.mg.del.on || a.objOps.flat {
+							if a.deletedModeSig.Peek() || a.flatSig.Peek() {
 								return Scope{}, false
 							}
 							return dest, true
@@ -131,7 +131,7 @@ func (a *app) folderFilter() {
 	// Widening past the compact breakpoint always restores the box and clears
 	// transient compact-bar state.
 	ui.Watch(func() bool { return a.layout().compact }, func(compact, _ bool) {
-		if !compact && a.filter != (pathFilter{}) {
+		if !compact && a.filterSig.Peek() != (pathFilter{}) {
 			a.setFilter(pathFilter{})
 		}
 	})
@@ -155,7 +155,7 @@ func (a *app) folderFilter() {
 		width := min(240, max(140, a.lay.centerW*0.3))
 		// A box the compact bar unfolded keeps its width; the breadcrumb gives way.
 		in := searchBoxFit(a.searchSig, &a.searchEl, locales.PathbarFilterFolder, locales.PathbarFilterThisFolder, width, fk.compact, icons.Get("search"), icons.Get("x"))
-		if fk.compact && a.filter.open {
+		if fk.compact && a.filterSig.Peek().open {
 			in.AutoFocus()
 		}
 		in.OnChange(func() {
@@ -167,10 +167,10 @@ func (a *app) folderFilter() {
 				return
 			}
 			if focused {
-				a.setFilter(pathFilter{open: true, seen: true, want: a.filter.want})
+				a.setFilter(pathFilter{open: true, seen: true, want: a.filterSig.Peek().want})
 				return
 			}
-			if a.filter.closing || a.searchSig.Peek() == "" {
+			if a.filterSig.Peek().closing || a.searchSig.Peek() == "" {
 				a.setFilter(pathFilter{})
 			}
 		})
@@ -193,7 +193,6 @@ func (a *app) deletedToggle() {
 		compact   bool
 	}
 	ui.DynamicOn(func() delKey {
-		a.headRev.Get() // the versioning known (versioningOf)
 		sc := a.scopeSig.Get()
 		acct := a.accountIDSig.Get()
 		known, versioned := false, true

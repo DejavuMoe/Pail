@@ -25,9 +25,9 @@ const (
 )
 
 type paletteState struct {
-	query  string
-	cur    int // the row Enter runs: the keyboard's, or the pointer's once it moved
-	scroll *ui.ScrollState
+	querySig *ui.Signal[string]
+	curSig   *ui.Signal[int] // the row Enter runs: the keyboard's, or the pointer's once it moved
+	scroll   *ui.ScrollState
 	// ptr is where the pointer last was in the list (relative to the list, which
 	// does not scroll); a pointer at rest does not take the cursor back from the
 	// keyboard. ptrSeen is false until the first pointer move over the list, so
@@ -36,15 +36,15 @@ type paletteState struct {
 	ptrSeen  bool
 	ptrMoved bool
 	hoverIdx int
-	// scope is the choice being made ("theme", "lang") after its row was
+	// scopeSig is the choice being made ("theme", "lang") after its row was
 	// chosen: the list shows only that choice's values. "" is the whole list.
 	// toCurrent puts the cursor on the value in use once, as the scope opens.
-	scope     string
+	scopeSig  *ui.Signal[string]
 	toCurrent bool
+}
 
-	querySig *ui.Signal[string]
-	scopeSig *ui.Signal[string]
-	curSig   *ui.Signal[int]
+func newPalette() paletteState {
+	return paletteState{querySig: sigOf(""), curSig: sigOf(0), scopeSig: sigOf("")}
 }
 
 // palEntry is one row of the palette. label is the localized text shown;
@@ -70,17 +70,14 @@ var paletteChoices = []string{"theme", "lang"}
 
 func (a *app) openPalette() {
 	p := &a.pal
-	p.query = ""
-	p.scope = ""
-	p.cur = 0
 	p.toCurrent = false
 	p.ptrSeen = false
 	p.ptrMoved = false
 	p.hoverIdx = -1
 	p.scroll = ui.NewScrollState()
-	setSig(&p.querySig, "")
-	setSig(&p.scopeSig, "")
-	setSig(&p.curSig, 0)
+	p.querySig.Set("")
+	p.scopeSig.Set("")
+	p.curSig.Set(0)
 	a.setPalOpen(true)
 }
 
@@ -116,8 +113,6 @@ func paletteScoped(all []palEntry, scope, query string) []palEntry {
 // cursor; scope "" goes back to the whole list.
 func (a *app) openPaletteScope(scope string) {
 	p := &a.pal
-	p.scope = scope
-	p.query = ""
 	p.toCurrent = scope != ""
 	p.ptrMoved = false
 	p.hoverIdx = -1
@@ -126,8 +121,8 @@ func (a *app) openPaletteScope(scope string) {
 	} else {
 		p.scroll = ui.NewScrollState()
 	}
-	setSig(&p.scopeSig, scope)
-	setSig(&p.querySig, "")
+	p.scopeSig.Set(scope)
+	p.querySig.Set("")
 }
 
 // paletteEntries lists what the palette can run now: the commands of the
@@ -195,12 +190,12 @@ func (a *app) paletteEntries() []palEntry {
 		out = append(out, e)
 	}
 	if a.hasAccount() {
-		for _, b := range a.buckets {
+		for _, b := range a.bucketsSig.Peek() {
 			name, shown := b.Name, a.bucketLabel(b.Name)
 			e := palEntry{
 				label: shown, english: shown, name: m.PaletteOpenBucket(shown),
 				group: groupBuckets, heading: groupName(m, groupBuckets), icon: "database", enabled: true,
-				current: a.tool == "" && a.scope.Bucket == name,
+				current: a.toolSig.Peek() == "" && a.scopeSig.Peek().Bucket == name,
 				run:     func() { a.openBucket(name) },
 			}
 			// "open bucket" in either language and the real name find it too.
@@ -374,9 +369,7 @@ func (a *app) paletteDialog() {
 
 	modalLayer("palette", a.palOpenSig, ldScrimSoft, func(backdrop, panel ui.Element) {
 		p := &a.pal
-		querySig := ensureSig(&p.querySig, p.query)
-		scopeSig := ensureSig(&p.scopeSig, p.scope)
-		curSig := ensureSig(&p.curSig, p.cur)
+		querySig, scopeSig, curSig := p.querySig, p.scopeSig, p.curSig
 		if p.scroll == nil {
 			p.scroll = ui.NewScrollState()
 		}
@@ -414,9 +407,7 @@ func (a *app) paletteDialog() {
 		}
 		ui.Watch(func() filterKey {
 			return filterKey{query: querySig.Get(), scope: scopeSig.Get()}
-		}, func(v, _ filterKey) {
-			p.query = v.query
-			p.scope = v.scope
+		}, func(_, _ filterKey) {
 			entries := entriesMemo.Peek()
 			nextCur := firstEnabled(entries)
 			if p.toCurrent {
@@ -434,7 +425,6 @@ func (a *app) paletteDialog() {
 			} else {
 				nextCur = max(0, min(nextCur, len(entries)-1))
 			}
-			p.cur = nextCur
 			curSig.Set(nextCur)
 			scroll.ScrollTo(0, 0)
 		})
@@ -446,7 +436,6 @@ func (a *app) paletteDialog() {
 			}
 			p.ptrMoved = false
 			next := stepPalette(entries, curSig.Peek(), d)
-			p.cur = next
 			curSig.Set(next)
 			revealRow(next)
 		}
@@ -562,7 +551,6 @@ func (a *app) paletteDialog() {
 				if p.hoverIdx >= 0 {
 					entries := entriesMemo.Peek()
 					if p.hoverIdx < len(entries) && entries[p.hoverIdx].enabled && curSig.Peek() != p.hoverIdx {
-						p.cur = p.hoverIdx
 						curSig.Set(p.hoverIdx)
 					}
 				}
@@ -651,7 +639,6 @@ func (a *app) paletteRow(e palEntry, i int, secondary string, curSig *ui.Signal[
 		if in {
 			p.hoverIdx = idx
 			if p.ptrMoved && entry.enabled && curSig.Peek() != idx {
-				p.cur = idx
 				curSig.Set(idx)
 			}
 		} else if p.hoverIdx == idx {

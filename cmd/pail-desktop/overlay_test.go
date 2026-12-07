@@ -170,8 +170,8 @@ func TestPaletteHighlightIsOneLookAndCurrentChoiceIsChecked(t *testing.T) {
 			h.tt.MoveTo(ui.Point{X: testW / 2, Y: paletteRowAt(h, rows[2])})
 			h.settle()
 			expect("pointer over the third row", map[string]s.Color{rows[0]: k.Surface, rows[1]: k.Surface, rows[2]: k.ActiveFill})
-			if h.a.pal.cur != 2 {
-				t.Errorf("the pointer left the cursor on row %d, want 2", h.a.pal.cur)
+			if h.a.pal.curSig.Peek() != 2 {
+				t.Errorf("the pointer left the cursor on row %d, want 2", h.a.pal.curSig.Peek())
 			}
 
 			// A pointer at rest does not take the cursor back from the keyboard.
@@ -179,8 +179,8 @@ func TestPaletteHighlightIsOneLookAndCurrentChoiceIsChecked(t *testing.T) {
 			h.settle()
 			h.tt.Frame()
 			expect("keyboard Up with the pointer at rest", map[string]s.Color{rows[0]: k.Surface, rows[1]: k.ActiveFill, rows[2]: k.Surface})
-			if h.a.pal.cur != 1 {
-				t.Errorf("the cursor is on row %d after Up, want 1", h.a.pal.cur)
+			if h.a.pal.curSig.Peek() != 1 {
+				t.Errorf("the cursor is on row %d after Up, want 1", h.a.pal.curSig.Peek())
 			}
 
 			// The current theme is checked, whether or not the cursor is on it.

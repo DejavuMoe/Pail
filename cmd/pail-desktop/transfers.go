@@ -41,21 +41,22 @@ func (a *app) autoTransfers() {
 	if !t.init {
 		t.init = true
 		if n == 0 {
-			a.transfersOpen = false
+			a.setTransfersOpen(false)
 		}
-		t.seen, t.prevOpen = n, a.transfersOpen
+		t.seen, t.prevOpen = n, a.transfersOpenSig.Peek()
 		return
 	}
-	if a.transfersOpen != t.prevOpen && n > 0 {
-		t.userCollapsed = !a.transfersOpen
+	if a.transfersOpenSig.Peek() != t.prevOpen && n > 0 {
+		t.userCollapsed = !a.transfersOpenSig.Peek()
 	}
 	switch {
 	case n == 0 && t.seen > 0:
-		a.transfersOpen, t.userCollapsed = false, false
+		a.setTransfersOpen(false)
+		t.userCollapsed = false
 	case n > t.seen && !t.userCollapsed:
-		a.transfersOpen = true
+		a.setTransfersOpen(true)
 	}
-	t.seen, t.prevOpen = n, a.transfersOpen
+	t.seen, t.prevOpen = n, a.transfersOpenSig.Peek()
 }
 
 // taskbarProgress is what the taskbar button shows of the active (queued,

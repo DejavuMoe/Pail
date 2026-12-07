@@ -27,7 +27,7 @@ func TestSkippedTransfersAreNotAnnouncedAsCompleted(t *testing.T) {
 			if direction == "upload" {
 				h.a.uploadPaths([]string{local})
 			} else {
-				h.a.downloadKeys(h.a.scope, []string{"existing.txt"}, filepath.Dir(local))
+				h.a.downloadKeys(h.a.scopeSig.Peek(), []string{"existing.txt"}, filepath.Dir(local))
 			}
 			h.settle()
 			h.waitFor("transfer finished", func() bool {
@@ -58,7 +58,7 @@ func TestSkippedTransfersAreNotAnnouncedAsCompleted(t *testing.T) {
 				h.a.uploadPaths([]string{local, fresh})
 			} else {
 				h.env.Srv.PutObject(bkt, "new.txt", []byte("new remote"), "", nil)
-				h.a.downloadKeys(h.a.scope, []string{"existing.txt", "new.txt"}, filepath.Dir(local))
+				h.a.downloadKeys(h.a.scopeSig.Peek(), []string{"existing.txt", "new.txt"}, filepath.Dir(local))
 			}
 			h.settle()
 			h.waitFor("mixed transfer finished", func() bool { return len(h.a.watches) == 0 })

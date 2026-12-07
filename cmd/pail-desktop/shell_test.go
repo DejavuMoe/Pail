@@ -172,6 +172,17 @@ func (h *harness) clickAtWith(mods ui.Modifiers, p ui.Point) {
 	h.tt.HoldModifiers(0)
 }
 
+// bareApp is an app with no service or window: its navigation, listing and
+// selection state and its clipboard, the listing sorted by name with raw as
+// loaded.
+func bareApp(raw ...Entry) *app {
+	a := &app{appNav: newAppNav(), appListing: newAppListing(ui.TableLayout{}), appSelection: newAppSelection()}
+	a.mg.clip = ui.NewSignalFunc(clipData{}, sameClip)
+	a.mg.ren = ui.NewStore(renameState{})
+	a.raw = raw
+	return a
+}
+
 // newHarness opens acme-assets, the bucket most tests browse.
 func newHarness(t *testing.T, theme string) *harness {
 	t.Helper()
@@ -193,7 +204,7 @@ func (h *harness) settle() {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	h.t.Fatalf("UI never settled; loading=%v bucketsLoad=%v head=%d busyOps=%d", h.a.loading, h.a.bucketsLoad, h.a.headState, h.a.busyOps.Load())
+	h.t.Fatalf("UI never settled; loading=%v bucketsLoad=%v head=%d busyOps=%d", h.a.loadingSig.Peek(), h.a.bucketsLoadSig.Peek(), h.a.headState, h.a.busyOps.Load())
 }
 
 // playOut lets the animations in flight come to rest: the tester's clock stands
@@ -342,8 +353,8 @@ func (h *harness) snap(name string) {
 func TestShellRendersKeyTexts(t *testing.T) {
 	h := newRawHarness(t, "light", true)
 	// The first bucket opens by itself.
-	if got := h.a.scope.Bucket; got != "acme-analytics" {
-		t.Fatalf("first bucket not opened, scope=%+v", h.a.scope)
+	if got := h.a.scopeSig.Peek().Bucket; got != "acme-analytics" {
+		t.Fatalf("first bucket not opened, scope=%+v", h.a.scopeSig.Peek())
 	}
 	h.mustHave(demoAccountName, "BUCKETS", "TOOLS", "acme-assets", "acme-backups", "us-west-2", "eu-west-1", "ap-southeast-2",
 		"Sync jobs", "CloudFront", "Upload rules", "MIME types", "Multipart uploads", "Settings",
@@ -367,16 +378,16 @@ func TestDoubleClickFolderAndBreadcrumbUp(t *testing.T) {
 	h.tt.ClickCount(r.Center(), 1)
 	h.tt.ClickCount(r.Center(), 2)
 	h.settle()
-	if h.a.scope.Prefix != "assets/" {
-		t.Fatalf("prefix = %q, want assets/ (selected=%v)", h.a.scope.Prefix, h.a.selectedKeys())
+	if h.a.scopeSig.Peek().Prefix != "assets/" {
+		t.Fatalf("prefix = %q, want assets/ (selected=%v)", h.a.scopeSig.Peek().Prefix, h.a.selectedKeys())
 	}
 	h.mustHave("images", "fonts", "video")
 	h.a.openPrefix("assets/images/")
 	h.settle()
 	// Breadcrumb: bucket > assets > images; clicking "assets" goes up one level.
 	h.mustClick("assets")
-	if h.a.scope.Prefix != "assets/" {
-		t.Fatalf("breadcrumb click left prefix %q", h.a.scope.Prefix)
+	if h.a.scopeSig.Peek().Prefix != "assets/" {
+		t.Fatalf("breadcrumb click left prefix %q", h.a.scopeSig.Peek().Prefix)
 	}
 }
 
@@ -386,8 +397,8 @@ func TestBackspaceGoesUp(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyBackspace)
 	h.settle()
-	if h.a.scope.Prefix != "assets/" {
-		t.Fatalf("prefix = %q after Backspace", h.a.scope.Prefix)
+	if h.a.scopeSig.Peek().Prefix != "assets/" {
+		t.Fatalf("prefix = %q after Backspace", h.a.scopeSig.Peek().Prefix)
 	}
 }
 
@@ -397,7 +408,7 @@ func TestMultiSelectUpdatesStatusBar(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
 	h.settle()
-	one := h.a.rows[h.a.byKey["README.txt"]].Size
+	one := h.a.rowsSig.Peek()[h.a.byKey["README.txt"]].Size
 	h.mustHave("1 selected · " + humanBytes(one))
 	if err := h.clickWith(ui.Shift, "manifest.json"); err != nil {
 		t.Fatal(err)
@@ -406,7 +417,7 @@ func TestMultiSelectUpdatesStatusBar(t *testing.T) {
 	if n := h.a.selSet.PeekLen(); n != 2 {
 		t.Fatalf("selection = %d, want 2", n)
 	}
-	total := one + h.a.rows[h.a.byKey["manifest.json"]].Size
+	total := one + h.a.rowsSig.Peek()[h.a.byKey["manifest.json"]].Size
 	h.mustHave("2 items selected", humanBytes(total), "2 items · "+humanBytes(total))
 	h.mustNotHave("2 selected · " + humanBytes(total))
 	h.mustNotHave("1 selected · " + humanBytes(one))
@@ -417,7 +428,7 @@ func TestBigFolderPagesToTheEnd(t *testing.T) {
 	h.env.Srv.ResetRequests()
 	h.a.openPrefix("logs/access/")
 	h.settle()
-	if got := len(h.a.rows); got != 5000 {
+	if got := len(h.a.rowsSig.Peek()); got != 5000 {
 		t.Fatalf("rows = %d, want 5000 (all pages loaded)", got)
 	}
 	pages := 0
@@ -446,10 +457,10 @@ func TestStaleListingIsDiscarded(t *testing.T) {
 	h.a.openPrefix("logs/access/")
 	h.a.openPrefix("assets/") // the user moved on before the first answer
 	h.settle()
-	if h.a.scope.Prefix != "assets/" || len(h.a.rows) != 5 {
-		t.Fatalf("scope %q has %d rows; a stale page leaked in", h.a.scope.Prefix, len(h.a.rows))
+	if h.a.scopeSig.Peek().Prefix != "assets/" || len(h.a.rowsSig.Peek()) != 5 {
+		t.Fatalf("scope %q has %d rows; a stale page leaked in", h.a.scopeSig.Peek().Prefix, len(h.a.rowsSig.Peek()))
 	}
-	for _, e := range h.a.rows {
+	for _, e := range h.a.rowsSig.Peek() {
 		if strings.HasPrefix(e.Key, "logs/") {
 			t.Fatalf("stale entry %q", e.Key)
 		}
@@ -458,11 +469,11 @@ func TestStaleListingIsDiscarded(t *testing.T) {
 
 func TestSearchFiltersLoadedEntries(t *testing.T) {
 	h := newHarness(t, "light")
-	h.a.search = "manifest"
+	h.a.setSearch("manifest")
 	h.a.rebuildRows()
 	h.tt.Frame()
-	if len(h.a.rows) != 1 || h.a.rows[0].Name != "manifest.json" {
-		t.Fatalf("filtered rows = %v", h.a.rows)
+	if len(h.a.rowsSig.Peek()) != 1 || h.a.rowsSig.Peek()[0].Name != "manifest.json" {
+		t.Fatalf("filtered rows = %v", h.a.rowsSig.Peek())
 	}
 	h.mustHave("1 item of")
 }
@@ -471,11 +482,11 @@ func TestSortKeepsFoldersFirst(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("Size")
 	h.mustClick("Size")
-	if !h.a.rows[0].Folder {
-		t.Fatalf("first row after sorting by size descending is %q, folders must stay first", h.a.rows[0].Key)
+	if !h.a.rowsSig.Peek()[0].Folder {
+		t.Fatalf("first row after sorting by size descending is %q, folders must stay first", h.a.rowsSig.Peek()[0].Key)
 	}
 	last := int64(-1)
-	for _, e := range h.a.rows {
+	for _, e := range h.a.rowsSig.Peek() {
 		if e.Folder {
 			continue
 		}
@@ -607,8 +618,8 @@ func TestListErrorShowsRetry(t *testing.T) {
 
 // idle reports whether no background request is in flight.
 func (a *app) idle() bool {
-	return !a.bucketsLoad && !a.loading && a.headState != loadBusy &&
-		(!a.del.open || a.del.state != delCounting) && !a.af.busy() && !a.folderDlg.busy && a.busyOps.Load() == 0 && !a.vu.busyNow()
+	return !a.bucketsLoadSig.Peek() && !a.loadingSig.Peek() && a.headState != loadBusy &&
+		(!a.delOpenSig.Peek() || a.del.st.Peek().state != delCounting) && !a.af.busy() && !a.folderDlg.st.Peek().busy && a.busyOps.Load() == 0 && !a.vu.busyNow()
 }
 
 // busyNow reports whether a vault dialog waits on the service (idle).

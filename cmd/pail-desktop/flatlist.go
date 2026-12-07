@@ -29,15 +29,14 @@ func flatEntries(in []core.Entry, prefix string) []core.Entry {
 
 // toggleFlat switches the listing between the folder view and the flat one.
 func (a *app) toggleFlat() {
-	if !a.browsing() || a.mg.del.on {
+	if !a.browsing() || a.deletedModeSig.Peek() {
 		return
 	}
-	a.objOps.flat = !a.objOps.flat
-	a.mg.ren = renameState{}
+	a.flatSig.Set(!a.flatSig.Peek())
+	a.mg.ren.Set(renameState{})
 	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
-	put(a.flatSig, a.objOps.flat)
 	a.reload()
 }
 

@@ -256,7 +256,7 @@ func TestShowDeletedAndRestore(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
 	h.openVersioned()
-	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, demoVersioned) })
+	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustHave("notes.txt", "report.pdf")
 	h.mustNotHave("old-plan.txt")
 
@@ -300,13 +300,13 @@ func TestRestoreAllDeletedInFolder(t *testing.T) {
 	h.env.Srv.DeleteObject(demoVersioned, "report.pdf")
 	h.env.Srv.DeleteObject(demoVersioned, "notes.txt")
 	h.openVersioned()
-	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, demoVersioned) })
+	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustClick("Show deleted")
 	h.waitFor("three deleted", func() bool { return h.has("old-plan.txt") && h.has("report.pdf") && h.has("notes.txt") })
 	// Restoring deletes nothing, so the command runs without a question.
 	h.a.run("restoreall", "test")
 	h.settle()
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatal("Restore all asked to confirm")
 	}
 	h.waitToast("Restored 3 items")
@@ -320,10 +320,10 @@ func TestRestoreAllDeletedInFolder(t *testing.T) {
 func TestShowDeletedDisabledWithoutVersioning(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	h.waitFor("versioning known", func() bool { _, ok := h.a.versioningOf(h.a.accountID, bkt); return ok })
+	h.waitFor("versioning known", func() bool { _, ok := h.a.versioningOf(h.a.accountIDSig.Peek(), bkt); return ok })
 	h.tt.Click("Show deleted")
 	h.settle()
-	if h.a.mg.del.on {
+	if h.a.deletedModeSig.Peek() {
 		t.Fatal("the toggle worked on a bucket without versioning")
 	}
 }
@@ -349,7 +349,7 @@ func TestCopyAndPasteIntoAnotherFolder(t *testing.T) {
 	}
 	h.waitFor("pasted row listed", func() bool { return h.has("website/README.txt") })
 	// The clipboard survives a copy: paste again into another folder.
-	if !h.a.mg.clip.has() {
+	if !h.a.mg.clip.Peek().has() {
 		t.Error("a copy emptied the clipboard")
 	}
 }
@@ -369,7 +369,7 @@ func TestCutAndPasteMovesObjectsAndFolders(t *testing.T) {
 	if h.hasObject(bkt, "manifest.json") || !h.hasObject(bkt, "reports/manifest.json") {
 		t.Fatal("cut and paste must move the object")
 	}
-	if h.a.mg.clip.has() || h.a.enabled(h.a.cmd("paste")) {
+	if h.a.mg.clip.Peek().has() || h.a.enabled(h.a.cmd("paste")) {
 		t.Error("a cut is pasted once")
 	}
 
@@ -395,7 +395,9 @@ func TestPasteAcrossAccountsIsAttempted(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
 	h.a.run("copy", "test")
-	h.a.mg.clip.loc.AccountID = "another-account"
+	clip := h.a.mg.clip.Peek()
+	clip.loc.AccountID = "another-account"
+	h.a.mg.clip.Set(clip)
 	h.a.openPrefix("website/")
 	h.settle()
 	h.a.run("paste", "test")
@@ -473,7 +475,7 @@ func TestDragRowOntoFolderMoves(t *testing.T) {
 	h.mustClick("README.txt")
 	// The drop is the decision, as Cut and Paste: no question, a toast after.
 	h.drag("README.txt", "assets")
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatal("the drop asked to confirm the move")
 	}
 	h.waitToast("Moved 1 item")
@@ -487,7 +489,7 @@ func TestDragRowOntoFileDoesNothing(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
 	h.drag("README.txt", "manifest.json")
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatal("dropping on a file asked to move")
 	}
 	if !h.hasObject(bkt, "README.txt") {
@@ -517,7 +519,7 @@ func TestRenameObjectInline(t *testing.T) {
 	h.mustClick("README.txt")
 	h.tt.Key(0, ui.KeyF2)
 	h.settle()
-	if h.a.mg.ren.key != "README.txt" {
+	if h.a.mg.ren.Peek().key != "README.txt" {
 		t.Fatalf("F2 did not start renaming: %+v", h.a.mg.ren)
 	}
 	h.snap("rename-light")
@@ -525,7 +527,7 @@ func TestRenameObjectInline(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyA)
 	h.typeAndEnter("a/b.txt")
 	h.waitToast("Names cannot contain /")
-	if h.a.mg.ren.key == "" {
+	if h.a.mg.ren.Peek().key == "" {
 		t.Fatal("an invalid name closed the field")
 	}
 	h.tt.Key(ui.Cmd, ui.KeyA)
@@ -540,7 +542,7 @@ func TestRenameObjectInline(t *testing.T) {
 	if !h.a.selSet.Has("READ-ME.txt") {
 		t.Error("the renamed row is not selected")
 	}
-	if h.a.mg.ren.key != "" {
+	if h.a.mg.ren.Peek().key != "" {
 		t.Error("the field is still open")
 	}
 }
@@ -553,7 +555,7 @@ func TestRenameUnchangedAndEscapeCloseQuietly(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.a.mg.ren.key != "" || len(h.a.tasks) != 0 {
+	if h.a.mg.ren.Peek().key != "" || len(h.a.tasks) != 0 {
 		t.Fatalf("unchanged name: ren=%+v tasks=%d", h.a.mg.ren, len(h.a.tasks))
 	}
 	h.a.run("rename", "test")
@@ -561,7 +563,7 @@ func TestRenameUnchangedAndEscapeCloseQuietly(t *testing.T) {
 	h.tt.Type("zzz")
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.mg.ren.key != "" || !h.hasObject(bkt, "README.txt") {
+	if h.a.mg.ren.Peek().key != "" || !h.hasObject(bkt, "README.txt") {
 		t.Fatal("Escape did not cancel")
 	}
 }
@@ -635,15 +637,15 @@ func TestVersionsTabFollowsANewVersion(t *testing.T) {
 // name on the other account.
 func TestShowDeletedEndsWithTheAccount(t *testing.T) {
 	h := newHarness(t, "light")
-	id := h.a.accountID
+	id := h.a.accountIDSig.Peek()
 	h.a.openBucket("acme-analytics")
 	h.settle()
-	h.a.mg.del = deletedMode{on: true, bucket: "acme-analytics", keys: map[string]bool{}}
-	h.a.notifyListing()
+	h.a.mg.del = deletedMode{bucket: "acme-analytics", keys: map[string]bool{}}
+	h.a.deletedModeSig.Set(true)
 	h.a.selectAccount("")
 	h.a.selectAccount(id)
-	h.waitFor("first bucket", func() bool { return h.a.scope.Bucket == "acme-analytics" })
-	if h.a.mg.del.on {
+	h.waitFor("first bucket", func() bool { return h.a.scopeSig.Peek().Bucket == "acme-analytics" })
+	if h.a.deletedModeSig.Peek() {
 		t.Error("the other account's bucket opened showing deleted items")
 	}
 }

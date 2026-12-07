@@ -76,7 +76,7 @@ func (a *app) secretAdd() {
 			if err != nil {
 				msg := a.noteErr(err, "secret", func() {
 					cur := st.Peek()
-					if a.tl.secrets.open && cur.id == id && cur.name == f.name && cur.value == value {
+					if a.tl.secrets.isOpen() && cur.id == id && cur.name == f.name && cur.value == value {
 						a.secretAdd()
 					}
 				})
@@ -98,8 +98,8 @@ func (a *app) secretAdd() {
 
 func (a *app) secretAskDelete(name string) {
 	id := a.tl.secrets.st().Peek().id
-	a.confirm = confirmState{
-		open: true, title: locales.SecretsDeleteTitle(),
+	a.askConfirm(confirmState{
+		title:   locales.SecretsDeleteTitle(),
 		rows:    []KV{{locales.SecretsRowSecret(), name}},
 		message: locales.SecretsDeleteMessage(),
 		action:  locales.CommonDelete(), danger: true,
@@ -122,15 +122,13 @@ func (a *app) secretAskDelete(name string) {
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 func (a *app) secretsDialog() {
 	s := &a.tl.secrets
 	st := s.st()
 	openSig := s.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { s.open = on })
 	dialog(openSig, func() string {
 		return locales.SecretsTitle()
 	}, func() {

@@ -1,26 +1,23 @@
 package main
 
 import (
-	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	core "github.com/DejavuMoe/Pail/internal/app"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 func (a *app) dialogs() {
-	act := a.watchActionDialogs()
 	a.mgFrame()
-	a.deleteDialog(act.del)
-	a.folderDialog(act.folder)
+	a.deleteDialog()
+	a.folderDialog()
 	a.accountDialog()
 	a.linkDialogs()   // over the account form, whose "Fill in from a setup link…" opens the paste dialog
 	a.bucketDialogs() // under the confirmation, which a bucket dialog can open
 	a.objOpsDialogs()
-	a.confirmDialog(act.confirm)
+	a.confirmDialog()
 	a.syncDiscardDialog()
 	a.vaultDialogs() // so the unlock dialog is above whatever asked for it
 	a.keysDialog()
@@ -140,88 +137,12 @@ func fieldRowC(label, value string, monospace, danger bool) {
 	})
 }
 
-// The delete, new folder and confirm dialogs show state that actions.go keeps
-// in plain fields (a.del, a.folderDlg, a.confirm) and refreshes through
-// notifyDlg. watchActionDialogs reads that state into stores of their own, in
-// one watch on the revision, and writes a store only when its snapshot
-// differs; the views read the stores. The watch is the one tracked read of
-// the revision left in this file: it goes when actions.go has stores.
-
-// delView is what the delete dialog shows of a.del.
-type delView struct {
-	keys  []string
-	loc   Scope
-	acct  string
-	state int
-	est   core.Estimate
-	err   string
-}
-
-// folderView is what the new folder dialog shows of a.folderDlg.
-type folderView struct {
-	name string
-	err  string
-	busy bool
-}
-
-// confirmView is what the confirm dialog shows of a.confirm.
-type confirmView struct {
-	title      string
-	rows       []KV
-	message    string
-	action     string
-	danger     bool
-	dangerRows []string
-}
-
-// actionDialogs are the stores of the three dialogs.
-type actionDialogs struct {
-	del     *ui.Store[delView]
-	folder  *ui.Store[folderView]
-	confirm *ui.Store[confirmView]
-}
-
-// snapshots reads the plain state.
-func (a *app) snapshotDelete() delView {
-	d := &a.del
-	return delView{keys: d.keys, loc: d.loc, acct: a.account().Name, state: d.state, est: d.est, err: d.err}
-}
-
-func (a *app) snapshotFolder() folderView {
-	return folderView{name: a.folderDlg.name, err: a.folderDlg.err, busy: a.folderDlg.busy}
-}
-
-func (a *app) snapshotConfirm() confirmView {
-	c := &a.confirm
-	return confirmView{title: c.title, rows: c.rows, message: c.message, action: c.action, danger: c.danger, dangerRows: c.dangerRows}
-}
-
-// setIfChanged writes v into st when it differs from what st holds.
-func setIfChanged[T any](st *ui.Store[T], v T) {
-	if !reflect.DeepEqual(st.Peek(), v) {
-		st.Set(v)
-	}
-}
-
-func (a *app) watchActionDialogs() actionDialogs {
-	m := actionDialogs{
-		del:     ui.NewStore(a.snapshotDelete()),
-		folder:  ui.NewStore(a.snapshotFolder()),
-		confirm: ui.NewStore(a.snapshotConfirm()),
-	}
-	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-		setIfChanged(m.del, a.snapshotDelete())
-		setIfChanged(m.folder, a.snapshotFolder())
-		setIfChanged(m.confirm, a.snapshotConfirm())
-	})
-	return m
-}
-
 // deleteDialog confirms deleting the selection: scope grid, key list,
 // summary line and a Danger button.
-func (a *app) deleteDialog(st *ui.Store[delView]) {
-	count := st.Select(func(v *delView) int { return len(v.keys) })
-	counting := st.Select(func(v *delView) bool { return v.state == delCounting })
+func (a *app) deleteDialog() {
+	st := a.del.st
+	count := st.Select(func(v *deleteState) int { return len(v.keys) })
+	counting := st.Select(func(v *deleteState) bool { return v.state == delCounting })
 	dialog(a.delOpenSig, func() string {
 		return locales.DialogsDeleteTitle(locales.CommonItems(count.Get()))
 	}, func() {
@@ -246,7 +167,7 @@ func (a *app) deleteDialog(st *ui.Store[delView]) {
 				}
 			})
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				countLine(v.state == delCounting, (&deleteState{state: v.state, est: v.est}).summary())
+				countLine(v.state == delCounting, v.summary())
 				if v.state == delFailed {
 					mutedText(v.err)
 				}
@@ -261,8 +182,9 @@ func (a *app) deleteDialog(st *ui.Store[delView]) {
 }
 
 // folderDialog creates a folder with inline validation.
-func (a *app) folderDialog(st *ui.Store[folderView]) {
-	invalid := st.Select(func(v *folderView) bool {
+func (a *app) folderDialog() {
+	st := a.folderDlg.st
+	invalid := st.Select(func(v *folderState) bool {
 		return strings.TrimSpace(v.name) == "" || a.folderError(strings.TrimSpace(v.name)) != "" || v.busy
 	})
 	dialog(a.newFolderSig, func() string {
@@ -294,9 +216,7 @@ func (a *app) folderDialog(st *ui.Store[folderView]) {
 				invalidFn: func() bool { return errText() != "" },
 			})
 			in.OnChange(func() {
-				a.folderDlg.name = nameSig.Peek()
-				a.folderDlg.err = ""
-				st.Update(func(v *folderView) { v.name, v.err = a.folderDlg.name, "" })
+				st.Update(func(v *folderState) { v.name, v.err = nameSig.Peek(), "" })
 			})
 			in.OnSubmit(func() {
 				a.confirmNewFolder()
@@ -310,8 +230,9 @@ func (a *app) folderDialog(st *ui.Store[folderView]) {
 
 // confirmDialog is the generic confirmation: scope grid, a message and a
 // Danger (or primary) button.
-func (a *app) confirmDialog(st *ui.Store[confirmView]) {
-	title := st.Select(func(v *confirmView) string { return v.title })
+func (a *app) confirmDialog() {
+	st := a.confirm
+	title := st.Select(func(v *confirmState) string { return v.title })
 	dialog(a.confirmOpenSig, title.Get, func() {
 		ui.Dynamic(func() {
 			v := st.Get()
@@ -334,7 +255,7 @@ func (a *app) confirmDialog(st *ui.Store[confirmView]) {
 				solid = dangerButton
 			}
 			confirmButtons(solid, v.action, false, func() { a.setConfirmOpen(false) }, func() {
-				run := a.confirm.run
+				run := st.Peek().run
 				a.setConfirmOpen(false)
 				if run != nil {
 					run()

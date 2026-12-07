@@ -35,10 +35,9 @@ func (a *app) bucketTip(name string) string {
 	return name
 }
 
-// aliasState is the Set alias dialog. open is the flag A's setAliasOpen and
-// the shell keep in step with the dialog's signal; the form is the store.
+// aliasState is the Set alias dialog: aliasOpenSig says whether it shows, and
+// the form is the store.
 type aliasState struct {
-	open bool
 	form *ui.Store[aliasForm]
 }
 
@@ -61,7 +60,7 @@ func (d *aliasState) st() *ui.Store[aliasForm] {
 }
 
 func (a *app) openAliasDialog(bucket string) {
-	a.alias.st().Set(aliasForm{id: nextFormID(), acct: a.accountID, bucket: bucket, text: a.account().BucketAliases[bucket]})
+	a.alias.st().Set(aliasForm{id: nextFormID(), acct: a.accountIDSig.Peek(), bucket: bucket, text: a.account().BucketAliases[bucket]})
 	a.setAliasOpen(true)
 }
 
@@ -95,7 +94,7 @@ func (a *app) saveAlias() {
 	if d.busy || a.aliasError(text) != "" {
 		return
 	}
-	if d.acct != a.accountID { // another account is selected than the one the dialog opened on
+	if d.acct != a.accountIDSig.Peek() { // another account is selected than the one the dialog opened on
 		a.setAliasOpen(false)
 		return
 	}

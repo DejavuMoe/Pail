@@ -18,20 +18,20 @@ func TestDropHintShowsOnlyInShortPlainListings(t *testing.T) {
 		t.Fatalf("no drop hint under a short list; have %q", h.tt.Texts())
 	}
 	// It sits below the last row and is centred in the table's width.
-	last := h.rectOf(h.a.rows[len(h.a.rows)-1].Name)
+	last := h.rectOf(h.a.rowsSig.Peek()[len(h.a.rowsSig.Peek())-1].Name)
 	r := h.rectOf(hint)
 	if r.Y < last.Y+last.H {
 		t.Errorf("hint at y=%.1f is not below the last row (ends %.1f)", r.Y, last.Y+last.H)
 	}
 	h.snap("drophint-light")
 
-	h.a.search = "man"
+	h.a.setSearch("man")
 	h.a.rebuildRows()
 	h.settle()
 	if h.tt.HasText(hint) {
 		t.Error("the hint shows while a filter is typed")
 	}
-	h.a.search = ""
+	h.a.setSearch("")
 	h.a.rebuildRows()
 	h.settle()
 	if !h.tt.HasText(hint) {
@@ -52,7 +52,7 @@ func TestFolderRowsDashTheirEmptyCells(t *testing.T) {
 	h.a.setInspectorOpen(false)
 	h.settle()
 	folders := 0
-	for _, e := range h.a.rows {
+	for _, e := range h.a.rowsSig.Peek() {
 		if e.Folder {
 			folders++
 		}

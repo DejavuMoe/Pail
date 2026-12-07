@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/egoist/mygo/ui"
 	"image/png"
 	"net/http"
 	"runtime"
@@ -94,10 +95,10 @@ func TestFolderSizesAreCalculatedOnRequest(t *testing.T) {
 	}
 
 	// Folders sort by their size among themselves, still before the files.
-	h.a.sort.Column, h.a.sort.Descending = "size", true
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 	h.a.rebuildRows()
 	var order []string
-	for _, e := range h.a.rows {
+	for _, e := range h.a.rowsSig.Peek() {
 		order = append(order, e.Key)
 	}
 	if !slices.Equal(order, []string{"fs/beta/", "fs/alpha/", "fs/top.txt"}) {
@@ -155,7 +156,7 @@ func TestFolderSizeCanBeCalculatedAgain(t *testing.T) {
 
 	// While a folder is being measured, asking again would change nothing.
 	setState := func(state int) {
-		s := h.a.scope
+		s := h.a.scopeSig.Peek()
 		id := sizeKey(s.AccountID, s.Bucket, "fs/alpha/")
 		h.a.sizes.Update(func(sz *folderSizes) {
 			fs := sz.by[id]
@@ -190,14 +191,14 @@ func TestFolderSizesGoStaleWithChangesAboveAndBelow(t *testing.T) {
 	h.runCmd("foldersizes")
 	h.settle()
 	// A change inside fs/alpha/sub/ makes fs/alpha/ (above it) wrong, not fs/beta/.
-	sub := h.a.scope
+	sub := h.a.scopeSig.Peek()
 	sub.Prefix = "fs/alpha/sub/"
 	h.a.dropSizes(sub)
 	if h.sizeState("fs/alpha/") != -1 || h.sizeState("fs/beta/") != sizeReady {
 		t.Fatalf("alpha %d beta %d", h.sizeState("fs/alpha/"), h.sizeState("fs/beta/"))
 	}
 	// Another bucket's change touches none of them.
-	other := h.a.scope
+	other := h.a.scopeSig.Peek()
 	other.Bucket, other.Prefix = "elsewhere", ""
 	h.a.dropSizes(other)
 	if h.sizeState("fs/beta/") != sizeReady {

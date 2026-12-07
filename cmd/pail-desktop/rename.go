@@ -11,38 +11,30 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// renameState is the inline rename of one row of the object table.
+// renameState is the inline rename of one row of the object table (the store
+// mg.ren).
 type renameState struct {
-	key   string // the row being renamed, "" when none
-	name  string
-	err   string
-	fresh int // kept for compatibility with state inspection
+	key  string // the row being renamed, "" when none
+	name string
+	err  string
 }
 
 func canRename(a *app) bool {
 	_, one := a.soleSelected()
-	return a.browsing() && one && !a.mg.del.on && !a.objOps.flat // a flat row lives in another folder
+	return a.browsing() && one && !a.deletedModeSig.Peek() && !a.flatSig.Peek() // a flat row lives in another folder
 }
 
 // startRename opens the name of the selected row for editing.
 func (a *app) startRename() {
 	keys := a.selectedKeys()
-	if len(keys) != 1 || a.mg.del.on || a.objOps.flat {
+	if len(keys) != 1 || a.deletedModeSig.Peek() || a.flatSig.Peek() {
 		return
 	}
-	e := a.rows[a.byKey[keys[0]]]
-	a.mg.ren = renameState{key: e.Key, name: e.Name, fresh: 3}
-	if a.rowsSig != nil {
-		a.notifyListing()
-	}
+	e := a.rowsSig.Peek()[a.byKey[keys[0]]]
+	a.mg.ren.Set(renameState{key: e.Key, name: e.Name})
 }
 
-func (a *app) cancelRename() {
-	a.mg.ren = renameState{}
-	if a.rowsSig != nil {
-		a.notifyListing()
-	}
-}
+func (a *app) cancelRename() { a.mg.ren.Set(renameState{}) }
 
 // renameError validates the new name of e; "" means valid.
 func (a *app) renameError(e Entry, name string) string {
@@ -73,13 +65,13 @@ func (a *app) renameError(e Entry, name string) string {
 
 // commitRename renames the row. An unchanged name just closes the field.
 func (a *app) commitRename(fromEnter bool) {
-	r := &a.mg.ren
+	r := a.mg.ren.Peek()
 	i, ok := a.byKey[r.key]
 	if !ok {
 		a.cancelRename()
 		return
 	}
-	e := a.rows[i]
+	e := a.rowsSig.Peek()[i]
 	name := strings.TrimSpace(r.name)
 	if r.name == e.Name || name == e.Name { // untouched, or only the spaces typed around it
 		a.cancelRename()
@@ -90,14 +82,11 @@ func (a *app) commitRename(fromEnter bool) {
 			a.cancelRename()
 			return
 		}
-		r.err = msg
+		a.mg.ren.Update(func(r *renameState) { r.err = msg })
 		a.toast(msg)
-		if a.rowsSig != nil {
-			a.notifyListing()
-		}
 		return
 	}
-	loc, key := a.scope, e.Key
+	loc, key := a.scopeSig.Peek(), e.Key
 	a.cancelRename()
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
@@ -121,7 +110,7 @@ func (a *app) commitRename(fromEnter bool) {
 				}
 				// The renamed row stays chosen under its new name, unless
 				// something else was chosen while the rename ran.
-				if k, one := a.soleSelected(); loc == a.scope && (a.selSet.PeekLen() == 0 || one && k == key) {
+				if k, one := a.soleSelected(); loc == a.scopeSig.Peek() && (a.selSet.PeekLen() == 0 || one && k == key) {
 					sel := loc.Prefix + name
 					if isFolderKey(key) {
 						sel += "/"
@@ -140,11 +129,13 @@ func (a *app) commitRename(fromEnter bool) {
 
 // renameInput is the name cell while its row is being renamed.
 func (a *app) renameInput(e Entry) {
-	draftSig := ui.NewSignal(a.mg.ren.name)
-	errSig := ui.NewSignal(a.mg.ren.err)
+	ren := a.mg.ren
+	draftSig := ui.NewSignal(ren.Peek().name)
+	errSig := ren.Select(func(r *renameState) string { return r.err })
+	keep := func() { ren.Update(func(r *renameState) { r.name = draftSig.Peek() }) }
 	invalid := ui.NewMemo(func() bool {
-		a.rowsSig.Get()
-		if a.mg.ren.err != "" || errSig.Get() != "" {
+		a.rawSig.Get() // a name the listing holds is taken
+		if errSig.Get() != "" {
 			return true
 		}
 		d := strings.TrimSpace(draftSig.Get())
@@ -158,16 +149,14 @@ func (a *app) renameInput(e Entry) {
 	)
 	box.Children(func() {
 		in := ui.TextInputBase(draftSig).OnSubmit(func() {
-			a.mg.ren.name = draftSig.Peek()
+			keep()
 			a.commitRename(true)
 		})
 		in.Key("rename-in").Label(func() string {
 			return locales.RenameLabel()
 		}).AutoFocus().Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
 		in.OnChange(func() {
-			a.mg.ren.name = draftSig.Peek()
-			a.mg.ren.err = ""
-			errSig.Set("")
+			ren.Update(func(r *renameState) { r.name, r.err = draftSig.Peek(), "" })
 		})
 		in.OnShortcut(0, ui.KeyEscape, func() {
 			a.cancelRename()
@@ -179,12 +168,11 @@ func (a *app) renameInput(e Entry) {
 					seenFocus = true
 					// Select the base name, not the extension, on initial focus.
 					in.SetTextSelection(0, utf8.RuneCountInString(renameStem(e)))
-					a.mg.ren.fresh = 0
 				}
 				return
 			}
-			if seenFocus && a.mg.ren.key == e.Key {
-				a.mg.ren.name = draftSig.Peek()
+			if seenFocus && ren.Peek().key == e.Key {
+				keep()
 				a.commitRename(false)
 			}
 		})

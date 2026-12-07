@@ -86,7 +86,7 @@ func (bs *bucketSettings) retireAsk(a *app) {
 		return
 	}
 	bs.ask = nil
-	if a.confirm.open && a.confirm.title == ask.title && a.confirm.action == ask.action {
+	if c := a.confirm.Peek(); a.confirmOpenSig.Peek() && c.title == ask.title && c.action == ask.action {
 		a.setConfirmOpen(false)
 	}
 }
@@ -292,7 +292,7 @@ func (a *app) openBucketSettings(name string) {
 	bs.secs, bs.eds = map[core.BucketConfig]*ui.Store[cfgState]{}, map[core.BucketConfig]*cfgEditor{}
 	bs.st().Set(bsDialog{id: nextFormID(), target: a.targetOf(name)})
 	bs.setOpen(true)
-	a.ensureVersioning(a.accountID, name)
+	a.ensureVersioning(a.accountIDSig.Peek(), name)
 }
 
 // cur is the chosen section and a copy of its state as it stands.
@@ -403,7 +403,7 @@ func (a *app) saveCfg(sec bsSection, ss *ui.Store[cfgState], js string, remove b
 // or for a section store of another opening, writes nothing.
 func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *ui.Store[cfgState], js string, remove bool) {
 	bs := &a.mg.bs
-	if cur := bs.st().Peek(); !bs.open || cur.id != d.id || cur.target.key() != d.target.key() || bs.sec(sec.cfg) != ss {
+	if cur := bs.st().Peek(); !bs.isOpen() || cur.id != d.id || cur.target.key() != d.target.key() || bs.sec(sec.cfg) != ss {
 		return
 	}
 	if ss.Peek().saving {
@@ -430,7 +430,7 @@ func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *ui.Store[cfgState], js st
 				a.invalidateVersioning(t.acct, t.bucket)
 				a.ensureVersioning(t.acct, t.bucket)
 			}
-			if bs.st().Peek().id != id || !bs.open {
+			if bs.st().Peek().id != id || !bs.isOpen() {
 				return
 			}
 			ss.Update(func(c *cfgState) {
@@ -456,8 +456,8 @@ func (a *app) askRemoveCfg(sec bsSection, ss *ui.Store[cfgState]) {
 	ask := &removeAsk{title: locales.BucketSettingsRemoveTitle(), action: locales.CommonRemove()}
 	bs.retireAsk(a)
 	bs.ask = ask
-	a.confirm = confirmState{
-		open: true, title: ask.title, rows: rows, danger: true, action: ask.action,
+	a.askConfirm(confirmState{
+		title: ask.title, rows: rows, danger: true, action: ask.action,
 		message: locales.BucketSettingsRemoveMessage(),
 		run: func() {
 			if bs.ask != ask { // retired: its dialog was closed or opened again
@@ -466,8 +466,7 @@ func (a *app) askRemoveCfg(sec bsSection, ss *ui.Store[cfgState]) {
 			bs.ask = nil
 			a.saveCfgAs(d, sec, ss, "", true)
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // ---- view --------------------------------------------------------------------------------
@@ -478,7 +477,6 @@ func (a *app) bucketSettingsDialog() {
 	st := bs.st()
 	openSig := bs.sig()
 	ui.Watch(openSig.Get, func(on, _ bool) {
-		bs.open = on
 		if !on {
 			bs.retireAsk(a)
 		}

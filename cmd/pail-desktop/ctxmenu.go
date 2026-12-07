@@ -277,7 +277,7 @@ func (a *app) buttonMenu[N ui.StringValue](el ui.Element, owner string, name N, 
 	el.OnClick(func() { openFrom(el.FocusVisible()) })
 	el.OnShortcut(0, ui.KeyDown, func() { openFrom(true) })
 	ui.OnCleanup(func() {
-		if a.popup.open && a.popup.owner == owner {
+		if a.menuOpen() && a.popup.owner == owner {
 			a.closeMenu()
 		}
 	})
@@ -306,7 +306,6 @@ type menuLevel struct {
 
 // menuState is the one in-window menu: opening another replaces it.
 type menuState struct {
-	open  bool
 	gen   uint64 // incremented on every openMenu so a replacement remounts cleanly
 	owner string // the menu button it belongs to, "" for a context menu
 	name  string
@@ -338,10 +337,17 @@ type menuShown struct {
 	parent [menuDepth]int
 }
 
+// menuOpen reports whether the in-window menu shows (untracked).
+func (a *app) menuOpen() bool { return a.menuSig.Peek().open }
+
 // menuChanged hands the menu's state to the views after a change of a.popup.
-func (a *app) menuChanged() {
+func (a *app) menuChanged() { a.showMenu(a.menuOpen()) }
+
+// showMenu hands the menu's state to the views, open or closed: menuSig is
+// what they read of a.popup, and whether it shows.
+func (a *app) showMenu(open bool) {
 	m := &a.popup
-	st := menuShown{open: m.open, gen: m.gen, owner: m.owner, depth: len(m.levels), kbd: m.kbd}
+	st := menuShown{open: open, gen: m.gen, owner: m.owner, depth: len(m.levels), kbd: m.kbd}
 	for i := range st.cur {
 		st.cur[i], st.parent[i] = -1, -1
 		if i < len(m.levels) {
@@ -351,12 +357,7 @@ func (a *app) menuChanged() {
 			}
 		}
 	}
-	// The state first: the layer that the open signal mounts builds the menu of
-	// this gen at once, not the last one's and then this one.
-	if a.menuSig != nil {
-		a.menuSig.Set(st)
-	}
-	a.popupOpenSig.Set(m.open)
+	a.menuSig.Set(st)
 }
 
 func (a *app) cancelMenuIntent() {
@@ -386,24 +387,22 @@ func (a *app) openMenu(owner, name string, items []*menuItem, keyboard bool) boo
 	}
 	gen := a.popup.gen + 1
 	a.popup = menuState{
-		open:   true,
 		gen:    gen,
 		owner:  owner,
 		name:   name,
 		levels: []*menuLevel{lv},
 	}
-	a.menuChanged()
+	a.showMenu(true)
 	return true
 }
 
 // closeMenu closes the menu chain, giving focus back to what had it.
 func (a *app) closeMenu() {
 	a.cancelMenuIntent()
-	if !a.popup.open {
+	if !a.menuOpen() {
 		return
 	}
-	a.popup.open = false
-	a.menuChanged()
+	a.showMenu(false)
 }
 
 // nextMenuItem is the item after cur in direction d (1 or -1) that can be
@@ -531,18 +530,19 @@ func (a *app) menuLayer() {
 	winSize := c.Size()
 	winActive := c.WindowActive()
 
-	ui.Show(a.popupOpenSig, func() {
+	open := ui.NewMemo(func() bool { return a.menuSig.Get().open })
+	ui.Show(open, func() {
 		ui.OnCleanup(func() {
 			a.cancelMenuIntent()
 		})
 		initSize := winSize.Peek()
 		ui.Watch(winSize.Get, func(sz, _ ui.Size) {
-			if sz != initSize && a.popup.open {
+			if sz != initSize && a.menuOpen() {
 				a.closeMenu()
 			}
 		})
 		ui.Watch(winActive.Get, func(active, prev bool) {
-			if !active && prev && a.popup.open {
+			if !active && prev && a.menuOpen() {
 				a.closeMenu()
 			}
 		})
@@ -550,7 +550,7 @@ func (a *app) menuLayer() {
 		ui.DynamicOn(func() uint64 {
 			return a.menuSig.Get().gen
 		}, func(uint64) {
-			if !a.popup.open || len(a.popup.levels) == 0 {
+			if !a.menuOpen() || len(a.popup.levels) == 0 {
 				return
 			}
 			ui.Overlay(func() {
@@ -641,7 +641,7 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 			rootPanel = panel
 			gen := m.gen
 			panel.Focusable().AutoFocus().OnKey(a.menuOnKey).OnFocusLeave(func() {
-				if a.popup.open && a.popup.gen == gen {
+				if a.menuOpen() && a.popup.gen == gen {
 					a.closeMenu()
 				}
 			})
@@ -711,7 +711,7 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 		if li == 0 {
 			ui.Effect(func() {
 				a.menuSig.Get()
-				if !m.open || len(m.levels) == 0 {
+				if !a.menuOpen() || len(m.levels) == 0 {
 					return
 				}
 				kbd := min(m.kbd, len(m.levels)-1)
@@ -747,7 +747,7 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 // the submenuDelay timer to open its submenu (or close an unrelated submenu).
 func (a *app) menuHoverRow(c *ui.Context, li, i int) {
 	m := &a.popup
-	if !m.open || li < 0 || li >= len(m.levels) || i < 0 || i >= len(m.levels[li].items) {
+	if !a.menuOpen() || li < 0 || li >= len(m.levels) || i < 0 || i >= len(m.levels[li].items) {
 		return
 	}
 	lv := m.levels[li]
@@ -766,7 +766,7 @@ func (a *app) menuHoverRow(c *ui.Context, li, i int) {
 	gen := m.gen
 	m.cancelIntent = c.After(submenuDelay, func() {
 		m.cancelIntent = nil
-		if !m.open || m.gen != gen || li >= len(m.levels) || m.levels[li].cur != i {
+		if !a.menuOpen() || m.gen != gen || li >= len(m.levels) || m.levels[li].cur != i {
 			return
 		}
 		a.openSubmenu(li, i, false)
@@ -783,7 +783,7 @@ func (a *app) menuOnKey(ev ui.KeyEvent) bool {
 		return false
 	}
 	m := &a.popup
-	if !m.open || len(m.levels) == 0 {
+	if !a.menuOpen() || len(m.levels) == 0 {
 		return false
 	}
 	m.kbd = min(m.kbd, len(m.levels)-1)

@@ -43,12 +43,12 @@ type toolState struct {
 // toolSync loads the state of the tool that just opened and releases the one
 // that closed. It runs from tool and navigation handlers before the reactive
 // views observe the change.
-func (a *app) toolSync() {
-	if a.tl.active == a.tool {
+func (a *app) toolSync(id string) {
+	if a.tl.active == id {
 		return
 	}
-	a.tl.active = a.tool
-	switch a.tool {
+	a.tl.active = id
+	switch id {
 	case "rules":
 		a.rulesEnter()
 	case "mime":
@@ -75,7 +75,7 @@ func (a *app) toolHeader() {
 			back = locales.ToolsBackTo(a.bucketLabel(scope.Bucket))
 		}
 		ghostButton(icons.Get("arrow-left"), locales.CommonBack(), back, false).OnClick(func() {
-			if a.tool == "sync" {
+			if a.toolSig.Peek() == "sync" {
 				a.syncGuard(a.closeTool)
 			} else {
 				a.closeTool()

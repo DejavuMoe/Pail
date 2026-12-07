@@ -12,23 +12,31 @@ import (
 
 // refreshAccounts re-reads the saved accounts and keeps the selection valid.
 func (a *app) refreshAccounts() {
-	if acs := a.svc.Accounts(); !sameAccounts(acs, a.accounts) {
+	if acs := a.svc.Accounts(); !sameAccounts(acs, a.accountsSig.Peek()) {
 		a.setAccounts(acs)
-		a.navMoved()
 	}
 	if a.account().ID == "" {
 		a.selectAccount("")
-		if len(a.accounts) > 0 {
-			a.selectAccount(a.accounts[0].ID)
+		if len(a.accountsSig.Peek()) > 0 {
+			a.selectAccount(a.accountsSig.Peek()[0].ID)
 		}
 	}
 }
 
 // selectAccount makes id the current account and loads its buckets.
 func (a *app) selectAccount(id string) {
-	if id == a.accountID && id != "" {
+	if id == a.accountIDSig.Peek() && id != "" {
 		return
 	}
+	a.openAccount(id)
+}
+
+// reloadAccount opens the current account anew: its settings changed, so its
+// client was rebuilt and what was listed with the old one goes.
+func (a *app) reloadAccount() { a.openAccount(a.accountIDSig.Peek()) }
+
+// openAccount shows account id from its bucket list, which it loads again.
+func (a *app) openAccount(id string) {
 	a.setAccountID(id)
 	a.setScope(Scope{AccountID: id})
 	a.setNavSel("")
@@ -41,8 +49,6 @@ func (a *app) selectAccount(id string) {
 	a.clearListing()
 	a.bucketsGen++
 	a.setBucketsLoad(false)
-	bumpRev(a.toolRev)
-	a.navMoved()
 	if id != "" {
 		a.loadBuckets(true)
 	}
@@ -51,7 +57,7 @@ func (a *app) selectAccount(id string) {
 // ---- buckets -------------------------------------------------------------------------
 
 func (a *app) loadBuckets(openFirst bool) {
-	id := a.accountID
+	id := a.accountIDSig.Peek()
 	if id == "" {
 		return
 	}
@@ -63,7 +69,6 @@ func (a *app) loadBuckets(openFirst bool) {
 		a.setBucketsLoad(false)
 		a.setBuckets(nil) // none of them can be opened without it
 		a.setBucketsErr(locales.StateBucketsSecretMissing())
-		a.navMoved()
 		return
 	}
 	// The buckets shown stay while they load again: an answer that brings the
@@ -84,7 +89,7 @@ func (a *app) loadBuckets(openFirst bool) {
 			op := opEntry{what: tookBuckets, ran: true, d: took, account: id, accountName: acct.Name}
 			if err != nil {
 				msg := a.noteErr(err, "buckets", func() {
-					if a.accountID == id {
+					if a.accountIDSig.Peek() == id {
 						a.loadBuckets(openFirst)
 					}
 				})
@@ -97,15 +102,13 @@ func (a *app) loadBuckets(openFirst bool) {
 				a.setBucketsErr(msg)
 				op.state, op.err = opFailed, msg
 				a.noteOp(op)
-				a.navMoved()
 				return
 			}
-			if !sameBuckets(bs, a.buckets) {
+			if !sameBuckets(bs, a.bucketsSig.Peek()) {
 				a.setBuckets(bs)
-				a.navMoved()
 			}
 			a.noteOp(op)
-			if openFirst && len(bs) > 0 && a.scope.Bucket == "" && a.tool == "" {
+			if openFirst && len(bs) > 0 && a.scopeSig.Peek().Bucket == "" && a.toolSig.Peek() == "" {
 				a.openBucket(bs[0].Name)
 			}
 		}
@@ -122,7 +125,7 @@ func (a *app) clearListing() {
 	a.rawGen++
 	a.byKey = nil // what setRows compares against: the empty rows are installed anew
 	a.setRows(nil, nil)
-	put(a.rawSig, rawShown{gen: a.rawGen})
+	a.rawSig.Set(rawShown{gen: a.rawGen})
 	a.setLoading(false)
 	a.setListErr("")
 	a.rowsDirty = false
@@ -156,18 +159,26 @@ func (a *app) namedFolder(name string) string {
 // else the bucket root. The key may not see above it, so the breadcrumb starts
 // there and Up stops there.
 func (a *app) homeFolder() string {
-	if h := a.namedFolder(a.scope.Bucket); h != "" && strings.HasPrefix(a.scope.Prefix, h) {
+	if h := a.namedFolder(a.scopeSig.Peek().Bucket); h != "" && strings.HasPrefix(a.scopeSig.Peek().Prefix, h) {
 		return h
 	}
 	return ""
 }
 
+// leaveBucket shows the current account with no bucket open, as after the
+// open bucket was deleted.
+func (a *app) leaveBucket() {
+	a.setScope(Scope{AccountID: a.accountIDSig.Peek()})
+	a.setNavSel("")
+	a.setTool("")
+	a.clearListing()
+}
+
 func (a *app) openBucket(name string) {
 	a.setTool("")
-	a.objOps.flat = false
+	a.flatSig.Set(false)
 	a.flatSig.Set(false)
 	a.setNavSel("b:" + name)
-	bumpRev(a.toolRev)
 	a.openScope(a.bucketRoot(name))
 }
 
@@ -175,27 +186,26 @@ func (a *app) openBucket(name string) {
 func (a *app) openScope(s Scope) {
 	a.setScope(s)
 	a.setSearch("")
-	a.navMoved()
 	a.clearListing()
 	a.listScope()
 }
 
 func (a *app) openPrefix(prefix string) {
-	s := a.scope
+	s := a.scopeSig.Peek()
 	s.Prefix = prefix
 	a.openScope(s)
 }
 
 // canGoUp reports whether there is a parent folder to go to: false at the
 // bucket root, and at the folder the account names for the bucket.
-func (a *app) canGoUp() bool { return a.scope.Prefix != a.homeFolder() }
+func (a *app) canGoUp() bool { return a.scopeSig.Peek().Prefix != a.homeFolder() }
 
 // up goes to the parent folder; false where canGoUp is false.
 func (a *app) up() bool {
 	if !a.canGoUp() {
 		return false
 	}
-	parts := splitPrefix(a.scope.Prefix)
+	parts := splitPrefix(a.scopeSig.Peek().Prefix)
 	p := strings.Join(parts[:len(parts)-1], "/")
 	if p != "" {
 		p += "/"

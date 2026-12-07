@@ -137,7 +137,7 @@ func (a *app) cfAvailable() bool { return a.account().Provider == core.ProviderA
 func (a *app) cfEnter() {
 	a.tl.cf = cfState{
 		api: a.tl.cf.api,
-		st:  ui.NewStore(cfTool{acct: a.accountID}),
+		st:  ui.NewStore(cfTool{acct: a.accountIDSig.Peek()}),
 		sel: sigOf(""), open: sigOf(false), paths: sigOf(""),
 	}
 }
@@ -206,7 +206,7 @@ func (a *app) cfOpenDialog(paths string) {
 	if _, ok := cf.st.Peek().dist(cf.sel.Peek()); !ok {
 		return
 	}
-	bucket := a.scope.Bucket
+	bucket := a.scopeSig.Peek().Bucket
 	cf.st.Update(func(t *cfTool) { t.dlg = cfDlg{id: t.dlg.id + 1, bucket: bucket} })
 	cf.paths.Set(paths)
 	cf.open.Set(true)
@@ -573,9 +573,9 @@ func (a *app) cfConfirmToggle(d cloud.Distribution) {
 	if enable {
 		title, action, msg = locales.CloudfrontEnableTitle(), locales.CloudfrontEnable(), locales.CloudfrontEnableMessage()
 	}
-	acct, api := a.accountID, a.cfService()
-	a.confirm = confirmState{
-		open: true, title: title, danger: !enable, action: action, message: msg,
+	acct, api := a.accountIDSig.Peek(), a.cfService()
+	a.askConfirm(confirmState{
+		title: title, danger: !enable, action: action, message: msg,
 		rows: []KV{{locales.CommonAccount(), a.account().Name}, {locales.CloudfrontDistribution(), d.ID}, {locales.CloudfrontDomain(), d.DomainName}},
 		run: func() {
 			a.bg(func() func() {
@@ -590,14 +590,13 @@ func (a *app) cfConfirmToggle(d cloud.Distribution) {
 					} else {
 						a.toast(locales.CloudfrontDisabledToast(d.ID))
 					}
-					if a.accountID == acct {
+					if a.accountIDSig.Peek() == acct {
 						a.cfLoad()
 					}
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 func (a *app) cfInvalidations(loading func() bool) {

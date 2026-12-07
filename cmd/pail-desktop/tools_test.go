@@ -27,8 +27,8 @@ func (h *harness) openToolView(id string) {
 	h.tt.Frame() // the first frame enables the tool commands
 	h.a.run("tool."+id, "test")
 	h.settle()
-	if h.a.tool != id {
-		h.t.Fatalf("tool %q did not open (tool=%q)", id, h.a.tool)
+	if h.a.toolSig.Peek() != id {
+		h.t.Fatalf("tool %q did not open (tool=%q)", id, h.a.toolSig.Peek())
 	}
 }
 
@@ -46,10 +46,9 @@ func (h *harness) openCloudFront() *fakeCF {
 func (h *harness) openCloudFrontWith(api cfAPI) {
 	h.t.Helper()
 	h.a.tl.cf.api = api
-	h.a.accounts = []Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}}
-	h.a.accountID = "aws1"
-	h.a.scope = Scope{AccountID: "aws1", Bucket: "acme-assets"}
-	h.a.notifyNav()
+	h.a.setAccounts([]Account{{ID: "aws1", Name: "Production AWS", Provider: core.ProviderAWS}})
+	h.a.setAccountID("aws1")
+	h.a.setScope(Scope{AccountID: "aws1", Bucket: "acme-assets"})
 	h.openToolView("cloudfront")
 	h.waitFor("distributions", func() bool { return len(h.a.tl.cf.st.Peek().invs) == 1 })
 }
@@ -91,7 +90,6 @@ func (h *harness) openAdvancedAccountForm() {
 	h.a.openAccountForm(false)
 	h.a.af.update(func(f *acctState) { f.provider = 1 })
 	h.a.af.update(func(f *acctState) { f.advanced = true })
-	h.a.notifyDlg()
 	h.settle()
 }
 
@@ -105,14 +103,14 @@ func TestToolsAreEnabledAndOpenFromTheSidebar(t *testing.T) {
 		}
 	}
 	h.mustClick("Upload rules")
-	if h.a.tool != "rules" {
-		t.Fatalf("clicking Upload rules opened %q", h.a.tool)
+	if h.a.toolSig.Peek() != "rules" {
+		t.Fatalf("clicking Upload rules opened %q", h.a.toolSig.Peek())
 	}
 	// No rule yet: one empty state, and no editor footer to manage secrets or save.
 	h.mustHave("No upload rules", "Add rule", "Test")
 	h.mustNotHave("Manage secrets…", "Save", "No rule selected")
 	h.mustClick("Back")
-	if h.a.tool != "" {
+	if h.a.toolSig.Peek() != "" {
 		t.Fatal("Back did not close the tool")
 	}
 }
@@ -247,14 +245,14 @@ func TestSecretsAddDeleteAndReferenceSelect(t *testing.T) {
 	}
 
 	h.mustClick("Delete backup-zip")
-	if !h.a.confirm.open || h.a.confirm.title != "Delete secret?" {
+	if !h.a.confirmOpenSig.Peek() || h.a.confirm.Peek().title != "Delete secret?" {
 		t.Fatalf("confirm = %+v", h.a.confirm)
 	}
 	h.mustHave("Delete secret?", "backup-zip")
 	if len(h.a.svc.SecretRefs()) != 1 {
 		t.Fatal("asking must not delete")
 	}
-	h.a.confirm.run()
+	h.a.confirm.Peek().run()
 	h.a.setConfirmOpen(false)
 	h.waitFor("secret deleted", func() bool { return len(h.a.svc.SecretRefs()) == 0 })
 	h.settle()
@@ -397,16 +395,16 @@ func TestMultipartListAndAbort(t *testing.T) {
 	h.tt.Frame()
 	h.mustHave("2 selected")
 	h.mustClick("Abort…")
-	if !h.a.confirm.open || h.a.confirm.title != "Abort 2 uploads?" {
+	if !h.a.confirmOpenSig.Peek() || h.a.confirm.Peek().title != "Abort 2 uploads?" {
 		t.Fatalf("confirm = %+v", h.a.confirm)
 	}
 	h.mustHave("Abort 2 uploads?", bkt)
-	h.a.confirm.run()
+	h.a.confirm.Peek().run()
 	h.a.setConfirmOpen(false)
 	h.waitFor("list emptied after the abort", func() bool { return m.st.Peek().loaded && len(items()) == 0 })
 	h.settle()
 	h.mustHave("No incomplete uploads")
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Error("the transfers panel did not open for the abort task")
 	}
 }
@@ -414,8 +412,7 @@ func TestMultipartListAndAbort(t *testing.T) {
 func TestMultipartNeedsABucketSelection(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
-	h.a.scope = Scope{AccountID: h.a.accountID}
-	h.a.notifyNav()
+	h.a.setScope(Scope{AccountID: h.a.accountIDSig.Peek()})
 	h.a.openTool("multipart")
 	h.settle()
 	h.mustHave("Choose a bucket")
@@ -636,7 +633,7 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	// A plan that deletes nothing runs from its button: the preview beside it
 	// already said what it does.
 	h.mustClick("Run sync")
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatalf("a run with no deletes asked to confirm: %+v", h.a.confirm)
 	}
 	h.waitFor("objects uploaded", func() bool {
@@ -650,7 +647,7 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 	if _, ok := h.env.Srv.Object("acme-website", "sync-it/skip.tmp"); ok {
 		t.Error("the excluded file was uploaded")
 	}
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Error("the transfers panel did not open")
 	}
 
@@ -680,12 +677,12 @@ func TestSyncJobPreviewRunAndMirrorWarning(t *testing.T) {
 		t.Fatalf("deletes filter shows %+v", shown)
 	}
 	h.mustClick("Run sync")
-	if !h.a.confirm.danger {
+	if !h.a.confirm.Peek().danger {
 		t.Error("a sync with deletes must use the danger button")
 	}
 	h.mustHave("1 file will be deleted at the destination")
 	h.snap("sync-confirm-deletes-light")
-	h.a.confirm.run()
+	h.a.confirm.Peek().run()
 	h.a.setConfirmOpen(false)
 	h.waitFor("extra object deleted", func() bool {
 		_, ok := h.env.Srv.Object("acme-website", "sync-it/extra.txt")
@@ -728,10 +725,10 @@ func TestSyncDeleteJobAsksFirst(t *testing.T) {
 	h.openToolView("sync")
 	h.mustHave("J")
 	h.mustClick("Delete")
-	if !h.a.confirm.open || len(h.a.svc.SyncJobs()) != 1 {
+	if !h.a.confirmOpenSig.Peek() || len(h.a.svc.SyncJobs()) != 1 {
 		t.Fatal("delete must ask first")
 	}
-	h.a.confirm.run()
+	h.a.confirm.Peek().run()
 	h.a.setConfirmOpen(false)
 	h.waitFor("job deleted", func() bool { return len(h.a.svc.SyncJobs()) == 0 })
 }
@@ -743,7 +740,7 @@ func TestSyncDeleteJobAsksFirst(t *testing.T) {
 func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	if h.a.transfersOpen {
+	if h.a.transfersOpenSig.Peek() {
 		t.Fatal("the panel is open with no tasks")
 	}
 	// Nothing to show: no strip, so the table keeps the room.
@@ -751,13 +748,13 @@ func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	h.snap("transfers-hidden-light")
 
 	upload := func(name string) {
-		_, err := h.a.svc.Upload(core.UploadRequest{Dest: h.a.scope, Paths: []string{writeTemp(t, name, []byte(name))}, Conflict: core.ConflictOverwrite})
+		_, err := h.a.svc.Upload(core.UploadRequest{Dest: h.a.scopeSig.Peek(), Paths: []string{writeTemp(t, name, []byte(name))}, Conflict: core.ConflictOverwrite})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	upload("one.txt") // bypasses the UI, which would open the panel itself
-	h.waitFor("panel opened by the new task", func() bool { return h.a.transfersOpen })
+	h.waitFor("panel opened by the new task", func() bool { return h.a.transfersOpenSig.Peek() })
 	h.mustHave("Active", "Completed")
 	waitTasksDone(h)
 
@@ -768,7 +765,7 @@ func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	upload("two.txt")
 	h.waitFor("second upload", func() bool { return len(h.a.tasks) > before })
 	waitTasksDone(h)
-	if h.a.transfersOpen {
+	if h.a.transfersOpenSig.Peek() {
 		t.Error("a new task re-opened a panel the user collapsed")
 	}
 	h.mustHave("Transfers", "0 active", "0 failed") // tasks are on the list: the collapsed strip shows
@@ -779,12 +776,12 @@ func TestTransfersCollapseWithoutTasksAndExpandOnANewTask(t *testing.T) {
 	h.a.clearFinished()
 	h.waitFor("tasks cleared", func() bool { return len(h.a.tasks) == 0 })
 	h.tt.Frame()
-	if h.a.transfersOpen {
+	if h.a.transfersOpenSig.Peek() {
 		t.Error("the panel stayed open with no tasks")
 	}
 	h.mustNotHave("Transfers", "0 active") // and the strip goes with the last task
 	upload("three.txt")
-	h.waitFor("reopened", func() bool { return h.a.transfersOpen })
+	h.waitFor("reopened", func() bool { return h.a.transfersOpenSig.Peek() })
 }
 
 func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
@@ -798,8 +795,8 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	tool := func() syncTool { return s.st.Peek() }
 	// No edits: New switches at once.
 	h.mustClick("New")
-	if s.dsc.open || !tool().hasDraft {
-		t.Fatalf("New with no edits asked: dsc=%v draft=%v", s.dsc.open, tool().hasDraft)
+	if h.a.syncDiscOpenSig.Peek() || !tool().hasDraft {
+		t.Fatalf("New with no edits asked: dsc=%v draft=%v", h.a.syncDiscOpenSig.Peek(), tool().hasDraft)
 	}
 	h.a.syncSelect(h.a.svc.SyncJobs()[0].ID)
 	h.settle()
@@ -812,12 +809,12 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 		t.Fatal("switched before the user chose")
 	}
 	h.mustClick("Cancel")
-	if s.dsc.open || s.f.name.Peek() != "Docs v2" || tool().hasDraft {
+	if h.a.syncDiscOpenSig.Peek() || s.f.name.Peek() != "Docs v2" || tool().hasDraft {
 		t.Fatalf("Cancel must keep the edits: %+v", s.f.form())
 	}
 	h.mustClick("New")
 	h.mustClick("Discard")
-	if s.dsc.open || !tool().hasDraft || s.f.name.Peek() != "" {
+	if h.a.syncDiscOpenSig.Peek() || !tool().hasDraft || s.f.name.Peek() != "" {
 		t.Fatalf("Discard must switch to the new draft: draft=%v name=%q", tool().hasDraft, s.f.name.Peek())
 	}
 	if got := h.a.svc.SyncJobs()[0].Name; got != "Docs" {
@@ -838,7 +835,7 @@ func TestSyncUnsavedEditsAskBeforeLeaving(t *testing.T) {
 	}
 	h.tt.ClickAt(ui.Point{X: r.X + r.W + 50, Y: r.Y + r.H/2})
 	h.settle()
-	h.waitFor("saved and left", func() bool { return len(h.a.svc.SyncJobs()) == 2 && h.a.tool == "" })
+	h.waitFor("saved and left", func() bool { return len(h.a.svc.SyncJobs()) == 2 && h.a.toolSig.Peek() == "" })
 }
 
 func TestInvalidateOnlyForAWSAccounts(t *testing.T) {
@@ -854,8 +851,7 @@ func TestInvalidateOnlyForAWSAccounts(t *testing.T) {
 	}
 	h.closeMenu()
 	h.settle()
-	h.a.accounts = []Account{{ID: h.a.accountID, Name: "Production AWS", Provider: core.ProviderAWS}}
-	h.a.notifyNav()
+	h.a.setAccounts([]Account{{ID: h.a.accountIDSig.Peek(), Name: "Production AWS", Provider: core.ProviderAWS}})
 	if err := h.tt.RightClick("manifest.json"); err != nil {
 		t.Fatal(err)
 	}
@@ -865,8 +861,8 @@ func TestInvalidateOnlyForAWSAccounts(t *testing.T) {
 	}
 	h.closeMenu()
 	h.a.run("invalidate", "test")
-	if h.a.tool != "cloudfront" {
-		t.Fatalf("tool = %q", h.a.tool)
+	if h.a.toolSig.Peek() != "cloudfront" {
+		t.Fatalf("tool = %q", h.a.toolSig.Peek())
 	}
 	if p := h.a.tl.cf.st.Peek().pendingPaths; p != "/manifest.json" {
 		t.Fatalf("prefill = %q", p)
@@ -920,7 +916,7 @@ func TestListToolsShowOneEmptyStateOverTheBody(t *testing.T) {
 			title, _ := h.tt.Find(tc.title)
 			sub, _ := h.tt.Find(tc.sub)
 			btn, _ := h.tt.Find(tc.action)
-			left, right := h.a.sidebarW+dividerW, float32(testW)
+			left, right := h.a.sidebarWSig.Peek()+dividerW, float32(testW)
 			mid := (left + right) / 2
 			for name, r := range map[string]ui.Rect{"title": title, "subtitle": sub, "button": btn} {
 				if got := r.X + r.W/2; math.Abs(float64(got-mid)) > 2 {
@@ -1017,7 +1013,7 @@ func TestCloudFrontDisableAsksFirst(t *testing.T) {
 	if n != 0 {
 		t.Fatal("changed before the confirmation")
 	}
-	h.a.confirm.run()
+	h.a.confirm.Peek().run()
 	h.a.setConfirmOpen(false)
 	h.waitToast("E1ABC is being disabled")
 	fake.mu.Lock()
@@ -1099,7 +1095,7 @@ func TestCloudFrontCompletionPreservesReopenedDialog(t *testing.T) {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			h := newHarness(t, "light")
 			api := &controlledCF{fail: fail}
-			h.a.scope.Bucket = ""
+			h.a.setScope(Scope{AccountID: h.a.scopeSig.Peek().AccountID})
 			h.a.tl.cf = cfState{
 				api: api, st: ui.NewStore(cfTool{acct: "A", dists: []cloud.Distribution{{ID: "dist-A"}}}),
 				sel: sigOf("dist-A"), open: sigOf(false), paths: sigOf(""),
@@ -1201,7 +1197,7 @@ func TestMultipartAbortPartialUsesActualResults(t *testing.T) {
 	h := newHarness(t, "light")
 	startMultipart(t, h, "abort-ok.bin")
 	startMultipart(t, h, "abort-denied.bin")
-	loc := h.a.scope
+	loc := h.a.scopeSig.Peek()
 	ups, err := h.a.svc.MultipartUploads(context.Background(), loc)
 	if err != nil || len(ups) != 2 {
 		t.Fatalf("uploads=%v err=%v", ups, err)

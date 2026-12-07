@@ -31,9 +31,6 @@ import (
 // the rest is what other code writes as plain fields until it is converted.
 type settingsForm struct {
 	loaded bool
-	// cmdLinked is written by cmdlink.go when the command is installed (macOS);
-	// syncPlainSettings copies it to the store.
-	cmdLinked bool
 	// langSig is set by setLanguage (i18n.go).
 	langSig *ui.Signal[string]
 	form    *ui.Store[settingsState]
@@ -51,9 +48,9 @@ type settingsState struct {
 	upRate, downRate                 string // bandwidth limits, KiB/s
 	conflict                         string
 	dir                              string
-	// dirRev counts the edits of dir (typing, clearing, a picked folder): a folder
+	// dirEdits counts the edits of dir (typing, clearing, a picked folder): a folder
 	// chooser's answer applies only to the edit it was opened over.
-	dirRev               int
+	dirEdits             int
 	logOn                bool
 	recentOps            string // how many recent operations to keep
 	keepOps              bool   // keep them when another account is chosen
@@ -201,9 +198,8 @@ func (a *app) loadSettingsForm() {
 	s.http2, s.softRender = !st.HTTP1Only, st.SoftwareRendering
 	if cmdLinkOffered() {
 		target, err := cmdLinkTarget()
-		f.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
+		s.cmdLinked = err == nil && cmdLinked(cmdLinkPath, target)
 	}
-	s.cmdLinked = f.cmdLinked
 	s.themeIdx = max(0, slices.Index(themeModes, a.themeMode()))
 	s.trayOn, s.quitIdle = a.tray.on, a.tray.quitIdle
 	s.updPolicy, s.updSource = updatePolicyValue(st.Updates), updateSourceValue(st.Updates)
@@ -213,14 +209,13 @@ func (a *app) loadSettingsForm() {
 	f.loaded = true
 }
 
-// syncPlainSettings copies into the form what other code still keeps as plain
-// state: the tray's two switches and whether the command is linked.
-func (a *app) syncPlainSettings() {
+// syncTraySettings shows in the form the two switches the tray keeps.
+func (a *app) syncTraySettings() {
 	if !a.sf.loaded {
 		return
 	}
-	on, idle, linked := a.tray.on, a.tray.quitIdle, a.sf.cmdLinked
-	a.sf.update(func(s *settingsState) { s.trayOn, s.quitIdle, s.cmdLinked = on, idle, linked })
+	on, idle := a.tray.on, a.tray.quitIdle
+	a.sf.update(func(s *settingsState) { s.trayOn, s.quitIdle = on, idle })
 }
 
 // syncSavedProxy copies the proxy as saved into the form (a vault reset can
@@ -284,13 +279,12 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 				if revert != nil {
 					revert()
 				}
-				a.syncPlainSettings()
 				msg := locales.SettingsErrSave(humanError(err))
 				if key == "autolock" {
 					msg = locales.VaultSaveFailed(humanError(err))
 				}
 				a.sfFail(key, msg)
-				if a.tool != "settings" || key == "autolock" {
+				if a.toolSig.Peek() != "settings" || key == "autolock" {
 					a.toast(msg) // nothing on screen shows the inline reason
 				}
 				return
@@ -355,7 +349,7 @@ func (a *app) commitDir() {
 		msg := locales.SettingsErrDir()
 		st.Update(func(s *settingsState) {
 			s.dir = cur
-			s.dirRev++
+			s.dirEdits++
 			s.setErr("dir", msg)
 		})
 		return
@@ -371,7 +365,7 @@ func (a *app) commitDir() {
 		v := a.svc.Settings().DefaultDownloadDir
 		a.sf.update(func(s *settingsState) {
 			s.dir = v
-			s.dirRev++
+			s.dirEdits++
 		})
 	})
 }
@@ -464,7 +458,7 @@ func (a *app) openLogDir() {
 // never overwrites a newer draft.
 func (a *app) chooseDownloadDir() {
 	st := a.sf.st()
-	rev := st.Peek().dirRev
+	rev := st.Peek().dirEdits
 	a.sf.pickSeq++ // the chooser asked for last is the one that counts
 	seq := a.sf.pickSeq
 	go func() {
@@ -473,12 +467,12 @@ func (a *app) chooseDownloadDir() {
 			return
 		}
 		a.post(func() {
-			if a.sf.st() != st || a.sf.pickSeq != seq || st.Peek().dirRev != rev {
+			if a.sf.st() != st || a.sf.pickSeq != seq || st.Peek().dirEdits != rev {
 				return
 			}
 			st.Update(func(s *settingsState) {
 				s.dir = ds[0]
-				s.dirRev++
+				s.dirEdits++
 			})
 			a.commitDir()
 		})
@@ -637,12 +631,6 @@ func (a *app) settingsView() {
 	// A section asked for (openUpdates) while the page is up.
 	ui.Watch(n.wantSignal().Get, func(_, _ int) { tryWant() })
 
-	// The tray's switches and the command link are plain state that tray.go and
-	// cmdlink.go write and announce with notifyTool: this is the one place the
-	// page still follows that announcement, until they write the form.
-	if a.toolRev != nil {
-		ui.Watch(a.toolRev.Get, func(_, _ uint64) { a.syncPlainSettings() })
-	}
 	ui.Watch(a.themeSig.Get, func(mode, _ string) {
 		idx := max(0, slices.Index(themeModes, mode))
 		st.Update(func(s *settingsState) { s.themeIdx = idx })
@@ -792,7 +780,7 @@ func (a *app) downloadsSection() {
 		st.Update(func(s *settingsState) {
 			if s.dir != v {
 				s.dir = v
-				s.dirRev++
+				s.dirEdits++
 			}
 		})
 	}
