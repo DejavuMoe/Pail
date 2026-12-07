@@ -518,7 +518,7 @@ func TestCopyKeyURIURLAndSigned(t *testing.T) {
 	h.a.run("copysigned", "test")
 	h.settle()
 	h.mustClick("Generate") // GET, one hour: the dialog's defaults
-	h.waitFor("signed url shown", func() bool { return len(h.a.objOps.sg.res) == 1 })
+	h.waitFor("signed url shown", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
 	h.clickBeside("Close", 20) // the primary "Copy" button right of Close
 	h.waitFor("signed url", func() bool { return strings.Contains(h.tt.Clipboard(), "X-Amz-Signature") })
 	u := h.tt.Clipboard()

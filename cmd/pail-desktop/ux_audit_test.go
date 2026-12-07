@@ -190,7 +190,7 @@ func dialogCases() []auditCase {
 		{name: "bucket-move-confirm", footer: []string{"Back", "Move everything"}, setup: func(h *harness) {
 			h.a.openBucketCopy(bkt, true)
 			h.settle()
-			h.a.objOps.bc.confirming = true
+			h.a.objOps.bc.update(func(f *bucketCopyData) { f.confirming = true })
 			h.a.notifyDlg()
 			h.settle()
 		}},
@@ -204,14 +204,14 @@ func dialogCases() []auditCase {
 			h.a.openSigned([]string{"manifest.json"}, "")
 			h.settle()
 			h.mustClick("Generate")
-			h.waitFor("signed", func() bool { return len(h.a.objOps.sg.res) > 0 })
+			h.waitFor("signed", func() bool { return len(h.a.objOps.sg.data().res) > 0 })
 			h.settle()
 		}},
 		{name: "signed-url-many", footer: []string{"Close", "Copy all"}, setup: func(h *harness) {
 			h.a.openSigned([]string{"README.txt", "manifest.json", "assets/", "a.txt", "b.txt", "c.txt", "d.txt"}, "")
 			h.settle()
 			h.mustClick("Generate")
-			h.waitFor("signed", func() bool { return len(h.a.objOps.sg.res) > 0 })
+			h.waitFor("signed", func() bool { return len(h.a.objOps.sg.data().res) > 0 })
 			h.settle()
 		}},
 	}

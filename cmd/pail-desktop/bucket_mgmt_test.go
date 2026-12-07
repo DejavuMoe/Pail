@@ -520,8 +520,8 @@ func TestBucketMoveReportsAMoveInChinese(t *testing.T) {
 	h.setLocale("zh-Hans")
 	n := h.countObjects("acme-website")
 	h.a.openBucketCopy("acme-website", true)
-	h.a.objOps.bc.dest = "acme-logs"
-	h.a.objOps.bc.prefix = "site/"
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.dest = "acme-logs" })
+	h.a.objOps.bc.update(func(f *bucketCopyData) { f.prefix = "site/" })
 	h.a.submitBucketCopy()
 	h.waitFor("move done", func() bool {
 		tk, ok := h.task("Move everything in acme-website")
