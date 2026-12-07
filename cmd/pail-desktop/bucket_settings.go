@@ -137,11 +137,11 @@ type cfgEditor struct {
 
 // cfgState is one section: what the service holds and what the form shows.
 type cfgState struct {
-	// state is loadNone until the section's read lands (loadReady, or
-	// loadFailed with err), and loadNone again when it is to be read again;
-	// reads counts those requests, and the read of the open dialog answers the
-	// last.
-	state  loadPhase
+	// ready or failed (with err) is set as the section's read lands, and both
+	// are cleared when it is to be read again; reads counts those requests, and
+	// the read of the open dialog answers the last.
+	ready  bool
+	failed bool
 	reads  int
 	server string
 	draft  string
@@ -340,7 +340,7 @@ func (a *app) cfgRequest() cfgReq {
 	cfg := bsSections[d.section].cfg
 	c := bs.sec(cfg).Get()
 	need := -1
-	if c.state == loadNone {
+	if !c.ready && !c.failed {
 		need = c.reads
 	}
 	return cfgReq{id: d.id, target: d.target.key(), cfg: cfg, need: need}
@@ -358,16 +358,16 @@ func (a *app) cfgLanded(ans *cfgAnswer) {
 		return
 	}
 	ss := bs.sec(ans.req.cfg)
-	if c := ss.Peek(); c.state != loadNone || c.reads != ans.req.need {
+	if c := ss.Peek(); c.ready || c.failed || c.reads != ans.req.need {
 		return
 	}
 	ss.Update(func(c *cfgState) {
 		if ans.err != nil {
-			c.state, c.unsupp = loadFailed, core.KindOf(ans.err) == core.ErrUnsupported
+			c.failed, c.unsupp = true, core.KindOf(ans.err) == core.ErrUnsupported
 			c.err = plainError(ans.err, locales.BucketSettingsReadWhat())
 			return
 		}
-		c.state, c.err, c.unsupp = loadReady, "", false
+		c.ready, c.err, c.unsupp = true, "", false
 		c.server, c.draft, c.configuring = ans.js, ans.js, false
 		c.parseForm(ans.req.cfg, ans.js)
 	})
@@ -375,7 +375,7 @@ func (a *app) cfgLanded(ans *cfgAnswer) {
 
 // again asks for a section to be read again.
 func (c *cfgState) again() {
-	c.state = loadNone
+	c.ready, c.failed = false, false
 	c.reads++
 }
 
@@ -585,7 +585,8 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 	type paneKey struct {
 		id          int
 		section     int
-		loadState   loadPhase
+		ready       bool
+		failed      bool
 		configuring bool
 		hasServer   bool
 	}
@@ -594,7 +595,7 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 		k := paneKey{id: bs.st().Get().id, section: secIdx}
 		if secIdx != secDangerIndex() && secIdx >= 0 && secIdx < len(bsSections) {
 			c := bs.sec(bsSections[secIdx].cfg).Get()
-			k.loadState = c.state
+			k.ready, k.failed = c.ready, c.failed
 			k.configuring = c.configuring
 			k.hasServer = c.server != ""
 		}
@@ -614,12 +615,10 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 			})
 			// The form scrolls with its bar in the 20px right-hand gutter; the JSON
 			// editor scrolls inside itself and takes the whole pane.
-			scrolls := pk.loadState == loadReady && sec.form != secJSON
+			scrolls := pk.ready && sec.form != secJSON
 			body := func() {
-				switch pk.loadState {
-				case loadNone, loadBusy:
-					loadingLine(locales.CommonLoading())
-				case loadFailed:
+				switch {
+				case pk.failed:
 					c := ss.Peek()
 					if c.unsupp {
 						emptyBlock("circle-alert", locales.BucketSettingsUnsupported(), "", 200)
@@ -629,6 +628,8 @@ func (a *app) settingsPane(secSig *ui.Signal[int]) {
 					ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(style.AlignSelf(style.Start)).OnClick(func() {
 						ss.Update(func(c *cfgState) { c.again() })
 					})
+				case !pk.ready:
+					loadingLine(locales.CommonLoading())
 				default:
 					a.settingsBody(sec, ss)
 				}

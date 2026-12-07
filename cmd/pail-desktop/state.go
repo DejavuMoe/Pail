@@ -14,16 +14,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// loadPhase is how far a background read has got.
-type loadPhase uint8
-
-const (
-	loadNone loadPhase = iota
-	loadBusy
-	loadReady
-	loadFailed
-)
-
 // options are the command-line settings.
 type options struct {
 	theme         string // system | light | dark; "" takes the saved setting
@@ -377,16 +367,9 @@ type appPanes struct {
 	fxTrans          splitFx
 }
 
-// appDetails is the chosen object's details, for the inspector
-// (head.go, inspector.go).
+// appDetails is what the inspector keeps of the chosen object beyond its
+// details read (head.go, edit_props.go).
 type appDetails struct {
-	head       core.ObjectInfo
-	headKey    string
-	headState  loadPhase
-	headErr    string
-	headGen    int
-	headSeq    int // fresh reads of the details that keep the forms (refreshHead)
-	cancelHead context.CancelFunc
 	propsSaves int // saves sent from the Headers tab, to tell their ends apart
 }
 

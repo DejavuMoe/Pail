@@ -54,9 +54,6 @@ type propsData struct {
 type propsForm struct {
 	st   *ui.Store[propsData]
 	edit inlineEdit
-	// ready mirrors the store's ready for tests that wait for the form (Wave 3
-	// deletes it).
-	ready bool
 }
 
 func (p *propsForm) s() *ui.Store[propsData] {
@@ -69,7 +66,6 @@ func (p *propsForm) s() *ui.Store[propsData] {
 // update edits the data.
 func (p *propsForm) update(fn func(d *propsData)) {
 	p.s().Update(fn)
-	p.ready = p.st.Peek().ready
 }
 
 // data is the data as it stands.

@@ -89,26 +89,6 @@ func (a *app) view() {
 		})
 	}, ui.TableLayout.Equal)
 
-	// Load object details whenever the scope, the one listed row chosen, or the
-	// inspector's visibility or tab changes.
-	type headKey struct {
-		scope   Scope
-		sole    string
-		inspOn  bool
-		inspTab int
-	}
-	ui.Watch(func() headKey {
-		sole, _ := a.soleSelected() // follows the choice and the rows
-		return headKey{
-			scope:   a.scopeSig.Get(),
-			sole:    sole,
-			inspOn:  a.inspectorOpenSig.Get(),
-			inspTab: a.inspTabSig.Get(),
-		}
-	}, func(_, _ headKey) {
-		a.ensureHead()
-	})
-
 	// The panel opens as tasks come and collapses as the last goes (autoTransfers).
 	taskCount := a.taskList.Select(func(ts *[]Task) int { return len(*ts) })
 	ui.Watch(taskCount.Get, func(_, _ int) { a.autoTransfers() })

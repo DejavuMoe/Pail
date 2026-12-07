@@ -205,7 +205,7 @@ func TestVaultReadsAndUnlockAreOffTheUIThread(t *testing.T) {
 		t.Fatalf("submitUnlock did not return with the work under way: %+v", f)
 	}
 	h.a.vu.unlock.st().Update(func(f *pwForm) { f.err = "" }) // the form can be written while it runs
-	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.isOpen() && h.a.vu.state.Unlocked })
+	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.isOpen() && h.a.vu.st().Peek().state.Unlocked })
 }
 
 // #8: the answer of a dialog's write is for the form that asked. A dialog

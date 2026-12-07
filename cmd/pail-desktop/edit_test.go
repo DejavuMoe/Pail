@@ -170,7 +170,7 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 	h.tt.HoldModifiers(0)
 	h.settle()
 	h.mustClick("Headers")
-	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
+	h.waitFor("fields loaded", func() bool { return h.a.mg.props.data().ready })
 	h.mustHave("Mixed", "Not set")
 	// Content-Type differs, Cache-Control is unset on both.
 	if d := h.a.mg.props.data(); !d.hdr[0].base.mixed || d.hdr[4].base.mixed {
@@ -222,7 +222,7 @@ func TestMultiSelectClearsAMixedField(t *testing.T) {
 	h.tt.HoldModifiers(0)
 	h.settle()
 	h.mustClick("Headers")
-	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
+	h.waitFor("fields loaded", func() bool { return h.a.mg.props.data().ready })
 	h.mustClick("Clear Content-Type")
 	h.mustHave("Undo Content-Type", "Update 2 items")
 	pd := h.a.mg.props.data()
@@ -248,7 +248,7 @@ func TestReadOnlyObjectShowsReason(t *testing.T) {
 	h.settle()
 	h.mustClick("secret.bin")
 	h.mustClick("Headers")
-	h.waitFor("fields loaded", func() bool { return h.a.mg.props.ready })
+	h.waitFor("fields loaded", func() bool { return h.a.mg.props.data().ready })
 	if h.a.mg.props.data().readOnly == "" {
 		t.Fatal("the SSE-C object is not marked read-only")
 	}
@@ -536,7 +536,7 @@ func (h *harness) chooseForHeaders(key string) *propsForm {
 	h.a.setSingle(key)
 	p := &h.a.mg.props
 	h.waitFor("headers of "+key, func() bool {
-		return h.a.headKey == key && h.a.headState == loadReady && p.ready && p.data().sig == h.a.selectionSig()
+		return h.a.mg.head.s().Peek().of(key) && p.data().ready && p.data().sig == h.a.selectionSig()
 	})
 	return p
 }
@@ -570,8 +570,8 @@ func TestN1PropsSavePreservesOtherObjectDraft(t *testing.T) {
 	h.waitToast("Saved")
 	h.settle()
 
-	if h.a.headKey != "README.txt" || p.data().sig != h.a.selectionSig() || !p.ready {
-		t.Fatalf("the form left README.txt: headKey=%q ready=%v", h.a.headKey, p.ready)
+	if h.a.headNow().key != "README.txt" || p.data().sig != h.a.selectionSig() || !p.data().ready {
+		t.Fatalf("the form left README.txt: headKey=%q ready=%v", h.a.headNow().key, p.data().ready)
 	}
 	if !p.hdrSet(hdrContentLanguage) || p.hdrVal(hdrContentLanguage) != "fr" || !p.dirty() || p.saving() {
 		t.Fatalf("README.txt's unsaved draft was lost when manifest.json's save ended: set=%v val=%q dirty=%v saving=%v",
@@ -622,8 +622,8 @@ func TestN1PropsSaveKeepsLaterEditsOnSameObject(t *testing.T) {
 			if headerOf(info, "Cache-Control") != "" || info.Metadata["owner"] != "" {
 				t.Fatalf("a later edit reached the server: %+v", info)
 			}
-			if p.data().sig != h.a.selectionSig() || !p.ready || p.saving() {
-				t.Fatalf("form dropped: ready=%v saving=%v", p.ready, p.saving())
+			if p.data().sig != h.a.selectionSig() || !p.data().ready || p.saving() {
+				t.Fatalf("form dropped: ready=%v saving=%v", p.data().ready, p.saving())
 			}
 			if p.data().hdr[hdrContentLanguage].base.baseVal != "de" {
 				t.Fatalf("the saved value is not the form's base: %q", p.data().hdr[hdrContentLanguage].base.baseVal)
@@ -655,7 +655,7 @@ func TestN1PropsSaveKeepsLaterEditsOnSameObject(t *testing.T) {
 			if edit == "header" {
 				h.a.saveProps()
 				h.waitToast("Saved")
-				h.waitFor("second save", func() bool { return !p.saving() && p.ready })
+				h.waitFor("second save", func() bool { return !p.saving() && p.data().ready })
 				h.settle()
 				info := h.head(bkt, "manifest.json")
 				if headerOf(info, "Cache-Control") != "max-age=60" || headerOf(info, "Content-Language") != "de" {
@@ -690,11 +690,11 @@ func TestN1StorageClassRewriteKeepsDrafts(t *testing.T) {
 			if got := h.head(bkt, "manifest.json").StorageClass; got != "STANDARD_IA" {
 				t.Fatalf("class on the server = %q", got)
 			}
-			if h.a.headKey != key || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "no-store" || !p.dirty() {
-				t.Fatalf("%s's draft lost: headKey=%q %+v", key, h.a.headKey, p.data().hdr)
+			if h.a.headNow().key != key || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "no-store" || !p.dirty() {
+				t.Fatalf("%s's draft lost: headKey=%q %+v", key, h.a.headNow().key, p.data().hdr)
 			}
 			if which == "same" {
-				h.waitFor("new class on show", func() bool { return h.a.head.StorageClass == "STANDARD_IA" })
+				h.waitFor("new class on show", func() bool { return h.a.mg.head.s().Peek().d.info.StorageClass == "STANDARD_IA" })
 				if !p.hdrSet(hdrCacheControl) || !p.dirty() {
 					t.Fatal("the fresh details dropped the draft")
 				}
@@ -721,7 +721,7 @@ func TestN1StorageClassRewriteKeepsTagDraft(t *testing.T) {
 	tg.edit.start(tagEditID(later), "typing")
 	release()
 	h.waitFollows()
-	h.waitFor("new class on show", func() bool { return h.a.head.StorageClass == "STANDARD_IA" })
+	h.waitFor("new class on show", func() bool { return h.a.mg.head.s().Peek().d.info.StorageClass == "STANDARD_IA" })
 	if tg.data().key != "manifest.json" || tg.result()["later"] != "draft" || !tg.dirty() {
 		t.Fatalf("tag draft lost: key=%q tags=%v", tg.data().key, tg.result())
 	}
@@ -764,8 +764,8 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			p.setHdr(hdrCacheControl, "no-store")
 			h.a.setInspTab(4)
 			f := &h.a.mg.vers
-			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.state == loadReady && len(f.rows) > 0 })
-			vid := f.rows[0].VersionID
+			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.data().ready && len(f.data().rows) > 0 })
+			vid := f.data().rows[0].VersionID
 			f.setSel(map[string]bool{vid: true})
 			release()
 			if action == "restore" {
@@ -782,8 +782,8 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			}
 			h.a.setInspTab(1)
 			h.tt.Frame()
-			if h.a.headKey != "report.pdf" || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || !p.dirty() {
-				t.Fatalf("report.pdf's draft lost: headKey=%q %+v", h.a.headKey, p.data().hdr)
+			if h.a.headNow().key != "report.pdf" || p.data().sig != h.a.selectionSig() || !p.hdrSet(hdrCacheControl) || !p.dirty() {
+				t.Fatalf("report.pdf's draft lost: headKey=%q %+v", h.a.headNow().key, p.data().hdr)
 			}
 		})
 	}

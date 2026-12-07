@@ -43,12 +43,14 @@ type versionsAnswer struct {
 	rows   []core.Version
 }
 
-// versionsData is what the Versions tab shows.
+// versionsData is what the Versions tab shows: the versions once ready, or why
+// they could not be listed (failed); until either they are on their way.
 type versionsData struct {
-	phase loadPhase
-	rows  []core.Version
-	err   string
-	sel   map[string]bool // version IDs chosen for a group action; replaced, never edited
+	ready  bool
+	failed bool
+	rows   []core.Version
+	err    string
+	sel    map[string]bool // version IDs chosen for a group action; replaced, never edited
 }
 
 // versionsSource is the target of the versions read, read tracked.
@@ -71,11 +73,7 @@ type versionsForm struct {
 	st   *ui.Store[versionsData]
 	read viewRead[versionsAnswer]
 	live bool
-	// state, rows and key mirror the store for tests that wait for the tab
-	// (Wave 3 deletes them).
-	state loadPhase
-	rows  []core.Version
-	key   string
+	key  string // the object the tab lists, "" while no single object is chosen
 }
 
 func (f *versionsForm) s() *ui.Store[versionsData] {
@@ -87,8 +85,6 @@ func (f *versionsForm) s() *ui.Store[versionsData] {
 
 func (f *versionsForm) update(fn func(d *versionsData)) {
 	f.s().Update(fn)
-	d := f.st.Peek()
-	f.state, f.rows = d.phase, d.rows
 }
 
 func (f *versionsForm) data() versionsData { return f.s().Peek() }
@@ -101,7 +97,7 @@ func (f *versionsForm) reset() {
 
 // again reads the versions anew, keeping what is on show until they land.
 func (f *versionsForm) again() {
-	if !f.live || f.data().phase == loadNone {
+	if !f.live || f.key == "" {
 		return
 	}
 	f.read.refresh()
@@ -249,13 +245,10 @@ func (f *versionsForm) mount(a *app) {
 			if same {
 				// The tab was made again for the object it showed (the body is
 				// rebuilt when the listing reloads): what was chosen stays.
-				d.phase = loadBusy
+				d.ready, d.failed = false, false
 				return
 			}
 			*d = versionsData{}
-			if t.key != "" {
-				d.phase = loadBusy
-			}
 		})
 	})
 	ui.WatchFunc(func() landed[versionsAnswer] { return r.x.Get() }, func(l, _ landed[versionsAnswer]) {
@@ -265,12 +258,12 @@ func (f *versionsForm) mount(a *app) {
 		}
 		if l.err != nil {
 			f.update(func(d *versionsData) {
-				d.phase, d.err = loadFailed, plainError(l.err, locales.VersionsListWhat())
+				d.ready, d.failed, d.err = false, true, plainError(l.err, locales.VersionsListWhat())
 			})
 			return
 		}
 		f.update(func(d *versionsData) {
-			d.phase, d.rows, d.err = loadReady, l.val.rows, ""
+			d.ready, d.failed, d.rows, d.err = true, false, l.val.rows, ""
 			// A version that is gone is no longer chosen.
 			if len(d.sel) > 0 {
 				keep := map[string]bool{}
@@ -294,7 +287,7 @@ func (a *app) refreshVersions() {
 	if !f.live {
 		return
 	}
-	f.update(func(d *versionsData) { d.phase = loadBusy })
+	f.update(func(d *versionsData) { d.ready, d.failed = false, false })
 	f.read.refresh()
 }
 
@@ -322,9 +315,9 @@ func (a *app) versionsTab() {
 	st := f.s()
 	kind := st.Select(func(d *versionsData) versionsKind {
 		switch {
-		case d.phase == loadFailed:
+		case d.failed:
 			return versionsFailed
-		case d.phase != loadReady:
+		case !d.ready:
 			return versionsLoading
 		case len(d.rows) == 0:
 			return versionsEmpty

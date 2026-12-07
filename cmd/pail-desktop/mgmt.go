@@ -210,11 +210,13 @@ func (a *app) mgTyping() bool {
 
 // ---- cached bucket versioning ----------------------------------------------------------
 
-// verInfo is what the cache holds of one bucket: the state of its read and the
-// answer. seq numbers the read that owns the entry: the answer of an older one
+// verInfo is what the cache holds of one bucket: its status once ready, or that
+// it could not be read (failed, so the status is unknown); until either it is
+// being read. seq numbers the read that owns the entry: the answer of an older one
 // (the entry was dropped, or read again, since) is not taken.
 type verInfo struct {
-	state  loadPhase // loadFailed: could not be read, so the status is unknown
+	ready  bool
+	failed bool
 	status string
 	seq    uint64
 }
@@ -249,7 +251,7 @@ func (m *mgmt) setVer(k string, v verInfo, drop bool) {
 // versioningOf returns the cached versioning status of a bucket ("Enabled",
 // "Suspended" or "") and whether it is known.
 func (a *app) versioningOf(acct, bucket string) (string, bool) {
-	if v, ok := a.mg.verSig().Get().m[verKey(acct, bucket)]; ok && v.state == loadReady {
+	if v, ok := a.mg.verSig().Get().m[verKey(acct, bucket)]; ok && v.ready {
 		return v.status, true
 	}
 	return "", false
@@ -269,12 +271,12 @@ func (a *app) ensureVersioning(acct, bucket string) {
 		return
 	}
 	k := verKey(acct, bucket)
-	if cur, ok := a.mg.verSig().Peek().m[k]; ok && cur.state != loadFailed {
+	if cur, ok := a.mg.verSig().Peek().m[k]; ok && !cur.failed {
 		return
 	}
 	a.mg.verSeq++
 	seq := a.mg.verSeq
-	a.mg.setVer(k, verInfo{state: loadBusy, seq: seq}, false)
+	a.mg.setVer(k, verInfo{seq: seq}, false)
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
@@ -284,10 +286,10 @@ func (a *app) ensureVersioning(acct, bucket string) {
 				return // dropped (invalidateVersioning) or read again since
 			}
 			if err != nil {
-				a.mg.setVer(k, verInfo{state: loadFailed, seq: seq}, false)
+				a.mg.setVer(k, verInfo{failed: true, seq: seq}, false)
 				return
 			}
-			a.mg.setVer(k, verInfo{state: loadReady, status: parseVersioning(js), seq: seq}, false)
+			a.mg.setVer(k, verInfo{ready: true, status: parseVersioning(js), seq: seq}, false)
 		}
 	})
 }

@@ -116,9 +116,13 @@ type aclAnswer struct {
 	acl    core.ACL
 }
 
-// aclData is what the Permissions tab shows.
+// aclData is what the Permissions tab shows: the permissions of key once ready,
+// or why they could not be read (failed); until either they are on their way.
+// key is "" while no single object is chosen.
 type aclData struct {
-	phase    loadPhase
+	key      string
+	ready    bool
+	failed   bool
 	acl      core.ACL
 	err      string
 	unsupp   bool // the bucket or provider has no ACLs
@@ -147,10 +151,6 @@ type aclForm struct {
 	cannedSig *ui.Signal[string]
 	read      viewRead[aclAnswer]
 	live      bool
-	// state and canned mirror the store for tests that wait for the tab (Wave
-	// 3 deletes them).
-	state  loadPhase
-	canned string
 }
 
 func (f *aclForm) s() *ui.Store[aclData] {
@@ -162,10 +162,8 @@ func (f *aclForm) s() *ui.Store[aclData] {
 
 func (f *aclForm) update(fn func(d *aclData)) {
 	f.s().Update(fn)
-	d := f.st.Peek()
-	f.state, f.canned = d.phase, d.canned
 	if f.cannedSig != nil {
-		f.cannedSig.Set(d.canned)
+		f.cannedSig.Set(f.st.Peek().canned)
 	}
 }
 
@@ -176,7 +174,7 @@ func (f *aclForm) reset() { f.update(func(d *aclData) { *d = aclData{} }) }
 
 // again reads the permissions anew, keeping what is on show until they land.
 func (f *aclForm) again() {
-	if !f.live || f.data().phase == loadNone {
+	if !f.live || f.data().key == "" {
 		return
 	}
 	f.read.refresh()
@@ -202,10 +200,7 @@ func (f *aclForm) mount(a *app) {
 	})
 	ui.Watch(a.aclSource, func(t, _ aclTarget) {
 		f.update(func(d *aclData) {
-			*d = aclData{}
-			if t.key != "" {
-				d.phase = loadBusy
-			}
+			*d = aclData{key: t.key}
 		})
 	})
 	ui.WatchFunc(func() landed[aclAnswer] { return r.x.Get() }, func(l, _ landed[aclAnswer]) {
@@ -215,13 +210,13 @@ func (f *aclForm) mount(a *app) {
 		}
 		if l.err != nil {
 			f.update(func(d *aclData) {
-				d.phase, d.unsupp = loadFailed, core.KindOf(l.err) == core.ErrUnsupported
+				d.ready, d.failed, d.unsupp = false, true, core.KindOf(l.err) == core.ErrUnsupported
 				d.err = plainError(l.err, locales.EditAclReadWhat())
 			})
 			return
 		}
 		f.update(func(d *aclData) {
-			d.phase, d.acl, d.canned, d.err, d.unsupp = loadReady, l.val.acl, cannedOf(l.val.acl), "", false
+			d.ready, d.failed, d.acl, d.canned, d.err, d.unsupp = true, false, l.val.acl, cannedOf(l.val.acl), "", false
 		})
 	}, func(x, y landed[aclAnswer]) bool { return x.n == y.n })
 }
@@ -231,12 +226,12 @@ func (a *app) permissionsTab() {
 	f := &a.mg.acl
 	f.mount(a)
 	st := f.s()
-	phase := st.Select(func(d *aclData) loadPhase { return d.phase })
-	ui.DynamicOn(phase.Get, func(p loadPhase) {
-		switch p {
-		case loadNone, loadBusy:
-			loadingLine(locales.EditAclLoading)
-		case loadFailed:
+	// shape is which of its three the tab shows: on its way, failed, or read.
+	type shape struct{ ready, failed bool }
+	sh := st.Select(func(d *aclData) shape { return shape{d.ready, d.failed} })
+	ui.DynamicOn(sh.Get, func(k shape) {
+		switch {
+		case k.failed:
 			ui.Show(st.Select(func(d *aclData) bool { return d.unsupp }), func() {
 				emptyBound("shield", locales.EditAclDisabled, 200)
 			}, func() {
@@ -245,10 +240,12 @@ func (a *app) permissionsTab() {
 				retry.Label(locales.CommonRetry)
 				retry.Tooltip(locales.CommonRetry)
 				retry.OnClick(func() {
-					f.update(func(d *aclData) { d.phase = loadBusy })
+					f.update(func(d *aclData) { d.failed = false })
 					f.read.refresh()
 				})
 			})
+		case !k.ready:
+			loadingLine(locales.EditAclLoading)
 		default:
 			a.aclBody(f)
 		}

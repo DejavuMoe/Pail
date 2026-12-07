@@ -121,10 +121,7 @@ func (d *resetDialog) close() {
 
 // vaultUI is the vault part of the app state.
 type vaultUI struct {
-	vs *ui.Store[vaultState]
-	// state is the lock state as of the last read, for the code that reads it
-	// when it acts (a command's Enabled): refreshVault writes it with the store.
-	state   core.VaultState
+	vs      *ui.Store[vaultState]
 	polling bool // a pollVault is in flight
 	// readGen numbers the reads of the cache (refreshVault); applied is the
 	// newest one applied, so an answer that a newer read overtook is dropped.
@@ -199,7 +196,6 @@ func (a *app) refreshVault(then func()) {
 			}
 			if gen > v.applied {
 				v.applied = gen
-				v.state = state
 				last := v.lastReset
 				st.Update(func(vs *vaultState) {
 					vs.backend, vs.state, vs.lastReset = backend, state, last
@@ -239,7 +235,7 @@ func (a *app) pollVault() {
 }
 
 func (a *app) vaultMode() bool   { return a.vu.st().Peek().backend == core.SecretBackendVault }
-func (a *app) vaultLocked() bool { return a.vaultMode() && !a.vu.state.Unlocked }
+func (a *app) vaultLocked() bool { return a.vaultMode() && !a.vu.st().Peek().state.Unlocked }
 
 // vaultPollEvery is how often vaultPoll looks at the lock without a frame.
 const vaultPollEvery = 5 * time.Second
@@ -451,10 +447,11 @@ func (a *app) askBackend(choice int) {
 	a.refreshVault(func() {
 		u := &a.vu
 		u.init()
+		state := u.st().Peek().state
 		if choice == 1 {
-			u.create.show(pwForm{existing: u.state.Exists})
+			u.create.show(pwForm{existing: state.Exists})
 		} else {
-			u.toKeychain.show(pwForm{needPW: !u.state.Unlocked})
+			u.toKeychain.show(pwForm{needPW: !state.Unlocked})
 		}
 	})
 }
@@ -598,7 +595,6 @@ func (a *app) submitChange() {
 
 func (a *app) setAutoLock(minutes int) {
 	v := &a.vu
-	v.state.AutoLockMinutes = minutes
 	v.st().Update(func(vs *vaultState) { vs.state.AutoLockMinutes = minutes })
 	a.applySetting("autolock", func(st *core.Settings) { st.VaultAutoLockMinutes = minutes }, func() { a.refreshVault(nil) })
 }

@@ -31,11 +31,8 @@ type tagsData struct {
 // tagsForm is the Tags tab of a single object: its data in a store the rows
 // follow one by one, and its open text field.
 type tagsForm struct {
-	st   *ui.Store[tagsData]
-	edit inlineEdit
-	// ready mirrors the store's ready for tests that wait for the form (Wave 3
-	// deletes it).
-	ready bool
+	st    *ui.Store[tagsData]
+	edit  inlineEdit
 	saves int
 }
 
@@ -48,7 +45,6 @@ func (t *tagsForm) s() *ui.Store[tagsData] {
 
 func (t *tagsForm) update(fn func(d *tagsData)) {
 	t.s().Update(fn)
-	t.ready = t.st.Peek().ready
 }
 
 func (t *tagsForm) data() tagsData { return t.s().Peek() }
