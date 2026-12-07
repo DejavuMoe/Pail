@@ -98,7 +98,7 @@ func (a *app) accountButton() {
 		})
 		ui.Icon(icons.Get("chevron-down")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 	})
-	a.buttonMenu(btn, "account", locales.CommonAccount(), func(m *menuBuilder) {
+	a.buttonMenu(btn, "account", locales.CommonAccount, func(m *menuBuilder) {
 		ac := a.account()
 		for _, x := range a.accounts {
 			x := x
@@ -262,18 +262,14 @@ func (a *app) bucketList() {
 		}, func() {
 			busySpinner(a.bucketsLoadSig.Get, 12, 0)
 			ui.Show(hasAccount, func() {
-				inLanguage(func() {
-					iconButton(icons.Get("plus"), locales.SidebarNewBucket()).OnClick(func() {
-						a.openNewBucket()
-					})
+				iconButton(icons.Get("plus"), locales.SidebarNewBucket).OnClick(func() {
+					a.openNewBucket()
 				})
 			})
 		})
 		// Its edge on the rows' fills (8), its icon on their icons (16).
 		ui.Box().Style(s.Margin(0, 8, 8, 8)).Children(func() {
-			inLanguage(func() {
-				searchBox(a.bucketFilterSig, &a.filterEl, locales.SidebarFilterBuckets(), locales.SidebarFilterBuckets(), 0, icons.Get("search"), icons.Get("x"))
-			})
+			searchBox(a.bucketFilterSig, &a.filterEl, locales.SidebarFilterBuckets, locales.SidebarFilterBuckets, 0, icons.Get("search"), icons.Get("x"))
 		})
 		ui.Show(func() bool { return a.bucketsErrSig.Get() != "" }, func() {
 			ui.Dynamic(func() {
@@ -363,7 +359,7 @@ func (a *app) bucketList() {
 				return tip
 			}
 			item := a.sidebarItem("b:"+name, icons.Get("database"), labelFn, regionFn, nil).Tooltip(tipFn)
-			a.contextMenu(item, menuSpec{nameIn: func() string { return locales.MenuBucketActions(name) }}, func(m *menuBuilder) {
+			a.contextMenu(item, menuSpec{name: func() string { return locales.MenuBucketActions(name) }}, func(m *menuBuilder) {
 				m.Item(locales.SidebarOpen(), func() { a.openBucket(name) }).Icon("folder-open")
 				m.Item(locales.SidebarBucketSettings(), func() { a.openBucketSettings(name) }).Icon("sliders-horizontal")
 				m.Item(locales.SidebarSetAlias(), func() { a.openAliasDialog(name) }).Icon("pencil")

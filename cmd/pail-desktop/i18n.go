@@ -200,11 +200,14 @@ func (a *app) flushWrites(d time.Duration) error {
 var errWritesUnfinished = errors.New("the settings were still being written")
 
 // inLanguage makes fn's elements, and makes them anew as the language
-// changes, and only then. MyGo says again in place what a body shows as it
-// was said (ui.Text(locales.Title())) and reruns the bindings, memos and
-// effects that said a message; a body that makes something else of its
-// messages (joins or formats them, keeps them in a struct) and runs in a
-// Dynamic, a Show branch or a dialog is made anew here.
+// changes. MyGo says again in place what a body shows as it was said
+// (ui.Text(locales.Title())) and reruns the bindings, memos and effects that
+// said a message. A body that read the language otherwise (made something
+// else of a message, joined, formatted or kept it, or said one it did not
+// show) makes the window's whole view anew as the language changes, and fn is
+// such a body too: what it reads that way still costs the whole view. The
+// views of the browser use neither: they show messages as said, or in
+// bindings (func() string, locales.X), and say nothing they do not show.
 func inLanguage(fn func()) {
 	ui.DynamicOn(i18n.Locale, func(string) { fn() })
 }

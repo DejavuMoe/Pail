@@ -162,10 +162,10 @@ func nativeItems(nm *ui.Menu, items []*menuItem) {
 // menuSpec says how a context menu opens from the keyboard and what assistive
 // technology calls it.
 type menuSpec struct {
-	name string // the menu's accessible name
-	// nameIn, when set, says the name as the menu opens, in the language then:
-	// a row made once keeps no text of the language it was made in.
-	nameIn func() string
+	// name says the menu's accessible name as it opens, in the language then
+	// (locales.X): what made the element keeps no text of the language it was
+	// made in.
+	name func() string
 	// keyAt is where Shift+F10 or the menu key opens it, in window DIPs; nil
 	// opens it below the top of the element.
 	keyAt func() (x, y float32, ok bool)
@@ -176,10 +176,10 @@ type menuSpec struct {
 
 // title is the menu's accessible name as it opens.
 func (s menuSpec) title() string {
-	if s.nameIn != nil {
-		return s.nameIn()
+	if s.name == nil {
+		return ""
 	}
-	return s.name
+	return s.name()
 }
 
 // contextMenu gives el a context menu, which build fills as it opens: where el
@@ -247,8 +247,9 @@ func (a *app) openContextMenu(name string, build func(m *menuBuilder), x, y floa
 // buttonMenu makes el, a button, open a menu below it, which build fills as it
 // opens: for a click, Enter or Space, or Down while it has the focus. owner
 // tells this button's menu from the others; name is the menu's accessible
-// name, the button's label.
-func (a *app) buttonMenu(el ui.Element, owner, name string, build func(m *menuBuilder)) {
+// name, the button's label, which it reads as the menu opens: a function of
+// the language (locales.X) says it in the language then.
+func (a *app) buttonMenu[N ui.StringValue](el ui.Element, owner string, name N, build func(m *menuBuilder)) {
 	if nativeMenus {
 		el.Menu(func(nm *ui.Menu) {
 			mb := &menuBuilder{}
@@ -268,7 +269,7 @@ func (a *app) buttonMenu(el ui.Element, owner, name string, build func(m *menuBu
 	openFrom := func(keyboard bool) {
 		mb := &menuBuilder{keyboard: keyboard}
 		build(mb)
-		if a.openMenu(owner, name, tidyMenu(mb.items), keyboard) {
+		if a.openMenu(owner, readStringValue(name), tidyMenu(mb.items), keyboard) {
 			a.popup.anchor = el
 			a.menuChanged()
 		}

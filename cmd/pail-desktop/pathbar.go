@@ -5,7 +5,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -139,28 +138,23 @@ func (a *app) folderFilter() {
 	type filterKey struct {
 		compact bool
 		shown   bool
-		lang    string
 	}
 	ui.DynamicOn(func() filterKey {
 		compact := a.layout().compact
 		search := a.searchSig.Get()
 		shown := !compact || a.filterSig.Get().open || search != ""
-		return filterKey{
-			compact: compact,
-			shown:   shown,
-			lang:    i18n.Locale(),
-		}
+		return filterKey{compact: compact, shown: shown}
 	}, func(fk filterKey) {
 		if !fk.shown {
-			ghostButton(icons.Get("search"), "", locales.PathbarFilterThisFolder(), false).
-				Label(locales.PathbarFilterFolder()).
+			ghostButton(icons.Get("search"), "", locales.PathbarFilterThisFolder, false).
+				Label(locales.PathbarFilterFolder).
 				OnClick(func() { a.openFilter() })
 			return
 		}
 		// The filter gives way to the breadcrumb: about a third of the bar, 140-240px.
 		width := min(240, max(140, a.lay.centerW*0.3))
 		// A box the compact bar unfolded keeps its width; the breadcrumb gives way.
-		in := searchBoxFit(a.searchSig, &a.searchEl, locales.PathbarFilterFolder(), locales.PathbarFilterThisFolder(), width, fk.compact, icons.Get("search"), icons.Get("x"))
+		in := searchBoxFit(a.searchSig, &a.searchEl, locales.PathbarFilterFolder, locales.PathbarFilterThisFolder, width, fk.compact, icons.Get("search"), icons.Get("x"))
 		if fk.compact && a.filter.open {
 			in.AutoFocus()
 		}
@@ -197,7 +191,6 @@ func (a *app) deletedToggle() {
 		known     bool
 		versioned bool
 		compact   bool
-		lang      string
 	}
 	ui.DynamicOn(func() delKey {
 		a.headRev.Get() // the versioning known (versioningOf)
@@ -212,12 +205,15 @@ func (a *app) deletedToggle() {
 			known:     known,
 			versioned: versioned,
 			compact:   a.layout().compact,
-			lang:      i18n.Locale(),
 		}
 	}, func(dk delKey) {
-		tip := locales.PathbarShowDeletedTip()
+		// ghostToggle shows the messages as they are said, which MyGo says again
+		// as the language changes: only the tooltip shown is said.
+		var tip string
 		if dk.known && !dk.versioned {
 			tip = locales.PathbarNoVersionsTip()
+		} else {
+			tip = locales.PathbarShowDeletedTip()
 		}
 		ghostToggle(icons.Get("trash-2"), locales.PathbarShowDeleted(), tip, dk.on, dk.known && !dk.versioned, dk.compact).OnClick(func() {
 			a.toggleDeleted()

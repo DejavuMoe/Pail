@@ -83,23 +83,17 @@ func installMenu(a *app, goos string, set func(*mygo.Menu), redraw func()) bool 
 // first, so that the transfers toggle and "⋯" keep their place in every view.
 func (a *app) barRight() {
 	ui.Show(func() bool { return a.toolSig.Get() == "" }, func() {
-		ui.Dynamic(func() {
-			a.toggleButton("inspector", a.inspectorOpenSig.Get())
-		})
+		a.toggleButton("inspector", a.inspectorOpenSig)
 	})
-	ui.Dynamic(func() {
-		a.toggleButton("transfers", a.transfersOpenSig.Get())
-	})
-	ui.Dynamic(func() {
-		a.moreMenu()
-	})
+	a.toggleButton("transfers", a.transfersOpenSig)
+	a.moreMenu()
 }
 
 // moreMenu is the "⋯" button and its menu: the app-level commands that the
 // native menu bar holds on macOS.
 func (a *app) moreMenu() {
-	b := ghostButton(icons.Get("ellipsis"), "", locales.ChromeMore(), false).Label(locales.ChromeMore())
-	a.buttonMenu(b, "more", locales.ChromeMore(), func(m *menuBuilder) {
+	b := ghostButton(icons.Get("ellipsis"), "", locales.ChromeMore, false).Label(locales.ChromeMore)
+	a.buttonMenu(b, "more", locales.ChromeMore, func(m *menuBuilder) {
 		m.Command(a, "palette", "menu")
 		m.Command(a, "tool.settings", "menu")
 		m.Separator()
