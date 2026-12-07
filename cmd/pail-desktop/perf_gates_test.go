@@ -25,27 +25,23 @@ func TestOneListingPublicationPerChangedDrain(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	a := h.a
-	var published, bumps int
+	var published int
 	ui.Effect(func() {
 		a.rowsSig.Get()
 		published++
 	})
-	ui.Effect(func() {
-		a.listingRev.Get()
-		bumps++
-	})
-	published, bumps = 0, 0
+	published = 0
 
 	// The same listing, every entry in fresh memory.
-	shown, gen := a.rows, a.rowsGen
+	shown, gen := a.rowsSig.Peek(), a.rowsGen
 	a.setRaw(slices.Clone(a.raw), nil, true)
 	a.rawGen++
 	a.rowsDirty = true
 	a.drain()
-	if published != 0 || bumps != 0 {
-		t.Fatalf("an identical listing was published %d times (listingRev moved %d), want 0", published, bumps)
+	if published != 0 {
+		t.Fatalf("an identical listing was published %d times, want 0", published)
 	}
-	if a.rowsGen != gen || !sameSlice(a.rows, shown) {
+	if a.rowsGen != gen || !sameSlice(a.rowsSig.Peek(), shown) {
 		t.Fatalf("an identical listing replaced the rows (rowsGen %d -> %d)", gen, a.rowsGen)
 	}
 
@@ -57,10 +53,10 @@ func TestOneListingPublicationPerChangedDrain(t *testing.T) {
 	a.rawGen++
 	a.rowsDirty = true
 	a.drain()
-	if published != 1 || bumps != 1 {
-		t.Fatalf("a changed listing was published %d times (listingRev moved %d), want 1", published, bumps)
+	if published != 1 {
+		t.Fatalf("a changed listing was published %d times, want 1", published)
 	}
-	if got := a.rows[a.byKey[raw[i].Key]].Size; got != raw[i].Size {
+	if got := a.rowsSig.Peek()[a.byKey[raw[i].Key]].Size; got != raw[i].Size {
 		t.Fatalf("the changed row shows size %d, want %d", got, raw[i].Size)
 	}
 }
@@ -149,7 +145,7 @@ func TestPerfEqualListingAndNavRefresh(t *testing.T) {
 	h.settle()
 	probeY := r.Y + tableRowH*2.5
 	anchor := a.rowKeyAtWindowY(probeY)
-	if anchor == "" || anchor == a.rows[2].Key {
+	if anchor == "" || anchor == a.rowsSig.Peek()[2].Key {
 		t.Fatalf("the table did not scroll: row %q under the probe", anchor)
 	}
 
@@ -196,7 +192,7 @@ func TestPerfEqualListingAndNavRefresh(t *testing.T) {
 	a.reload()
 	a.loadBuckets(false)
 	h.settle()
-	if e := a.rows[a.byKey[chosen]]; e.Size != 5000 {
+	if e := a.rowsSig.Peek()[a.byKey[chosen]]; e.Size != 5000 {
 		t.Errorf("the changed row shows size %d, want 5000", e.Size)
 	}
 	if !slices.ContainsFunc(a.bucketsSig.Peek(), func(b Bucket) bool { return b.Name == "acme-zz-new" }) {
@@ -310,7 +306,7 @@ func TestPerfSelectionRetainsTableAndChrome(t *testing.T) {
 	a.openBucket("acme-assets")
 	h.settle()
 	var files []Entry
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		if !e.Folder {
 			files = append(files, e)
 		}

@@ -33,14 +33,8 @@ type selMemos struct {
 }
 
 // watchSelection makes the memos. newApp makes them before anything reads
-// them; an app a test builds bare gets them on first use (sel).
+// them; an app a test builds bare (bareApp) gets them on first use (sel).
 func (a *app) watchSelection() {
-	if a.rowsSig == nil {
-		a.rowsSig = ui.NewSignalFunc(a.rows, sameEntries)
-	}
-	if a.rawSig == nil {
-		a.rawSig = sigOf(rawShown{})
-	}
 	m := &a.sel
 	m.keys = ui.NewMemoFunc(func() []string {
 		a.selSet.Len()
@@ -139,7 +133,7 @@ func (a *app) countSelection() selSummary {
 		if !ok {
 			continue
 		}
-		if e := a.rows[i]; e.Folder {
+		if e := a.rowsSig.Peek()[i]; e.Folder {
 			s.folders++
 		} else {
 			s.files++
@@ -213,7 +207,7 @@ func (a *app) countListing() (s folderSum) {
 // slice is shared until the rows change: read it, do not change it.
 func (a *app) shownFolders() []string {
 	if !a.selReady() {
-		return a.listFolders(a.rows)
+		return a.listFolders(a.rowsSig.Peek())
 	}
 	return a.sel.shown.Get()
 }

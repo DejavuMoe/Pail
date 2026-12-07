@@ -255,19 +255,17 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 	h.settle()
 	h.mustHave("CDN URL", "CDN buckets")
 	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = testCDN, "acme-assets, acme-backups" })
-	h.a.notifyDlg()
 	h.settle()
 	h.snapBoth("cdn-account-dialog")
 	h.a.af.update(func(f *acctState) { f.cdnURL = " " + testCDN + "/ " })
 	h.a.af.update(func(f *acctState) { f.cdnBuckets = "acme-assets, acme-backups ,,acme-assets" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("saved", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL != "" })
+	h.waitFor("saved", func() bool { return !h.a.afOpenSig.Peek() && h.env.Svc.Accounts()[0].CDNURL != "" })
 	got := h.env.Svc.Accounts()[0]
 	if got.CDNURL != testCDN || strings.Join(got.CDNBuckets, ",") != "acme-assets,acme-backups" {
 		t.Fatalf("saved %q %q", got.CDNURL, got.CDNBuckets)
 	}
-	h.waitFor("buckets reloaded", func() bool { return len(h.a.buckets) == len(demoBuckets) && h.a.bucketsErr == "" })
+	h.waitFor("buckets reloaded", func() bool { return len(h.a.bucketsSig.Peek()) == len(demoBuckets) && h.a.bucketsErrSig.Peek() == "" })
 
 	// Editing again shows the stored values; clearing them removes the CDN.
 	h.a.openAccountForm(true)
@@ -276,9 +274,8 @@ func TestAccountDialogCDNFieldsSaveAndFill(t *testing.T) {
 		t.Fatalf("form %q %q", h.a.af.now().cdnURL, h.a.af.now().cdnBuckets)
 	}
 	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "", "" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("cleared", func() bool { return !h.a.af.open && h.env.Svc.Accounts()[0].CDNURL == "" })
+	h.waitFor("cleared", func() bool { return !h.a.afOpenSig.Peek() && h.env.Svc.Accounts()[0].CDNURL == "" })
 	if b := h.env.Svc.Accounts()[0].CDNBuckets; len(b) != 0 {
 		t.Errorf("buckets not cleared: %q", b)
 	}
@@ -291,26 +288,23 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 	h.settle()
 	h.a.af.update(func(f *acctState) { f.cdnURL = "ftp://cdn.example.com" })
 	h.a.af.update(func(f *acctState) { f.cdnBuckets = "Not_A_Bucket" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.mustHave("CDN URL must be an http(s) URL without credentials, query or fragment")
 	h.mustHave("Not_A_Bucket: bucket name")
 	h.snapBoth("cdn-account-dialog-errors")
-	if !h.a.af.open || h.env.Svc.Accounts()[0].CDNURL != "" {
+	if !h.a.afOpenSig.Peek() || h.env.Svc.Accounts()[0].CDNURL != "" {
 		t.Fatal("an invalid CDN was saved")
 	}
 
 	h.a.af.update(func(f *acctState) { f.cdnURL, f.cdnBuckets = "https://{bucket}.cdn.example.com", "" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("CDN URL template with {bucket} must also contain {key}")
 	h.mustNotHave("Not_A_Bucket")
 	h.a.af.update(func(f *acctState) { f.cdnURL = "https://{bucket}.cdn.example.com/{key}" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("must also contain")
 	h.mustClick("Save")
-	h.waitFor("saved", func() bool { return !h.a.af.open })
+	h.waitFor("saved", func() bool { return !h.a.afOpenSig.Peek() })
 	if got := h.env.Svc.Accounts()[0].CDNURL; got != "https://{bucket}.cdn.example.com/{key}" {
 		t.Errorf("saved template %q", got)
 	}

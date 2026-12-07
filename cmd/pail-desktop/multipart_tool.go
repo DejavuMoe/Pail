@@ -60,7 +60,7 @@ func mpColumns() []ui.TableColumn {
 }
 
 func (a *app) mpEnter() {
-	at := mpAt{bucket: a.scope.Bucket, prefix: strings.TrimSpace(a.scope.Prefix)}
+	at := mpAt{bucket: a.scopeSig.Peek().Bucket, prefix: strings.TrimSpace(a.scopeSig.Peek().Prefix)}
 	a.tl.mp = mpState{st: ui.NewStore(mpTool{at: at}), sel: ui.NewSet[string]()}
 }
 
@@ -96,7 +96,7 @@ func (a *app) mpAskAbort() {
 	// before the answer comes is another list and another choice.
 	st, sel := m.st, m.sel
 	t := st.Peek()
-	if !t.shows(a.accountID) { // another list is on its way: these rows are not what Abort is for
+	if !t.shows(a.accountIDSig.Peek()) { // another list is on its way: these rows are not what Abort is for
 		return
 	}
 	ups := m.selected()
@@ -108,8 +108,8 @@ func (a *app) mpAskAbort() {
 	if prefix == "" {
 		prefix = locales.MultipartRoot()
 	}
-	a.confirm = confirmState{
-		open: true, title: locales.MultipartAbortTitle(len(ups)),
+	a.askConfirm(confirmState{
+		title:   locales.MultipartAbortTitle(len(ups)),
 		rows:    []KV{{locales.CommonAccount(), a.account().Name}, {locales.CommonBucket(), loc.Bucket}, {locales.CommonPrefix(), prefix}},
 		message: locales.MultipartAbortMessage(len(ups)),
 		action:  locales.MultipartAbortAction(len(ups)), danger: true,
@@ -130,8 +130,7 @@ func (a *app) mpAskAbort() {
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // mpAborted is what follows the abort task of the uploads of loc, run by the
@@ -155,7 +154,7 @@ func (a *app) mpAborted(loc Scope) func(Task) {
 		default:
 			a.toast(locales.MultipartAborted(done))
 		}
-		if m := &a.tl.mp; a.tool == "multipart" && m.st != nil && m.st.Peek().loc == loc {
+		if m := &a.tl.mp; a.toolSig.Peek() == "multipart" && m.st != nil && m.st.Peek().loc == loc {
 			a.mpLoad()
 		}
 	}
@@ -202,7 +201,7 @@ func (a *app) mpView() {
 
 	noBucket := st.Select(func(t *mpTool) bool { return t.at.bucket == "" })
 	loaded := st.Select(func(t *mpTool) bool { return t.loaded })
-	abortable := st.Select(func(t *mpTool) bool { return t.shows(a.accountID) })
+	abortable := st.Select(func(t *mpTool) bool { return t.shows(a.accountIDSig.Get()) })
 	loading := func() bool { return !loaded.Get() || fetching(read) }
 	state := st.Select(func(t *mpTool) int {
 		switch {

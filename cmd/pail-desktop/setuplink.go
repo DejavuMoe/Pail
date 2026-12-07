@@ -120,7 +120,7 @@ func (a *app) openSetupLink(raw string) {
 // applySetupLink opens the add-account form filled in from l. A form that is
 // saving is left alone: the link would replace what is being saved.
 func (a *app) applySetupLink(l core.SetupLink) {
-	if a.af.open && a.af.now().saving {
+	if a.afOpenSig.Peek() && a.af.now().saving {
 		a.toast(locales.LinkBusy())
 		return
 	}
@@ -187,9 +187,8 @@ func (a *app) shareLinkDialog() {
 	d := &a.links.share
 	st := d.st()
 	openSig := d.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { d.open = on })
 	ui.Watch(a.accountIDSig.Get, func(acctID, _ string) {
-		if d.open && acctID != st.Peek().accountID {
+		if d.isOpen() && acctID != st.Peek().accountID {
 			d.setOpen(false)
 		}
 	})
@@ -307,7 +306,6 @@ func (a *app) pasteLinkDialog() {
 		a.applySetupLink(l)
 	}
 	ui.Watch(openSig.Get, func(on, _ bool) {
-		d.open = on
 		if f := st.Peek(); on && !f.seeded {
 			clip := strings.TrimSpace(c.Clipboard().Text())
 			seed := false

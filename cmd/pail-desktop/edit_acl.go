@@ -323,8 +323,7 @@ func (a *app) chooseCanned(canned string) {
 			msg = locales.EditAclPublicRWMsg()
 		}
 		rows := append(a.scopeRows(loc), KV{locales.EditAclObject(), key})
-		a.confirm = confirmState{open: true, title: locales.EditAclMakePublicTitle(), rows: rows, message: msg, action: locales.EditAclMakePublic(), run: apply}
-		a.setConfirmOpen(true)
+		a.askConfirm(confirmState{title: locales.EditAclMakePublicTitle(), rows: rows, message: msg, action: locales.EditAclMakePublic(), run: apply})
 		// Show what the ACL is until the user confirms.
 		f.update(func(d *aclData) { d.canned = cannedOf(d.acl) })
 		return

@@ -110,7 +110,7 @@ func TestChangeStorageClassOfTheSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.settle()
-	total := h.a.rows[h.a.byKey["README.txt"]].Size + h.a.rows[h.a.byKey["manifest.json"]].Size
+	total := h.a.rowsSig.Peek()[h.a.byKey["README.txt"]].Size + h.a.rowsSig.Peek()[h.a.byKey["manifest.json"]].Size
 	h.mustHave("Change storage class", "Account", "Bucket", "Scope", "2 items", "2 objects · "+humanBytes(total),
 		"Rewrites each object; versioned buckets keep the previous version.", "Apply", "Cancel")
 	h.snapBoth("class")
@@ -139,7 +139,7 @@ func TestChangeStorageClassOfTheSelection(t *testing.T) {
 	}
 	h.waitFor("listing refreshed", func() bool {
 		i, ok := h.a.byKey["README.txt"]
-		return ok && h.a.rows[i].StorageClass == "STANDARD_IA"
+		return ok && h.a.rowsSig.Peek()[i].StorageClass == "STANDARD_IA"
 	})
 	h.mustHave("Standard-IA")
 }
@@ -698,11 +698,11 @@ func TestFlatViewListsNestedKeysWithRelativeNames(t *testing.T) {
 	}
 	h.env.Srv.ResetRequests()
 	h.mustClick("Flat")
-	h.waitFor("flat listing", func() bool { return !h.a.loading && len(h.a.rows) == want })
-	if !h.a.objOps.flat {
+	h.waitFor("flat listing", func() bool { return !h.a.loadingSig.Peek() && len(h.a.rowsSig.Peek()) == want })
+	if !h.a.flatSig.Peek() {
 		t.Fatal("flat is off after the click")
 	}
-	for _, e := range h.a.rows {
+	for _, e := range h.a.rowsSig.Peek() {
 		if e.Folder {
 			t.Fatalf("flat view shows the folder %q", e.Key)
 		}
@@ -740,21 +740,21 @@ func TestFlatViewListsNestedKeysWithRelativeNames(t *testing.T) {
 	// Below a folder, names are relative to it; toggling off brings the folders back.
 	h.a.openPrefix("assets/")
 	h.settle()
-	if !h.a.objOps.flat {
+	if !h.a.flatSig.Peek() {
 		t.Fatal("opening a folder turned flat off")
 	}
-	if want := h.flatObjects(bkt, "assets/"); len(h.a.rows) != want {
-		t.Fatalf("%d rows below assets/, want %d", len(h.a.rows), want)
+	if want := h.flatObjects(bkt, "assets/"); len(h.a.rowsSig.Peek()) != want {
+		t.Fatalf("%d rows below assets/, want %d", len(h.a.rowsSig.Peek()), want)
 	}
-	if i, ok := h.a.byKey["assets/images/hero.png"]; !ok || h.a.rows[i].Name != "images/hero.png" {
-		t.Fatalf("hero.png row = %+v", h.a.rows)
+	if i, ok := h.a.byKey["assets/images/hero.png"]; !ok || h.a.rowsSig.Peek()[i].Name != "images/hero.png" {
+		t.Fatalf("hero.png row = %+v", h.a.rowsSig.Peek())
 	}
 	h.mustHave("images/hero.png")
 	h.snap("flat-prefix-light")
 	h.mustClick("Flat")
 	h.settle()
-	if h.a.objOps.flat || !h.has("assets/images/") || !h.a.rows[0].Folder {
-		t.Fatalf("flat off: rows %d first %+v", len(h.a.rows), h.a.rows[0])
+	if h.a.flatSig.Peek() || !h.has("assets/images/") || !h.a.rowsSig.Peek()[0].Folder {
+		t.Fatalf("flat off: rows %d first %+v", len(h.a.rowsSig.Peek()), h.a.rowsSig.Peek()[0])
 	}
 }
 
@@ -764,16 +764,16 @@ func TestFlatViewIsOffInDeletedViewAndAnotherBucket(t *testing.T) {
 	h.openVersioned()
 	h.a.toggleFlat()
 	h.settle()
-	if !h.a.objOps.flat {
+	if !h.a.flatSig.Peek() {
 		t.Fatal("flat did not turn on")
 	}
 	h.a.toggleDeleted()
 	h.settle()
-	if h.a.objOps.flat || !h.a.mg.del.on {
-		t.Fatalf("flat=%v deleted=%v: the deleted listing is a folder view", h.a.objOps.flat, h.a.mg.del.on)
+	if h.a.flatSig.Peek() || !h.a.deletedModeSig.Peek() {
+		t.Fatalf("flat=%v deleted=%v: the deleted listing is a folder view", h.a.flatSig.Peek(), h.a.deletedModeSig.Peek())
 	}
 	h.a.toggleFlat()
-	if h.a.objOps.flat {
+	if h.a.flatSig.Peek() {
 		t.Error("flat turned on over the deleted listing")
 	}
 	h.a.toggleDeleted()
@@ -781,7 +781,7 @@ func TestFlatViewIsOffInDeletedViewAndAnotherBucket(t *testing.T) {
 	h.settle()
 	h.a.openBucket("acme-assets")
 	h.settle()
-	if h.a.objOps.flat {
+	if h.a.flatSig.Peek() {
 		t.Error("flat survived opening another bucket")
 	}
 }
@@ -908,7 +908,7 @@ func TestN1RenameKeepsOtherSelectionAndDraft(t *testing.T) {
 	h := newHarness(t, "light")
 	started, release := holdRequests(t, h, isCopy)
 	h.chooseForHeaders("manifest.json")
-	h.a.mg.ren = renameState{key: "manifest.json", name: "manifest-2.json"}
+	h.a.mg.ren.Set(renameState{key: "manifest.json", name: "manifest-2.json"})
 	h.a.commitRename(true)
 	waitStarted(t, started)
 	p := h.chooseForHeaders("README.txt")
@@ -933,7 +933,7 @@ func TestN1RenameSelectsTheNewName(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
 	h.chooseForHeaders("manifest.json")
-	h.a.mg.ren = renameState{key: "manifest.json", name: "manifest-2.json"}
+	h.a.mg.ren.Set(renameState{key: "manifest.json", name: "manifest-2.json"})
 	h.a.commitRename(true)
 	h.waitToast("Renamed to manifest-2.json")
 	h.waitFollows()

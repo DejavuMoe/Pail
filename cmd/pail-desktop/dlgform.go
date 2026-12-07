@@ -53,24 +53,22 @@ func storeSet[T any, V comparable](st *ui.Store[T], sig *ui.Signal[V], field fun
 	}
 }
 
-// openFlag is what a dialog keeps of being open for mgmt.go's syncOwnedDialogs,
-// which sets the signal from the flag: the plain flag and its signal, written
-// together. The signal is made on first use. (The flag goes in the last sweep.)
+// openFlag is whether a dialog is open: one signal, made on first use, that
+// the dialog shows, Escape and its backdrop write, and modalOpen reads.
 type openFlag struct {
-	open    bool
 	openSig *ui.Signal[bool]
 }
 
 // sig is the dialog's open signal.
 func (o *openFlag) sig() *ui.Signal[bool] {
 	if o.openSig == nil {
-		o.openSig = ui.NewSignal(o.open)
+		o.openSig = ui.NewSignal(false)
 	}
 	return o.openSig
 }
 
 // setOpen shows or hides the dialog.
-func (o *openFlag) setOpen(on bool) {
-	o.open = on
-	o.sig().Set(on)
-}
+func (o *openFlag) setOpen(on bool) { o.sig().Set(on) }
+
+// isOpen reports whether the dialog shows, for handlers (untracked).
+func (o *openFlag) isOpen() bool { return o.openSig != nil && o.openSig.Peek() }

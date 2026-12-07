@@ -10,6 +10,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/ui"
 )
 
 // bg runs work on a goroutine and applies the function it returns on the UI
@@ -154,7 +155,7 @@ func (a *app) finishWatch(w *watch, ts []Task, result core.TaskGroupResult, grou
 		op.state = opCanceled
 	}
 	a.noteOp(op)
-	if changes && w.loc.AccountID == a.scope.AccountID && w.loc.Bucket == a.scope.Bucket && a.scope.Bucket != "" {
+	if changes && w.loc.AccountID == a.scopeSig.Peek().AccountID && w.loc.Bucket == a.scopeSig.Peek().Bucket && a.scopeSig.Peek().Bucket != "" {
 		a.reloadQuietly()
 	}
 	switch w.kind {
@@ -234,7 +235,7 @@ func (a *app) startUpload(dir bool) {
 	if !a.browsing() {
 		return
 	}
-	loc := a.scope
+	loc := a.scopeSig.Peek()
 	go func() {
 		paths := a.pick(dir)
 		if len(paths) == 0 {
@@ -250,7 +251,7 @@ func (a *app) uploadPaths(paths []string) {
 	if !a.browsing() {
 		return
 	}
-	a.uploadTo(a.scope, paths)
+	a.uploadTo(a.scopeSig.Peek(), paths)
 }
 
 // uploadTo uploads local files and folders to loc, a target fixed when the
@@ -282,7 +283,7 @@ func (a *app) startDownload() {
 	if !a.browsing() || len(keys) == 0 {
 		return
 	}
-	loc := a.scope
+	loc := a.scopeSig.Peek()
 	dir := a.svc.Settings().DefaultDownloadDir
 	go func() {
 		d := dir
@@ -321,17 +322,23 @@ func (a *app) downloadKeys(loc Scope, keys []string, dest string) {
 
 // ---- delete -------------------------------------------------------------------------------
 
-// deleteState is the confirmation dialog of a delete.
+// delDialog is the confirmation dialog of a delete: what it shows is in st,
+// and gen numbers its openings so that an answer for an earlier one is dropped.
+type delDialog struct {
+	st  *ui.Store[deleteState]
+	gen int
+	// cancel stops a running Estimate when the dialog closes.
+	cancel context.CancelFunc
+}
+
+// deleteState is what the delete dialog shows.
 type deleteState struct {
-	open  bool
+	acct  string // the name of the account the dialog opened on
 	loc   Scope
 	keys  []string
 	est   core.Estimate
 	state int // delCounting, delReady, delFailed
-	gen   int
 	err   string
-	// cancel stops a running Estimate when the dialog closes.
-	cancel context.CancelFunc
 }
 
 const (
@@ -349,41 +356,42 @@ func (a *app) askDelete() {
 		return
 	}
 	a.closeDelete()
-	d := &a.del
-	d.loc, d.keys, d.state, d.err = a.scope, keys, delReady, ""
-	d.est = core.Estimate{}
+	d := deleteState{acct: a.account().Name, loc: a.scopeSig.Peek(), keys: keys, state: delReady}
 	folders := false
 	for _, k := range keys {
 		folders = folders || strings.HasSuffix(k, "/")
 	}
 	if !folders {
+		rows := a.rowsSig.Peek()
 		for _, k := range keys {
 			d.est.Objects++
-			d.est.Bytes += a.rows[a.byKey[k]].Size
+			d.est.Bytes += rows[a.byKey[k]].Size
 		}
+		a.del.st.Set(d)
 		a.setDelOpen(true)
 		return
 	}
 	d.state = delCounting
 	ctx, cancel := a.timeout(2 * time.Minute)
-	d.cancel = cancel
-	gen := d.gen
+	a.del.cancel = cancel
+	gen := a.del.gen
 	sel := core.Selection{Location: d.loc, Keys: keys}
+	a.del.st.Set(d)
 	a.setDelOpen(true)
 	a.bg(func() func() {
 		defer cancel()
 		est, err := a.svc.Estimate(ctx, sel)
 		return func() {
-			if gen != a.del.gen || !a.del.open {
+			if gen != a.del.gen || !a.delOpenSig.Peek() {
 				return
 			}
-			if err != nil {
-				a.del.state, a.del.err = delFailed, humanError(err)
-				a.notifyDlg()
-				return
-			}
-			a.del.est, a.del.state = est, delReady
-			a.notifyDlg()
+			a.del.st.Update(func(d *deleteState) {
+				if err != nil {
+					d.state, d.err = delFailed, humanError(err)
+					return
+				}
+				d.est, d.state = est, delReady
+			})
 		}
 	})
 }
@@ -414,7 +422,7 @@ func (d *deleteState) summary() string {
 }
 
 func (a *app) confirmDelete() {
-	d := a.del
+	d := a.del.st.Peek()
 	a.closeDelete()
 	sel := core.Selection{Location: d.loc, Keys: d.keys}
 	a.bg(func() func() {
@@ -433,15 +441,23 @@ func (a *app) confirmDelete() {
 
 // ---- new folder ------------------------------------------------------------------------------
 
+// newFolderDialog is the new folder dialog: what it shows is in st, and gen
+// numbers its openings so that an answer for an earlier one leaves it alone.
+type newFolderDialog struct {
+	st  *ui.Store[folderState]
+	gen int
+}
+
+// folderState is what the new folder dialog shows.
 type folderState struct {
 	name string
 	err  string // from the service
 	busy bool
-	gen  int
 }
 
 func (a *app) openNewFolder() {
-	a.folderDlg = folderState{gen: a.folderDlg.gen + 1}
+	a.folderDlg.gen++
+	a.folderDlg.st.Set(folderState{})
 	a.setNewFolderOpen(true)
 }
 
@@ -452,14 +468,14 @@ func (a *app) closeNewFolder() {
 }
 
 func (a *app) confirmNewFolder() {
-	name := strings.TrimSpace(a.folderDlg.name)
-	if a.folderError(name) != "" || a.folderDlg.busy {
+	f := a.folderDlg.st.Peek()
+	name := strings.TrimSpace(f.name)
+	if a.folderError(name) != "" || f.busy {
 		return
 	}
-	loc := a.scope
+	loc := a.scopeSig.Peek()
 	gen := a.folderDlg.gen
-	a.folderDlg.busy, a.folderDlg.err = true, ""
-	a.notifyDlg()
+	a.folderDlg.st.Update(func(f *folderState) { f.busy, f.err = true, "" })
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
@@ -478,7 +494,7 @@ func (a *app) folderCreated(gen int, loc Scope, name string, err error) {
 			a.toast(locales.ActionsCreateFolderFailed(name, a.noteErr(err, "newfolder", nil)))
 			return
 		}
-		if loc == a.scope {
+		if loc == a.scopeSig.Peek() {
 			// The folder exists, so the listing must show it; the reopened
 			// dialog keeps its own text and selection.
 			a.reload()
@@ -486,14 +502,13 @@ func (a *app) folderCreated(gen int, loc Scope, name string, err error) {
 		a.toast(locales.ActionsCreatedFolder(name))
 		return
 	}
-	a.folderDlg.busy = false
 	if err != nil {
-		a.folderDlg.err = humanError(err)
-		a.notifyDlg()
+		a.folderDlg.st.Update(func(f *folderState) { f.busy, f.err = false, humanError(err) })
 		return
 	}
+	a.folderDlg.st.Update(func(f *folderState) { f.busy = false })
 	a.setNewFolderOpen(false)
-	if loc == a.scope {
+	if loc == a.scopeSig.Peek() {
 		a.selectAfter = loc.Prefix + name + "/"
 		a.reload()
 	}
@@ -522,18 +537,19 @@ func (a *app) folderError(name string) string {
 
 // ---- copying addresses --------------------------------------------------------------------------
 
-func (a *app) objectURI(key string) string { return "s3://" + a.scope.Bucket + "/" + key }
+func (a *app) objectURI(key string) string { return "s3://" + a.scopeSig.Peek().Bucket + "/" + key }
 
 // objectURL is the address the object has when it is public.
-func (a *app) objectURL(key string) string { return a.svc.PublicURL(a.scope, key) }
+func (a *app) objectURL(key string) string { return a.svc.PublicURL(a.scopeSig.Peek(), key) }
 
 // objectCDN is the CDN link of an object of the open bucket, "" without a CDN.
-func (a *app) objectCDN(key string) string { return a.svc.CDNURL(a.scope, key) }
+func (a *app) objectCDN(key string) string { return a.svc.CDNURL(a.scopeSig.Peek(), key) }
 
 // ---- confirm dialog (generic) ---------------------------------------------------------------------
 
+// confirmState is what the confirmation dialog asks; a.confirm holds it and
+// confirmOpenSig says whether it shows.
 type confirmState struct {
-	open    bool
 	title   string
 	rows    []KV
 	message string
@@ -542,4 +558,10 @@ type confirmState struct {
 	run     func()
 	// dangerRows are the keys of rows shown in the Danger color.
 	dangerRows []string
+}
+
+// askConfirm asks c in the confirmation dialog.
+func (a *app) askConfirm(c confirmState) {
+	a.confirm.Set(c)
+	a.setConfirmOpen(true)
 }

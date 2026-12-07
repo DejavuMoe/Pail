@@ -159,7 +159,7 @@ func assertCleanReactivity(t *testing.T, tt *ui.Tester) {
 func TestSelectionSetReactsToEveryChange(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)
-	a := &app{selSet: ui.NewSet[string]()}
+	a := bareApp()
 	gen := a.selGen()
 	if a.selGen() != gen {
 		t.Fatal("reading selGen with nothing changed advanced the counter")
@@ -223,7 +223,7 @@ func TestMyGo10WorkBudgets(t *testing.T) {
 		t.Fatalf("toggling selection rebuilt row texts: %d -> %d", rowTextBefore, a.vc.builds.rowText)
 	}
 	if made := after.Made - before.Made; made > 24 {
-		t.Fatalf("toggling selection made %d nodes (want <= 24; table has %d rows)", made, len(a.rows))
+		t.Fatalf("toggling selection made %d nodes (want <= 24; table has %d rows)", made, len(a.rowsSig.Peek()))
 	}
 
 	// 3. Streaming transfer progress updates transfers without rebuilding
@@ -250,7 +250,7 @@ func TestMyGo10WorkBudgets(t *testing.T) {
 		t.Fatalf("transfer progress rebuilt object table row texts: %d -> %d", rowTextBefore, a.vc.builds.rowText)
 	}
 	if made := after.Made - before.Made; made > 40 {
-		t.Fatalf("transfer progress update made %d nodes (want <= 40; object table has %d rows)", made, len(a.rows))
+		t.Fatalf("transfer progress update made %d nodes (want <= 40; object table has %d rows)", made, len(a.rowsSig.Peek()))
 	}
 	assertCleanReactivity(t, h.tt)
 }
@@ -283,13 +283,13 @@ func TestListingDerivedValuesAreKept(t *testing.T) {
 	if !canSizeShown(a) {
 		t.Fatal("folders are shown and none is being sized")
 	}
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		if e.Folder {
-			s := a.scope
+			s := a.scopeSig.Peek()
 			s.Prefix = e.Key
 			a.sizes.Update(func(sz *folderSizes) {
 				sz.by = map[string]folderSize{}
-				for _, e2 := range a.rows {
+				for _, e2 := range a.rowsSig.Peek() {
 					if e2.Folder {
 						s.Prefix = e2.Key
 						sz.by[sizeKey(s.AccountID, s.Bucket, e2.Key)] = folderSize{scope: s, state: sizeRunning}
@@ -310,28 +310,28 @@ func TestFilterDoesNotSortAgain(t *testing.T) {
 	a := benchApp(2000)
 	a.vc.builds.sorted = 0
 	for _, q := range []string{"0001", "0001 ", "report-0000012", "", "REPORT-00000"} {
-		a.search = q
+		a.setSearch(q)
 		a.rebuildRows()
 	}
 	if got := a.vc.builds.sorted; got != 0 {
 		t.Fatalf("filtering sorted the listing %d times", got)
 	}
-	a.search = "report-0000019"
+	a.setSearch("report-0000019")
 	a.rebuildRows()
-	if len(a.rows) != 10 || a.rows[0].Name != "folder/report-00000190.json" {
-		t.Fatalf("filtered rows %d, first %q", len(a.rows), a.rows[0].Name)
+	if len(a.rowsSig.Peek()) != 10 || a.rowsSig.Peek()[0].Name != "folder/report-00000190.json" {
+		t.Fatalf("filtered rows %d, first %q", len(a.rowsSig.Peek()), a.rowsSig.Peek()[0].Name)
 	}
-	a.sort = ui.SortOrder{Column: "size", Descending: true}
+	a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 	a.rebuildRows()
-	if a.vc.builds.sorted != 1 || a.rows[0].Name != "folder/report-00000199.json" {
-		t.Fatalf("a new sort order: %d sorts, first %q", a.vc.builds.sorted, a.rows[0].Name)
+	if a.vc.builds.sorted != 1 || a.rowsSig.Peek()[0].Name != "folder/report-00000199.json" {
+		t.Fatalf("a new sort order: %d sorts, first %q", a.vc.builds.sorted, a.rowsSig.Peek()[0].Name)
 	}
-	a.search = ""
+	a.setSearch("")
 	a.raw = append(a.raw, Entry{Key: "x", Name: "report-new", Size: 1 << 40})
 	a.rawGen++
 	a.rebuildRows()
-	if a.vc.builds.sorted != 2 || a.rows[0].Name != "report-new" {
-		t.Fatalf("a new listing: %d sorts, first %q", a.vc.builds.sorted, a.rows[0].Name)
+	if a.vc.builds.sorted != 2 || a.rowsSig.Peek()[0].Name != "report-new" {
+		t.Fatalf("a new listing: %d sorts, first %q", a.vc.builds.sorted, a.rowsSig.Peek()[0].Name)
 	}
 }
 
@@ -339,7 +339,7 @@ func TestFolderSizesArriveInBatches(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)
 	a := benchApp(10)
-	a.sort = ui.SortOrder{Column: "size"}
+	a.sortBySig.Set([]ui.SortOrder{{Column: "size"}})
 	a.rebuildRows()
 	a.post = func(func()) {} // the wake-up timer finds nobody to wake
 	a.sizeDirty = true
@@ -361,10 +361,10 @@ func TestClipboardLookupBuildsItsSetOnce(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)
 	a := benchApp(500)
-	a.mg.clip = clipData{loc: a.scope, cut: true, keys: []string{a.rows[3].Key, a.rows[4].Key}}
+	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), cut: true, keys: []string{a.rowsSig.Peek()[3].Key, a.rowsSig.Peek()[4].Key}})
 	got := 0
 	for range 4 {
-		for _, e := range a.rows {
+		for _, e := range a.rowsSig.Peek() {
 			if a.isCutRow(e.Key) {
 				got++
 			}
@@ -373,8 +373,8 @@ func TestClipboardLookupBuildsItsSetOnce(t *testing.T) {
 	if got != 8 || a.vc.builds.clip != 1 {
 		t.Fatalf("%d cut rows over four passes (want 8), set built %d times (want 1)", got, a.vc.builds.clip)
 	}
-	a.mg.clip = clipData{loc: a.scope, cut: true, keys: []string{a.rows[7].Key}}
-	if !a.isCutRow(a.rows[7].Key) || a.isCutRow(a.rows[3].Key) || a.vc.builds.clip != 2 {
+	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), cut: true, keys: []string{a.rowsSig.Peek()[7].Key}})
+	if !a.isCutRow(a.rowsSig.Peek()[7].Key) || a.isCutRow(a.rowsSig.Peek()[3].Key) || a.vc.builds.clip != 2 {
 		t.Fatal("a new clipboard did not replace the set")
 	}
 }
@@ -448,7 +448,7 @@ func BenchmarkObjectTableFrame(b *testing.B) {
 	b.Run("hover", func(b *testing.B) {
 		a, tt := benchTable(b, 2000)
 		var ys []float32
-		for _, e := range a.rows {
+		for _, e := range a.rowsSig.Peek() {
 			if r, ok := a.rowRects[e.Key]; ok && !e.Folder && len(ys) < 2 {
 				ys = append(ys, r.Y+r.H/2)
 			}
@@ -492,13 +492,13 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	a := h.a
 	h.tt.Frame()
 	shown := a.vc.builds.rowText
-	if n := len(a.texts.by); n == 0 || n > len(a.rows) {
-		t.Fatalf("the table keeps the texts of %d rows of %d", n, len(a.rows))
+	if n := len(a.texts.by); n == 0 || n > len(a.rowsSig.Peek()) {
+		t.Fatalf("the table keeps the texts of %d rows of %d", n, len(a.rowsSig.Peek()))
 	}
 	for range 5 {
 		h.tt.Frame()
 	}
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		if r, ok := a.rowRects[e.Key]; ok {
 			h.tt.MoveTo(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 		}
@@ -508,7 +508,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 		t.Fatalf("frames over unchanged rows formatted %d row texts", got-shown)
 	}
 	// The texts kept are what the formatting functions say.
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		if txt, ok := a.texts.by[e.Key]; ok {
 			want := rowText{label: locales.ObjectsSelectRow(e.Name), typ: typeLabel(e), mod: folderDash(&e, formatTime(e.Modified)), class: folderDash(&e, storageLabel(e.StorageClass))}
 			if !e.Folder {
@@ -521,10 +521,10 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	}
 	// Re-sorting the same visible keys reuses mounted rows without reformatting
 	// row texts.
-	firstBefore := a.rows[0].Key
+	firstBefore := a.rowsSig.Peek()[0].Key
 	a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 	h.tt.Frame()
-	if a.rows[0].Key == firstBefore && len(a.rows) > 1 {
+	if a.rowsSig.Peek()[0].Key == firstBefore && len(a.rowsSig.Peek()) > 1 {
 		t.Logf("note: first row stayed %q after size sort", firstBefore)
 	}
 	if a.vc.builds.rowText != shown {
@@ -549,7 +549,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 		t.Fatal("a new language kept the texts of the old one")
 	}
 	for key, txt := range a.texts.by {
-		if i, ok := a.byKey[key]; ok && txt.label != locales.ObjectsSelectRow(a.rows[i].Name) {
+		if i, ok := a.byKey[key]; ok && txt.label != locales.ObjectsSelectRow(a.rowsSig.Peek()[i].Name) {
 			t.Fatalf("%s: label %q in the new language", key, txt.label)
 		}
 	}
@@ -589,7 +589,7 @@ func TestRowTextsSyncsWithoutEffectFlush(t *testing.T) {
 	a.rawGen++
 	a.rebuildRows()
 	rowIdx := a.byKey[key]
-	if got := a.rowTexts(&a.rows[rowIdx]).size; got != humanBytes(newSize) {
+	if got := a.rowTexts(&a.rowsSig.Peek()[rowIdx]).size; got != humanBytes(newSize) {
 		t.Fatalf("rowTexts after rebuildRows returned stale size %q, want %q", got, humanBytes(newSize))
 	}
 }

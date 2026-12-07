@@ -53,7 +53,7 @@ func TestCreateBucketValidatesLiveAndSelectsTheNewOne(t *testing.T) {
 	h.snap("create-bucket-invalid-light")
 	h.tt.Click("Create") // disabled while the name is invalid
 	h.settle()
-	if h.hasBucket("bad_name") || !h.a.mg.nb.open {
+	if h.hasBucket("bad_name") || !h.a.mg.nb.isOpen() {
 		t.Fatal("an invalid name was submitted")
 	}
 	h.tt.Key(ui.Cmd, ui.KeyA)
@@ -62,13 +62,13 @@ func TestCreateBucketValidatesLiveAndSelectsTheNewOne(t *testing.T) {
 	h.mustNotHave("Use lowercase letters, digits, periods and hyphens")
 	h.snap("create-bucket-light")
 	h.mustClick("Create")
-	h.waitFor("bucket created and opened", func() bool { return h.a.scope.Bucket == "acme-new" && !h.a.mg.nb.open })
+	h.waitFor("bucket created and opened", func() bool { return h.a.scopeSig.Peek().Bucket == "acme-new" && !h.a.mg.nb.isOpen() })
 	if !h.hasBucket("acme-new") {
 		t.Fatal("the bucket is not on the server")
 	}
 	h.mustHave("acme-new", "Created bucket acme-new")
-	if h.a.navSel != "b:acme-new" {
-		t.Errorf("sidebar selection = %q", h.a.navSel)
+	if h.a.navSelSig.Peek() != "b:acme-new" {
+		t.Errorf("sidebar selection = %q", h.a.navSelSig.Peek())
 	}
 }
 
@@ -83,7 +83,6 @@ func TestCreateBucketWithObjectLockAndDuplicateName(t *testing.T) {
 	if !h.a.mg.nb.st().Peek().lock {
 		// the label is not clickable; flip it as the switch would
 		h.a.mg.nb.st().Update(func(f *newBucketState) { f.lock = true })
-		h.a.notifyDlg()
 	}
 	h.mustClick("Create")
 	h.waitFor("created", func() bool { return h.hasBucket("acme-locked") })
@@ -96,7 +95,7 @@ func TestCreateBucketWithObjectLockAndDuplicateName(t *testing.T) {
 	h.tt.Type("acme-assets")
 	h.mustClick("Create")
 	h.waitFor("error shown", func() bool { return h.a.mg.nb.st().Peek().err != "" })
-	if !h.a.mg.nb.open {
+	if !h.a.mg.nb.isOpen() {
 		t.Fatal("the dialog closed on an error")
 	}
 	h.mustHave(h.a.mg.nb.st().Peek().err)
@@ -135,7 +134,7 @@ func TestDeleteBucketNeedsTheNameTyped(t *testing.T) {
 	h.snap("bucket-settings-danger-light")
 	h.mustClick("Delete bucket…")
 	h.settle()
-	if h.a.mg.bs.open {
+	if h.a.mg.bs.isOpen() {
 		t.Fatal("the settings dialog stayed open over the confirmation")
 	}
 	h.mustHave("Delete bucket?", "Remote: this changes the storage service, not Pail", demoAccountName, "acme-tiny",
@@ -146,7 +145,7 @@ func TestDeleteBucketNeedsTheNameTyped(t *testing.T) {
 	h.settle()
 	h.tt.Click("Delete bucket") // still disabled
 	h.settle()
-	if !h.hasBucket("acme-tiny") || !h.a.mg.db.open {
+	if !h.hasBucket("acme-tiny") || !h.a.mg.db.isOpen() {
 		t.Fatal("the delete button worked before the name matched")
 	}
 	h.tt.Type("ny")
@@ -158,7 +157,7 @@ func TestDeleteBucketNeedsTheNameTyped(t *testing.T) {
 		t.Fatal("the bucket is still on the server")
 	}
 	h.waitFor("sidebar updated", func() bool {
-		for _, b := range h.a.buckets {
+		for _, b := range h.a.bucketsSig.Peek() {
 			if b.Name == "acme-tiny" {
 				return false
 			}
@@ -227,7 +226,7 @@ func TestEmptyBucketCountsFirstAndOffersVersions(t *testing.T) {
 	// A versioned bucket keeps its history unless asked.
 	h.a.openEmptyBucket(demoVersioned)
 	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
-	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, demoVersioned) })
+	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustHave("Also delete all versions and delete markers")
 	h.snap("empty-bucket-versioned-light")
 	h.mustClick("Also delete all versions and delete markers")
@@ -246,7 +245,7 @@ func TestEmptyBucketWithoutCheckboxKeepsVersions(t *testing.T) {
 	h := newRawHarness(t, "light", true)
 	h.a.openEmptyBucket(demoVersioned)
 	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
-	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountID, demoVersioned) })
+	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustClick("Empty bucket")
 	h.waitToast("Emptied bucket " + demoVersioned)
 	if h.hasObject(demoVersioned, "notes.txt") {
@@ -287,7 +286,7 @@ func TestBucketSettingsVersioningForm(t *testing.T) {
 	h.waitFor("suspended", func() bool { return strings.Contains(h.bucketConfig(bkt, core.ConfigVersioning), "Suspended") })
 	// The open bucket's cached versioning status follows.
 	h.waitFor("cache refreshed", func() bool {
-		st, ok := h.a.versioningOf(h.a.accountID, bkt)
+		st, ok := h.a.versioningOf(h.a.accountIDSig.Peek(), bkt)
 		return ok && st == "Suspended"
 	})
 }
@@ -314,7 +313,6 @@ func TestBucketSettingsPolicyJSON(t *testing.T) {
 	good := s.draft
 	pol := h.a.mg.bs.sec(core.ConfigPolicy)
 	pol.Update(func(s *cfgState) { s.draft = `{"Version": "2012-10-17",` })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Validate")
 	h.mustHave("Invalid JSON")
@@ -323,7 +321,6 @@ func TestBucketSettingsPolicyJSON(t *testing.T) {
 		t.Fatalf("invalid JSON reached the server: %s", got)
 	}
 	pol.Update(func(s *cfgState) { s.draft = good })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Save")
 	h.waitFor("policy saved", func() bool { return strings.Contains(h.bucketConfig(bkt, core.ConfigPolicy), "AllowRead") })
@@ -397,7 +394,6 @@ func TestBucketSettingsSimpleForms(t *testing.T) {
 	h.waitFor("public access read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady })
 	h.mustHave("Block public ACLs", "Ignore public ACLs", "Block public bucket policies", "Restrict public buckets")
 	h.a.mg.bs.sec(core.ConfigPublicAccessBlock).Update(func(s *cfgState) { s.pab[0], s.pab[2] = true, true })
-	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("public access set", func() bool {
 		js := h.bucketConfig(bkt, core.ConfigPublicAccessBlock)
@@ -416,7 +412,6 @@ func TestBucketSettingsSimpleForms(t *testing.T) {
 	h.mustClick("Requester pays")
 	h.waitFor("payer read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady })
 	h.a.mg.bs.sec(core.ConfigRequestPayment).Update(func(s *cfgState) { s.requester = true })
-	h.a.notifyDlg()
 	h.mustClick("Save")
 	h.waitFor("payer set", func() bool { return strings.Contains(h.bucketConfig(bkt, core.ConfigRequestPayment), "Requester") })
 }
@@ -427,14 +422,14 @@ func TestBucketSettingsCloseAndEscape(t *testing.T) {
 	h.a.openBucketSettings(bkt)
 	h.settle()
 	h.mustClick("Close")
-	if h.a.mg.bs.open {
+	if h.a.mg.bs.isOpen() {
 		t.Fatal("Close left the dialog open")
 	}
 	h.a.openBucketSettings(bkt)
 	h.settle()
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.mg.bs.open {
+	if h.a.mg.bs.isOpen() {
 		t.Fatal("Escape left the dialog open")
 	}
 }
@@ -478,12 +473,11 @@ func TestNewBucketCompletionPreservesReopenedDialog(t *testing.T) {
 			old := nextCompletion(t, h.a)
 			h.tt.Frame()
 			h.tt.Key(0, ui.KeyEscape)
-			if h.a.mg.nb.open {
+			if h.a.mg.nb.isOpen() {
 				t.Fatal("Escape did not close pending dialog")
 			}
 			h.a.openNewBucket()
 			h.a.mg.nb.st().Update(func(f *newBucketState) { f.name = "second-unsent-bucket" })
-			h.a.notifyDlg()
 			if h.a.uiCtx != nil {
 				h.a.uiCtx.CloseToast("")
 			}
@@ -492,10 +486,10 @@ func TestNewBucketCompletionPreservesReopenedDialog(t *testing.T) {
 			h.tt.Frame()
 			f := h.a.mg.nb
 			s := f.st().Peek()
-			if !f.open || s.name != "second-unsent-bucket" || s.busy || s.err != "" || h.a.scope.Bucket != bkt {
-				t.Errorf("old create changed new dialog/navigation: form=%+v scope=%+v", s, h.a.scope)
+			if !f.isOpen() || s.name != "second-unsent-bucket" || s.busy || s.err != "" || h.a.scopeSig.Peek().Bucket != bkt {
+				t.Errorf("old create changed new dialog/navigation: form=%+v scope=%+v", s, h.a.scopeSig.Peek())
 			}
-			bs, err := h.a.svc.Buckets(context.Background(), h.a.accountID)
+			bs, err := h.a.svc.Buckets(context.Background(), h.a.accountIDSig.Peek())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -547,7 +541,7 @@ func (h *harness) openAliasFromMenu(bucket string) {
 		h.t.Fatal(err)
 	}
 	h.settle()
-	if !h.a.alias.open || h.a.alias.st().Peek().bucket != bucket {
+	if !h.a.aliasOpenSig.Peek() || h.a.alias.st().Peek().bucket != bucket {
 		h.t.Fatalf("the dialog did not open for %s: %+v", bucket, h.a.alias)
 	}
 }
@@ -562,9 +556,9 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 	h.tt.Type("Storefront assets")
 	h.settle()
 	h.mustClick("Save")
-	h.waitFor("dialog closed", func() bool { return !h.a.alias.open })
+	h.waitFor("dialog closed", func() bool { return !h.a.aliasOpenSig.Peek() })
 	h.waitToast("Saved the alias of acme-assets")
-	if got := h.env.Svc.BucketAlias(h.a.accountID, "acme-assets"); got != "Storefront assets" {
+	if got := h.env.Svc.BucketAlias(h.a.accountIDSig.Peek(), "acme-assets"); got != "Storefront assets" {
 		t.Fatalf("saved alias = %q", got)
 	}
 
@@ -586,20 +580,18 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 
 	// Both names find the bucket in the sidebar filter.
 	for _, q := range []string{"storefront", "acme-assets"} {
-		h.a.bucketFilter = q
-		h.a.notifyNav()
+		h.a.bucketFilterSig.Set(q)
 		h.tt.Frame()
 		h.mustHave("Storefront assets")
 		h.mustNotHave("acme-logs")
 	}
-	h.a.bucketFilter = ""
-	h.a.notifyNav()
+	h.a.bucketFilterSig.Set("")
 
 	// It is still the same bucket: browsing, the object URI and the real name in
 	// the dialogs that act on it.
 	h.settle()
-	if h.a.scope.Bucket != "acme-assets" || !h.has("manifest.json") {
-		t.Fatalf("browsing changed: bucket %q", h.a.scope.Bucket)
+	if h.a.scopeSig.Peek().Bucket != "acme-assets" || !h.has("manifest.json") {
+		t.Fatalf("browsing changed: bucket %q", h.a.scopeSig.Peek().Bucket)
 	}
 	if got := h.a.objectURI("manifest.json"); got != "s3://acme-assets/manifest.json" {
 		t.Fatalf("object URI = %q", got)
@@ -607,8 +599,7 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 	h.a.openDeleteBucket("acme-assets")
 	h.settle()
 	h.mustHave("Delete bucket?", "acme-assets")
-	h.a.mg.db.open = false
-	h.a.notifyDlg()
+	h.a.mg.db.setOpen(false)
 	h.settle()
 
 	// Another bucket keeps its own name in the path bar, then this one shows the alias again.
@@ -642,14 +633,13 @@ func TestBucketAliasShowsInPlaceOfTheNameAndNothingElseChanges(t *testing.T) {
 
 func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 	h := newHarness(t, "light")
-	acct := h.a.accountID
+	acct := h.a.accountIDSig.Peek()
 
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "  Shop  " })
-	h.a.notifyDlg()
 	h.settle()
 	h.a.saveAlias()
-	h.waitFor("saved", func() bool { return !h.a.alias.open })
+	h.waitFor("saved", func() bool { return !h.a.aliasOpenSig.Peek() })
 	if got := h.env.Svc.BucketAlias(acct, "acme-assets"); got != "Shop" {
 		t.Fatalf("alias = %q, want it trimmed", got)
 	}
@@ -660,9 +650,8 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 		t.Fatalf("the dialog starts with %q", h.a.alias.st().Peek().text)
 	}
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "Shop (live)" })
-	h.a.notifyDlg()
 	h.a.saveAlias()
-	h.waitFor("renamed", func() bool { return !h.a.alias.open })
+	h.waitFor("renamed", func() bool { return !h.a.aliasOpenSig.Peek() })
 	h.settle()
 	h.mustHave("Shop (live)")
 	if h.hasExactText("Shop") {
@@ -672,10 +661,9 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 	// Emptying it removes the alias.
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Save")
-	h.waitFor("removed", func() bool { return !h.a.alias.open })
+	h.waitFor("removed", func() bool { return !h.a.aliasOpenSig.Peek() })
 	h.waitToast("Removed the alias of acme-assets")
 	if got := h.env.Svc.BucketAlias(acct, "acme-assets"); got != "" {
 		t.Fatalf("alias after removing = %q", got)
@@ -687,17 +675,16 @@ func TestBucketAliasCanBeChangedAndRemoved(t *testing.T) {
 	// Cancel changes nothing.
 	h.a.openAliasDialog("acme-assets")
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "Never saved" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Cancel")
-	if h.env.Svc.BucketAlias(acct, "acme-assets") != "" || h.a.alias.open {
+	if h.env.Svc.BucketAlias(acct, "acme-assets") != "" || h.a.aliasOpenSig.Peek() {
 		t.Fatal("Cancel saved or kept the dialog")
 	}
 }
 
 func TestBucketAliasErrorsStayInTheDialog(t *testing.T) {
 	h := newHarness(t, "light")
-	if err := h.env.Svc.SetBucketAlias(h.a.accountID, "acme-assets", "Shop"); err != nil {
+	if err := h.env.Svc.SetBucketAlias(h.a.accountIDSig.Peek(), "acme-assets", "Shop"); err != nil {
 		t.Fatal(err)
 	}
 	h.a.refreshAccounts()
@@ -706,48 +693,43 @@ func TestBucketAliasErrorsStayInTheDialog(t *testing.T) {
 	// Another bucket cannot take the same alias; the Save button is off.
 	h.a.openAliasDialog("acme-logs")
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "Shop" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Already used by acme-assets")
 	h.mustClick("Save")
-	if !h.a.alias.open || h.env.Svc.BucketAlias(h.a.accountID, "acme-logs") != "" {
+	if !h.a.aliasOpenSig.Peek() || h.env.Svc.BucketAlias(h.a.accountIDSig.Peek(), "acme-logs") != "" {
 		t.Fatal("a duplicate alias was saved")
 	}
 	// A name this bucket already has is fine.
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "Shop 2" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Already used by acme-assets")
 
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = strings.Repeat("长", core.MaxAliasRunes+1) })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Use at most 64 characters")
 	h.mustClick("Save")
-	if !h.a.alias.open {
+	if !h.a.aliasOpenSig.Peek() {
 		t.Fatal("a too long alias closed the dialog")
 	}
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = strings.Repeat("长", core.MaxAliasRunes) })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustNotHave("Use at most 64 characters")
 
 	// A failure of the service is reported in the dialog, which stays open.
-	h.a.accountID = "gone"
+	h.a.setAccountID("gone")
 	h.a.openAliasDialog("acme-logs") // the dialog opens on an account the service does not know
 	h.a.alias.st().Update(func(f *aliasForm) { f.text = "Logs" })
-	h.a.notifyDlg()
 	h.a.saveAlias()
 	h.waitFor("failure shown", func() bool { return h.a.alias.st().Peek().err != "" })
 	h.mustHave(h.a.alias.st().Peek().err)
-	if !strings.HasPrefix(h.a.alias.st().Peek().err, "Could not save the alias: ") || !h.a.alias.open {
-		t.Fatalf("failure: %q, open %v", h.a.alias.st().Peek().err, h.a.alias.open)
+	if !strings.HasPrefix(h.a.alias.st().Peek().err, "Could not save the alias: ") || !h.a.aliasOpenSig.Peek() {
+		t.Fatalf("failure: %q, open %v", h.a.alias.st().Peek().err, h.a.aliasOpenSig.Peek())
 	}
 }
 
 func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	h := newHarness(t, "light")
-	if err := h.env.Svc.SetBucketAlias(h.a.accountID, "acme-logs", "Taken"); err != nil {
+	if err := h.env.Svc.SetBucketAlias(h.a.accountIDSig.Peek(), "acme-logs", "Taken"); err != nil {
 		t.Fatal(err)
 	}
 	h.a.refreshAccounts()
@@ -756,7 +738,6 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	open := func() {
 		h.a.openAliasDialog("acme-assets")
 		h.a.alias.st().Update(func(f *aliasForm) { f.text = "Taken" }) // shows the "already used" line
-		h.a.notifyDlg()
 	}
 	if left := h.newPlainTexts(open); len(left) > 0 {
 		t.Errorf("the alias dialog has texts that are not translated: %q", left)
@@ -766,7 +747,6 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	open = func() {
 		h.a.openAliasDialog("acme-assets")
 		h.a.alias.st().Update(func(f *aliasForm) { f.text = strings.Repeat("x", core.MaxAliasRunes+1) })
-		h.a.notifyDlg()
 	}
 	if left := h.newPlainTexts(open); len(left) > 0 {
 		t.Errorf("the alias dialog (too long) has texts that are not translated: %q", left)
@@ -776,7 +756,7 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 
 	for _, what := range []string{tookBuckets, tookList, tookUpload, tookDownload, tookDelete} {
 		w := what
-		if left := h.newPlainTexts(func() { h.a.took = opTime{what: w, d: 4200 * time.Millisecond}; h.a.notifyOps() }); len(left) > 0 {
+		if left := h.newPlainTexts(func() { h.a.took = opTime{what: w, d: 4200 * time.Millisecond}; h.a.publishOps() }); len(left) > 0 {
 			t.Errorf("the status bar after %s has texts that are not translated: %q", w, left)
 		}
 	}
@@ -784,7 +764,7 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 	for what, want := range map[string]string{tookBuckets: "加载存储桶用时 4.2 s", tookList: "加载列表用时 4.2 s",
 		tookUpload: "上传用时 4.2 s", tookDownload: "下载用时 4.2 s", tookDelete: "删除用时 4.2 s"} {
 		h.a.took = opTime{what: what, d: 4200 * time.Millisecond}
-		h.a.notifyOps()
+		h.a.publishOps()
 		h.setLocale("zh-Hans")
 		h.mustHave(want)
 		h.setLocale("en")

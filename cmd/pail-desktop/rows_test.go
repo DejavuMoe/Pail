@@ -22,7 +22,7 @@ func FuzzObjectListing(f *testing.F) {
 			return
 		}
 		ui.TakeTurn(t)
-		a := &app{sort: ui.SortOrder{Column: "name"}}
+		a := bareApp()
 		a.selSet = ui.NewSet[string]()
 		for i, name := range strings.Split(names, "\n") {
 			a.raw = append(a.raw, Entry{Key: fmt.Sprint(i), Name: name, Size: int64(i % 3), Folder: (mask>>uint(i%8))&1 != 0})
@@ -39,9 +39,9 @@ func FuzzObjectListing(f *testing.F) {
 				slices.Reverse(a.raw)
 				a.rawGen++
 			case 5:
-				a.sort = ui.SortOrder{Column: "size", Descending: true}
+				a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 			}
-			a.search = q
+			a.setSearch(q)
 			raw := slices.Clone(a.raw)
 			var want []Entry
 			for _, e := range raw {
@@ -53,7 +53,7 @@ func FuzzObjectListing(f *testing.F) {
 			slices.SortStableFunc(want, func(x, y Entry) int {
 				return strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name))
 			})
-			if a.sort.Column == "size" {
+			if a.activeSort()[0].Column == "size" {
 				size := func(e Entry) int64 {
 					if e.Folder {
 						return 0
@@ -72,8 +72,8 @@ func FuzzObjectListing(f *testing.F) {
 				return 1
 			})
 			a.rebuildRows()
-			if !slices.Equal(a.raw, raw) || !slices.Equal(a.rows, want) || len(a.byKey) != len(want) {
-				t.Fatalf("step %d, query %q: rows %+v, want %+v", step, q, a.rows, want)
+			if !slices.Equal(a.raw, raw) || !slices.Equal(a.rowsSig.Peek(), want) || len(a.byKey) != len(want) {
+				t.Fatalf("step %d, query %q: rows %+v, want %+v", step, q, a.rowsSig.Peek(), want)
 			}
 			var selected []string
 			for i, e := range want {
@@ -93,7 +93,7 @@ func FuzzObjectListing(f *testing.F) {
 
 func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 	t.Parallel()
-	a := &app{sort: ui.SortOrder{Column: "name"}, raw: []Entry{
+	a := bareApp([]Entry{
 		{Key: "z", Name: "Zoo", Size: 9},
 		{Key: "k1", Name: "K", Size: 2},
 		{Key: "a1", Name: "ALPHA", Size: 2},
@@ -101,13 +101,13 @@ func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 		{Key: "k2", Name: "k", Size: 2},
 		{Key: "a2", Name: "alpha", Size: 2},
 		{Key: "cjk", Name: "报告", Size: 3},
-	}}
+	}...)
 	raw := slices.Clone(a.raw)
 	check := func(want ...string) {
 		t.Helper()
 		a.rebuildRows()
 		var got []string
-		for i, e := range a.rows {
+		for i, e := range a.rowsSig.Peek() {
 			got = append(got, e.Key)
 			if a.byKey[e.Key] != i {
 				t.Fatalf("bad row index for %q", e.Key)
@@ -121,14 +121,14 @@ func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 		}
 	}
 	check("dir", "a1", "a2", "k1", "k2", "z", "cjk")
-	a.sort.Descending = true
+	a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 	check("dir", "cjk", "z", "k1", "k2", "a1", "a2")
-	a.search = "  ALpHa  "
+	a.setSearch("  ALpHa  ")
 	check("a1", "a2")
-	a.search = "K"
+	a.setSearch("K")
 	check("k1", "k2")
-	a.search = ""
-	a.sort.Column = "size"
+	a.setSearch("")
+	a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: true}})
 	check("dir", "z", "cjk", "a1", "a2", "k1", "k2")
 	a.raw = []Entry{{Key: "new", Name: "ALPHA"}}
 	raw = slices.Clone(a.raw)
@@ -137,7 +137,8 @@ func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 
 func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 	t.Parallel()
-	a := &app{post: func(func()) {}} // the wake-up timer finds nobody to wake
+	a := bareApp()
+	a.post = func(func()) {} // the wake-up timer finds nobody to wake
 	a.rowsDirty = true
 
 	if !a.rowsDue() { // never rebuilt: the first page shows at once
@@ -148,7 +149,8 @@ func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 		t.Fatal("clean rows are due")
 	}
 
-	a.loading, a.rowsDirty = true, true
+	a.setLoading(true)
+	a.rowsDirty = true
 	if a.rowsDue() {
 		t.Fatal("a page that arrived right after a rebuild rebuilds again")
 	}
@@ -162,7 +164,7 @@ func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 
 	a.rebuildRows()
 	a.rowsDirty = true
-	a.loading = false // the listing ended
+	a.setLoading(false) // the listing ended
 	if !a.rowsDue() {
 		t.Fatal("rows of a finished listing wait")
 	}
@@ -170,9 +172,11 @@ func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 
 func TestRowsDueSortChangeIsImmediate(t *testing.T) {
 	t.Parallel()
-	a := &app{post: func(func()) {}, loading: true}
+	a := bareApp()
+	a.post = func(func()) {}
+	a.setLoading(true)
 	a.rebuildRows()
-	a.sort = ui.SortOrder{Column: "size"}
+	a.sortBySig.Set([]ui.SortOrder{{Column: "size"}})
 	if !a.rowsDue() {
 		t.Fatal("a sort change waits for the interval while loading")
 	}
@@ -182,7 +186,7 @@ func BenchmarkRebuildRows(b *testing.B) {
 	for _, lowercase := range []bool{false, true} {
 		for _, n := range []int{1000, 10000} {
 			b.Run(fmt.Sprintf("%d/lowercase=%t", n, lowercase), func(b *testing.B) {
-				a := &app{sort: ui.SortOrder{Column: "name"}}
+				a := bareApp()
 				rng := rand.New(rand.NewPCG(7, 42))
 				for i := 0; i < n; i++ {
 					name := fmt.Sprintf("Report-%08d-%08d.json", rng.Uint32(), i)
@@ -191,10 +195,12 @@ func BenchmarkRebuildRows(b *testing.B) {
 					}
 					a.raw = append(a.raw, Entry{Key: name, Name: name})
 				}
+				desc := false
 				b.ReportAllocs()
 				b.ResetTimer()
 				for b.Loop() {
-					a.sort.Descending = !a.sort.Descending
+					desc = !desc
+					a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: desc}})
 					a.rebuildRows()
 				}
 			})
@@ -206,13 +212,14 @@ func BenchmarkClearObjectFilter(b *testing.B) {
 	for _, n := range []int{1_000, 100_000} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			a := benchApp(n)
-			a.search = "not found"
+			a.setSearch("not found")
 			a.rebuildRows()
-			filteredRows, filteredIndex := a.rows, a.byKey
-			a.search = ""
+			filteredRows, filteredIndex := a.rowsSig.Peek(), a.byKey
+			a.setSearch("")
 			b.ReportAllocs()
 			for b.Loop() {
-				a.rows, a.byKey = filteredRows, filteredIndex
+				a.rowsSig.Set(filteredRows)
+				a.byKey = filteredIndex
 				a.rebuildRows()
 			}
 		})
@@ -228,7 +235,7 @@ func TestCompleteListingKeepsOneArrayOfEntries(t *testing.T) {
 		{{Key: "z", Name: "Zoo", Size: 9}, {Key: "k1", Name: "K", Size: 2, StorageClass: "GLACIER"}, {Key: "a1.txt", Name: "ALPHA", Size: 2}},
 		{{Key: "dir/", Name: "Zulu", Folder: true}, {Key: "k2", Name: "k", Size: 2}, {Key: "a2.TXT", Name: "alpha", Size: 2}, {Key: "cjk.md", Name: "报告", Size: 3}},
 	}
-	a := &app{sort: ui.SortOrder{Column: "name"}}
+	a := bareApp()
 	a.setRaw(pages[0], foldNames(pages[0]), false)
 	a.rawGen++
 	a.rebuildRows()
@@ -239,23 +246,26 @@ func TestCompleteListingKeepsOneArrayOfEntries(t *testing.T) {
 	if a.vc.builds.folded != 0 {
 		t.Fatalf("the UI thread folded %d names the pages brought folded", a.vc.builds.folded)
 	}
-	if &a.raw[0] != &a.rows[0] || len(a.raw) != 7 {
+	if &a.raw[0] != &a.rowsSig.Peek()[0] || len(a.raw) != 7 {
 		t.Fatal("a complete listing keeps its entries twice")
 	}
 	// The same listing kept in listing order is what every sort must match.
-	ref := &app{raw: slices.Concat(pages...)}
+	ref := bareApp(slices.Concat(pages...)...)
 	for _, s := range []ui.SortOrder{
 		{Column: "name", Descending: true}, {Column: "size"}, {Column: "size", Descending: true},
 		{Column: "type"}, {Column: "class", Descending: true}, {Column: "name"},
 	} {
 		for _, q := range []string{"", "a", " K "} {
-			a.sort, ref.sort, a.search, ref.search = s, s, q, q
+			a.sortBySig.Set([]ui.SortOrder{s})
+			ref.sortBySig.Set([]ui.SortOrder{s})
+			a.setSearch(q)
+			ref.setSearch(q)
 			a.rebuildRows()
 			ref.rebuildRows()
-			if !slices.Equal(a.rows, ref.rows) {
-				t.Fatalf("sort %+v, filter %q: rows %v, want %v", s, q, keysOf(a.rows), keysOf(ref.rows))
+			if !slices.Equal(a.rowsSig.Peek(), ref.rowsSig.Peek()) {
+				t.Fatalf("sort %+v, filter %q: rows %v, want %v", s, q, keysOf(a.rowsSig.Peek()), keysOf(ref.rowsSig.Peek()))
 			}
-			if q == "" && &a.raw[0] != &a.rows[0] {
+			if q == "" && &a.raw[0] != &a.rowsSig.Peek()[0] {
 				t.Fatalf("sort %+v: raw and the rows are two arrays again", s)
 			}
 		}
@@ -267,12 +277,12 @@ func TestCompleteListingKeepsOneArrayOfEntries(t *testing.T) {
 		t.Fatalf("sorting folded %d names again", a.vc.builds.folded)
 	}
 	// A new listing starts over in its own order.
-	a.search = ""
+	a.setSearch("")
 	a.setRaw([]Entry{{Key: "new", Name: "NEW"}}, nil, false)
 	a.rawGen++
 	a.rebuildRows()
-	if len(a.rows) != 1 || a.rows[0].Key != "new" || a.vc.builds.folded != 1 || a.rawPos != nil {
-		t.Fatalf("a new listing: rows %v, folded %d, positions %v", keysOf(a.rows), a.vc.builds.folded, a.rawPos)
+	if len(a.rowsSig.Peek()) != 1 || a.rowsSig.Peek()[0].Key != "new" || a.vc.builds.folded != 1 || a.rawPos != nil {
+		t.Fatalf("a new listing: rows %v, folded %d, positions %v", keysOf(a.rowsSig.Peek()), a.vc.builds.folded, a.rawPos)
 	}
 }
 

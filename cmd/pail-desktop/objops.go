@@ -149,7 +149,7 @@ func (a *app) selectionEstimate(keys []string) *core.Estimate {
 			return nil
 		}
 		est.Objects++
-		est.Bytes += a.rows[i].Size
+		est.Bytes += a.rowsSig.Peek()[i].Size
 	}
 	return &est
 }
@@ -233,5 +233,5 @@ func endpointHTTPS(ac Account) bool {
 // the bucket root, or the folder the account names for it, since the key may
 // not see the rest of the bucket.
 func (a *app) bucketRoot(name string) Scope {
-	return Scope{AccountID: a.accountID, Bucket: name, Prefix: a.namedFolder(name)}
+	return Scope{AccountID: a.accountIDSig.Peek(), Bucket: name, Prefix: a.namedFolder(name)}
 }

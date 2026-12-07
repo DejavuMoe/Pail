@@ -58,7 +58,7 @@ func TestRowCheckBoxTogglesOneRow(t *testing.T) {
 	h.mustClick("Select manifest.json")
 	h.tt.Key(ui.Cmd, ui.KeyA)
 	h.settle()
-	if got, want := len(h.chosenKeys()), len(h.a.rows); got != want {
+	if got, want := len(h.chosenKeys()), len(h.a.rowsSig.Peek()); got != want {
 		t.Fatalf("Ctrl+A after a box click chose %d of %d rows", got, want)
 	}
 }
@@ -80,7 +80,7 @@ func TestShiftClickOnABoxExtends(t *testing.T) {
 func TestSelectAllBox(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, "light")
-	n := len(h.a.rows)
+	n := len(h.a.rowsSig.Peek())
 	h.mustClick("Select all")
 	if got := len(h.chosenKeys()); got != n {
 		t.Fatalf("Select all chose %d of %d rows", got, n)
@@ -103,12 +103,12 @@ func TestSelectAllBox(t *testing.T) {
 
 	// Filtered: only the rows shown are chosen.
 	h.mustClick("Select all")
-	h.a.search = "json"
+	h.a.setSearch("json")
 	h.a.rebuildRows()
 	h.settle()
 	h.mustClick("Select all")
 	h.expectChosen("manifest.json")
-	h.a.search = ""
+	h.a.setSearch("")
 	h.a.rebuildRows()
 	h.settle()
 	h.expectChosen("manifest.json")
@@ -127,12 +127,12 @@ func TestEscClearsTheChoice(t *testing.T) {
 	h.mustClick("README.txt")
 	h.tt.Key(0, ui.KeyF2)
 	h.settle()
-	if h.a.mg.ren.key == "" {
+	if h.a.mg.ren.Peek().key == "" {
 		t.Fatal("F2 did not start renaming")
 	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.mg.ren.key != "" {
+	if h.a.mg.ren.Peek().key != "" {
 		t.Fatal("Esc did not end renaming")
 	}
 	h.expectChosen("README.txt")
@@ -359,10 +359,10 @@ func TestDragSelectScrolls(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openPrefix("logs/access/")
 	h.settle()
-	if len(h.a.rows) < 1000 {
-		t.Fatalf("logs/access/ lists %d rows", len(h.a.rows))
+	if len(h.a.rowsSig.Peek()) < 1000 {
+		t.Fatalf("logs/access/ lists %d rows", len(h.a.rowsSig.Peek()))
 	}
-	first := h.a.rows[0].Name
+	first := h.a.rowsSig.Peek()[0].Name
 	x, y0 := h.rowMid(first)
 	_, shown := h.a.rowsTable.Rows.Visible()
 	below := h.a.tblRect.Y + h.a.tblRect.H + 20
@@ -380,7 +380,7 @@ func TestDragSelectScrolls(t *testing.T) {
 	if n <= shown+1 {
 		t.Fatalf("the drag chose %d rows; %d were in view: it did not scroll", n, shown+1)
 	}
-	if !h.a.selSet.PeekHas(h.a.rows[0].Key) || !h.a.selSet.PeekHas(h.a.rows[n-1].Key) {
+	if !h.a.selSet.PeekHas(h.a.rowsSig.Peek()[0].Key) || !h.a.selSet.PeekHas(h.a.rowsSig.Peek()[n-1].Key) {
 		t.Fatalf("the drag did not choose rows 0 to %d in a run", n-1)
 	}
 }
@@ -390,7 +390,7 @@ func TestDragSelectScrolls(t *testing.T) {
 func TestHiddenSelectionDisablesItsCommands(t *testing.T) {
 	h := newHarness(t, "light")
 	h.mustClick("README.txt")
-	h.a.search = "zzzz-no-match"
+	h.a.setSearch("zzzz-no-match")
 	h.a.rowsDirty = true
 	h.settle()
 	for _, id := range []string{"delete", "copy", "cut", "download"} {
@@ -404,14 +404,14 @@ func TestHiddenSelectionDisablesItsCommands(t *testing.T) {
 
 // benchApp lists n objects and selects all of them, as Ctrl+A does.
 func benchApp(n int) *app {
-	a := &app{sort: ui.SortOrder{Column: "name"}}
+	a := bareApp()
 	a.selSet = ui.NewSet[string]()
 	for i := 0; i < n; i++ {
 		name := fmt.Sprintf("folder/report-%08d.json", i)
 		a.raw = append(a.raw, Entry{Key: name, Name: name, Size: int64(i)})
 	}
 	a.rebuildRows()
-	for _, e := range a.rows {
+	for _, e := range a.rowsSig.Peek() {
 		a.selSet.Add(e.Key)
 	}
 	return a
@@ -474,29 +474,29 @@ func TestSelectionSigDistinguishes(t *testing.T) {
 		a := benchApp(n + 2)
 		a.selSet.Clear()
 		for i := 0; i < n; i++ {
-			a.selSet.Add(a.rows[i].Key)
+			a.selSet.Add(a.rowsSig.Peek()[i].Key)
 		}
 		base := a.selectionSig()
 		if again := a.selectionSig(); again != base {
 			t.Fatalf("n=%d: the signature is not stable", n)
 		}
-		a.sort.Descending = true
+		a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 		a.rebuildRows()
 		if a.selectionSig() != base {
 			t.Fatalf("n=%d: the signature changed after sorting", n)
 		}
-		a.sort.Descending = false
+		a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: false}})
 		a.rebuildRows()
-		a.selSet.Add(a.rows[n].Key)
+		a.selSet.Add(a.rowsSig.Peek()[n].Key)
 		more := a.selectionSig()
-		a.scope.Prefix = "another-folder/"
+		a.scopeSig.Set(Scope{Prefix: "another-folder/"})
 		if a.selectionSig() == more {
 			t.Fatalf("n=%d: the signature did not follow the scope", n)
 		}
-		a.scope.Prefix = ""
-		a.selSet.Delete(a.rows[n].Key)
-		a.selSet.Delete(a.rows[0].Key)
-		a.selSet.Add(a.rows[n+1].Key) // the same number of rows, one of them another
+		a.scopeSig.Set(Scope{Prefix: ""})
+		a.selSet.Delete(a.rowsSig.Peek()[n].Key)
+		a.selSet.Delete(a.rowsSig.Peek()[0].Key)
+		a.selSet.Add(a.rowsSig.Peek()[n+1].Key) // the same number of rows, one of them another
 		swapped := a.selectionSig()
 		if base == more || base == swapped || more == swapped {
 			t.Fatalf("n=%d: signatures collide (%q)", n, fmt.Sprint(base == more, base == swapped, more == swapped))
@@ -517,17 +517,17 @@ func TestSelectionSummaryFollowsChanges(t *testing.T) {
 		}
 	}
 	check("all", 6, 15)
-	a.selSet.Delete(a.rows[5].Key)
+	a.selSet.Delete(a.rowsSig.Peek()[5].Key)
 	check("remove", 5, 10)
-	a.selSet.Add(a.rows[5].Key)
+	a.selSet.Add(a.rowsSig.Peek()[5].Key)
 	check("add", 6, 15)
-	a.search = "0003"
+	a.setSearch("0003")
 	a.rebuildRows()
 	check("search hides the rest", 1, 3)
-	a.search = ""
+	a.setSearch("")
 	a.rebuildRows()
 	check("search cleared", 6, 15)
-	a.selSet.Delete(a.rows[0].Key)
+	a.selSet.Delete(a.rowsSig.Peek()[0].Key)
 	check("delete first", 5, 15)
 	a.selSet.Clear()
 	check("clear", 0, 0)
@@ -628,8 +628,8 @@ func TestMultiColumnSort(t *testing.T) {
 	if got := h.a.sortBySig.Peek(); !slices.Equal(got, wantAsc) {
 		t.Fatalf("sortBySig = %+v, want %+v", got, wantAsc)
 	}
-	if !h.a.rows[0].Folder {
-		t.Fatalf("folders must stay first, got %q", h.a.rows[0].Key)
+	if !h.a.rowsSig.Peek()[0].Folder {
+		t.Fatalf("folders must stay first, got %q", h.a.rowsSig.Peek()[0].Key)
 	}
 	if h.a.byKey["tie-a.txt"] >= h.a.byKey["tie-z.txt"] {
 		t.Fatalf("ascending secondary name sort: tie-a at %d, tie-z at %d", h.a.byKey["tie-a.txt"], h.a.byKey["tie-z.txt"])
@@ -769,9 +769,9 @@ func TestNarrowTierIgnoresWideWidthsAndFreezesCheck(t *testing.T) {
 		t.Fatalf("colTier at 960 = %d, want 2", h.a.lay.colTier)
 	}
 	var date string
-	for i := range h.a.rows {
-		if !h.a.rows[i].Folder && !h.a.rows[i].Modified.IsZero() {
-			date = formatTime(h.a.rows[i].Modified)
+	for i := range h.a.rowsSig.Peek() {
+		if !h.a.rowsSig.Peek()[i].Folder && !h.a.rowsSig.Peek()[i].Modified.IsZero() {
+			date = formatTime(h.a.rowsSig.Peek()[i].Modified)
 			break
 		}
 	}
@@ -828,7 +828,7 @@ func TestMarqueeDragCancelsOnListingReorder(t *testing.T) {
 	h.expectChosen("tmp/", "website/", "manifest.json", "README.txt")
 
 	// Listing reorders mid-drag.
-	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 	h.a.rebuildRows()
 	h.tt.Frame()
 	if _, ok := h.a.dragSelRect(h.a.tblRect); ok {
@@ -847,16 +847,16 @@ func TestMarqueeDragCancelsOnListingReorder(t *testing.T) {
 	h.expectChosen("README.txt")
 
 	// Auto-scroll timer also cancels cleanly when rowsGen advances mid-drag.
-	h.a.sort = ui.SortOrder{Column: "name"}
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "name"}})
 	h.a.openPrefix("logs/access/")
 	h.settle()
-	if len(h.a.rows) < 50 {
-		t.Fatalf("logs/access/ lists only %d rows", len(h.a.rows))
+	if len(h.a.rowsSig.Peek()) < 50 {
+		t.Fatalf("logs/access/ lists only %d rows", len(h.a.rowsSig.Peek()))
 	}
-	baseKey := h.a.rows[0].Key
+	baseKey := h.a.rowsSig.Peek()[0].Key
 	h.a.setSingle(baseKey)
 	h.settle()
-	cx, y1 := h.rowMid(h.a.rows[1].Name)
+	cx, y1 := h.rowMid(h.a.rowsSig.Peek()[1].Name)
 	below := h.a.tblRect.Y + h.a.tblRect.H + 20
 	h.tt.MoveTo(ui.Point{X: cx, Y: y1})
 	h.tt.Press(ui.Point{X: cx, Y: y1}, 0)
@@ -865,7 +865,7 @@ func TestMarqueeDragCancelsOnListingReorder(t *testing.T) {
 	if !h.a.drag.on {
 		t.Fatal("auto-scroll checkbox drag did not start")
 	}
-	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 	h.a.rebuildRows()
 	h.tt.Advance(50 * time.Millisecond)
 	h.tt.Frame()

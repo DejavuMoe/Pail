@@ -195,7 +195,7 @@ func TestDialogButtonsWorkMidFade(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
-	if h.a.newFolder {
+	if h.a.newFolderSig.Peek() {
 		t.Error("Cancel did nothing while the dialog was coming in")
 	}
 }
@@ -226,8 +226,8 @@ func TestClosingDialogIsGoneAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
-	if h.a.scope.Bucket != "acme-backups" {
-		t.Errorf("a click where the dialog was did not reach the sidebar (bucket %q)", h.a.scope.Bucket)
+	if h.a.scopeSig.Peek().Bucket != "acme-backups" {
+		t.Errorf("a click where the dialog was did not reach the sidebar (bucket %q)", h.a.scopeSig.Peek().Bucket)
 	}
 }
 
@@ -255,7 +255,7 @@ func TestMenuWorksMidFadeAndGoesAtOnce(t *testing.T) {
 	start := h.rectOf("Alpha")
 	h.step(30 * time.Millisecond)
 	m := &h.a.popup
-	if !m.open {
+	if !h.a.menuOpen() {
 		t.Fatal("the menu is not open")
 	}
 	if got := h.rectOf("Alpha"); got != start {
@@ -273,7 +273,7 @@ func TestMenuWorksMidFadeAndGoesAtOnce(t *testing.T) {
 	if want := []string{"charlie"}; len(log) != 1 || log[0] != want[0] {
 		t.Errorf("Enter ran %q, want %q", log, want)
 	}
-	if m.open || h.tt.HasText("Alpha") {
+	if h.a.menuOpen() || h.tt.HasText("Alpha") {
 		t.Error("the menu is still there after a choice")
 	}
 	if h.tt.FrameRequested() {
@@ -283,8 +283,8 @@ func TestMenuWorksMidFadeAndGoesAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
-	if h.a.scope.Bucket != "acme-backups" {
-		t.Errorf("the closed menu took the click: bucket %q", h.a.scope.Bucket)
+	if h.a.scopeSig.Peek().Bucket != "acme-backups" {
+		t.Errorf("the closed menu took the click: bucket %q", h.a.scopeSig.Peek().Bucket)
 	}
 }
 
@@ -453,7 +453,7 @@ func TestMotionComesToRest(t *testing.T) {
 	h.tt.Key(0, ui.KeyEscape)
 	h.tt.Frame()
 	h.a.toast("Hello motion")
-	h.a.setTransfersOpen(!h.a.transfersOpen)
+	h.a.setTransfersOpen(!h.a.transfersOpenSig.Peek())
 	h.tt.Frame()
 	h.step(100 * time.Millisecond)
 	if !h.tt.FrameRequested() && !h.tt.Animating() {
@@ -576,11 +576,10 @@ func TestCountsDoNotRoll(t *testing.T) {
 	t.Parallel()
 	h := newMotionHarness(t, "light")
 	h.rest()
-	if n := len(h.a.rows); n < 4 {
+	if n := len(h.a.rowsSig.Peek()); n < 4 {
 		t.Fatalf("the bucket shows %d rows, the test needs a few", n)
 	}
-	h.a.rows = h.a.rows[:len(h.a.rows)-1]
-	h.a.notifyListing()
+	h.a.rowsSig.Set(h.a.rowsSig.Peek()[:len(h.a.rowsSig.Peek())-1])
 	h.tt.Frame()
 	if h.tt.FrameRequested() {
 		t.Error("the item count animates as it changes")

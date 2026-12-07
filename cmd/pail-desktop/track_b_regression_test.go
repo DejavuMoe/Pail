@@ -85,7 +85,7 @@ func TestMultiHeaderDraftFollowsSelectionIdentity(t *testing.T) {
 
 	// The same two objects, chosen in the other order and listed in another.
 	h.a.selSet.Replace("manifest.json", "README.txt")
-	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 	h.a.rebuildRows()
 	h.settle()
 	if d := p.data(); d.sig != sig || !p.hdrSet(hdrCacheControl) || p.hdrVal(hdrCacheControl) != "no-store" {
@@ -267,7 +267,7 @@ func TestNoHeadWhileInspectorIsClosedOrHidden(t *testing.T) {
 	h.a.setSingle("manifest.json")
 	h.settle()
 	h.a.refreshHead()
-	h.a.headTouched(h.a.scope, true)
+	h.a.headTouched(h.a.scopeSig.Peek(), true)
 	h.settle()
 	if n := h.headCount("manifest.json"); n != 0 {
 		t.Fatalf("%d HEADs with the inspector closed", n)
@@ -317,7 +317,7 @@ func TestMultiHeadCancelsTheWaitingSlot(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		infos, ok := h.a.headAll(ctx, h.a.scope, keys)
+		infos, ok := h.a.headAll(ctx, h.a.scopeSig.Peek(), keys)
 		done <- result{infos, ok}
 	}()
 	for range 8 {
@@ -352,7 +352,7 @@ func TestRestoreCompletionKeepsTheNewChoice(t *testing.T) {
 			})
 			h.a.setSingle("notes.txt")
 			h.settle()
-			h.a.submitRestore(core.Selection{Location: h.a.scope, Keys: []string{"notes.txt"}}, h.a.scope)
+			h.a.submitRestore(core.Selection{Location: h.a.scopeSig.Peek(), Keys: []string{"notes.txt"}}, h.a.scopeSig.Peek())
 			waitStarted(t, started)
 			h.waitFor("the restore followed", func() bool { return len(h.a.mg.follows) == 1 })
 			want := "report.pdf"
@@ -436,19 +436,19 @@ func TestCutPasteCompletionIsForItsClipboard(t *testing.T) {
 	for _, later := range []bool{false, true} {
 		t.Run(fmt.Sprintf("copy-since=%v", later), func(t *testing.T) {
 			h := newHarness(t, "light")
-			dest := h.a.scope
+			dest := h.a.scopeSig.Peek()
 			dest.Prefix = "tmp/"
 			h.a.setSingle("README.txt")
 			h.a.copySelection(true)
-			first := h.a.mg.clip.gen
-			h.a.transferKeys(h.a.scope, []string{"README.txt"}, dest, true, true)
+			first := h.a.mg.clip.Peek().gen
+			h.a.transferKeys(h.a.scopeSig.Peek(), []string{"README.txt"}, dest, true, true)
 			if later {
 				// Before the move is told of: the user copies something else.
 				h.a.setSingle("manifest.json")
 				h.a.copySelection(false)
 			}
 			h.settle()
-			c := h.a.mg.clip
+			c := h.a.mg.clip.Peek()
 			switch {
 			case later && (!slices.Equal(c.keys, []string{"manifest.json"}) || c.cut || c.gen == first):
 				t.Fatalf("the move cleared a clipboard it did not start from: %+v", c)

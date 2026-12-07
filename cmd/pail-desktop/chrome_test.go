@@ -127,8 +127,8 @@ func TestMoreMenuHasTheAppCommands(t *testing.T) {
 	// Settings, palette, shortcuts, about and quit from the menu.
 	h.mustClick("More")
 	h.tt.Frame()
-	if err := h.chooseMenu("Settings"); err != nil || h.a.tool != "settings" {
-		t.Fatalf("Settings: %v, tool %q", err, h.a.tool)
+	if err := h.chooseMenu("Settings"); err != nil || h.a.toolSig.Peek() != "settings" {
+		t.Fatalf("Settings: %v, tool %q", err, h.a.toolSig.Peek())
 	}
 	h.mustClick("More")
 	h.tt.Frame()
@@ -268,16 +268,16 @@ func TestPaletteFiltersRunsAndCloses(t *testing.T) {
 	h.settle()
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.a.tool != "settings" {
-		t.Fatalf("\"preferences\" did not run Settings (tool %q)", h.a.tool)
+	if h.a.toolSig.Peek() != "settings" {
+		t.Fatalf("\"preferences\" did not run Settings (tool %q)", h.a.toolSig.Peek())
 	}
 	h.openPaletteWith(ui.Cmd, ui.KeyK)
 	h.tt.Type("open bucket acme-back")
 	h.settle()
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if h.a.tool != "" || h.a.scope.Bucket != "acme-backups" {
-		t.Fatalf("Open bucket ran as tool %q bucket %q", h.a.tool, h.a.scope.Bucket)
+	if h.a.toolSig.Peek() != "" || h.a.scopeSig.Peek().Bucket != "acme-backups" {
+		t.Fatalf("Open bucket ran as tool %q bucket %q", h.a.toolSig.Peek(), h.a.scopeSig.Peek().Bucket)
 	}
 }
 
@@ -293,13 +293,13 @@ func TestPaletteChoiceOpensItsValues(t *testing.T) {
 	h.mustHave("Theme", "Theme: Dark") // a search shows the values too
 	h.tt.Key(0, ui.KeyEnter)           // the choice leads its values
 	h.settle()
-	if h.a.pal.scope != "theme" || !h.a.palOpenSig.Peek() {
-		t.Fatalf("the Theme row left scope %q (open %v)", h.a.pal.scope, h.a.palOpenSig.Peek())
+	if h.a.pal.scopeSig.Peek() != "theme" || !h.a.palOpenSig.Peek() {
+		t.Fatalf("the Theme row left scope %q (open %v)", h.a.pal.scopeSig.Peek(), h.a.palOpenSig.Peek())
 	}
 	h.mustHave("Theme: System", "Theme: Light", "Theme: Dark")
 	h.mustNotHave("Upload files", "Language")
 	entries := filterPalette(paletteScoped(h.a.paletteEntries(), "theme", ""), "")
-	if e := entries[h.a.pal.cur]; e.label != "Theme: Light" {
+	if e := entries[h.a.pal.curSig.Peek()]; e.label != "Theme: Light" {
 		t.Errorf("the cursor opens on %q, want the theme in use", e.label)
 	}
 	h.snap("palette-scope-theme")
@@ -310,15 +310,15 @@ func TestPaletteChoiceOpensItsValues(t *testing.T) {
 	h.settle()
 	h.tt.KeyRelease(0, ui.KeyBackspace)
 	h.settle()
-	if h.a.pal.scope != "theme" || h.a.pal.query != "" {
-		t.Fatalf("Backspace on \"d\": scope %q query %q", h.a.pal.scope, h.a.pal.query)
+	if h.a.pal.scopeSig.Peek() != "theme" || h.a.pal.querySig.Peek() != "" {
+		t.Fatalf("Backspace on \"d\": scope %q query %q", h.a.pal.scopeSig.Peek(), h.a.pal.querySig.Peek())
 	}
 	h.tt.KeyPress(0, ui.KeyBackspace)
 	h.settle()
 	h.tt.KeyRelease(0, ui.KeyBackspace)
 	h.settle()
-	if h.a.pal.scope != "" {
-		t.Fatalf("Backspace left the scope %q", h.a.pal.scope)
+	if h.a.pal.scopeSig.Peek() != "" {
+		t.Fatalf("Backspace left the scope %q", h.a.pal.scopeSig.Peek())
 	}
 	h.mustHave("Upload files")
 	h.tt.Type("theme")
@@ -339,16 +339,16 @@ func TestPaletteKeyboardAndMouse(t *testing.T) {
 	h.openPaletteWith(ui.Cmd, ui.KeyK)
 	entries := filterPalette(paletteScoped(h.a.paletteEntries(), "", ""), "")
 	cur := firstEnabled(entries)
-	if h.a.pal.cur != cur || !entries[cur].enabled {
-		t.Fatalf("cursor starts at %d, want the first enabled row %d", h.a.pal.cur, cur)
+	if h.a.pal.curSig.Peek() != cur || !entries[cur].enabled {
+		t.Fatalf("cursor starts at %d, want the first enabled row %d", h.a.pal.curSig.Peek(), cur)
 	}
 	// Down and Up step over the rows that cannot run, and wrap round.
 	for _, d := range []int{1, 1, -1, -1, -1} {
 		cur = stepPalette(entries, cur, d)
 		h.tt.Key(0, map[int]ui.Key{1: ui.KeyDown, -1: ui.KeyUp}[d])
 		h.settle()
-		if h.a.pal.cur != cur || !entries[cur].enabled {
-			t.Fatalf("after a step of %d the cursor is at %d, want %d", d, h.a.pal.cur, cur)
+		if h.a.pal.curSig.Peek() != cur || !entries[cur].enabled {
+			t.Fatalf("after a step of %d the cursor is at %d, want %d", d, h.a.pal.curSig.Peek(), cur)
 		}
 	}
 	if cur == 0 {
@@ -356,15 +356,15 @@ func TestPaletteKeyboardAndMouse(t *testing.T) {
 	} // The typed text is not lost to the arrow keys.
 	h.tt.Type("buck")
 	h.settle()
-	if h.a.pal.query != "buck" || h.a.pal.cur != 0 {
-		t.Fatalf("query %q cursor %d after typing", h.a.pal.query, h.a.pal.cur)
+	if h.a.pal.querySig.Peek() != "buck" || h.a.pal.curSig.Peek() != 0 {
+		t.Fatalf("query %q cursor %d after typing", h.a.pal.querySig.Peek(), h.a.pal.curSig.Peek())
 	}
 
 	// A click on a row runs it and closes the palette.
 	h.mustClick("Open bucket acme-backups")
 	h.settle()
-	if h.a.palOpenSig.Peek() || h.a.scope.Bucket != "acme-backups" {
-		t.Fatalf("click: open=%v bucket=%q", h.a.palOpenSig.Peek(), h.a.scope.Bucket)
+	if h.a.palOpenSig.Peek() || h.a.scopeSig.Peek().Bucket != "acme-backups" {
+		t.Fatalf("click: open=%v bucket=%q", h.a.palOpenSig.Peek(), h.a.scopeSig.Peek().Bucket)
 	}
 
 	// The key that opened it closes it.
@@ -611,7 +611,7 @@ func TestCredentialStorageOnlyOpensTheDialogWhenAsked(t *testing.T) {
 		t.Helper()
 		h.tt.Frame()
 		h.tt.Frame()
-		if h.a.vu.create.open || h.a.vu.toKeychain.open || h.a.modalOpen() {
+		if h.a.vu.create.isOpen() || h.a.vu.toKeychain.isOpen() || h.a.modalOpen() {
 			t.Fatalf("a dialog opened by itself after %s", what)
 		}
 	}
@@ -641,7 +641,7 @@ func TestCredentialStorageOnlyOpensTheDialogWhenAsked(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		h.tt.Key(0, ui.KeyTab)
 		h.tt.Frame()
-		if h.a.vu.create.open || h.a.modalOpen() {
+		if h.a.vu.create.isOpen() || h.a.modalOpen() {
 			// Enter/Space activate a focused control; arrows must not.
 			t.Fatalf("Tab %d opened a dialog", i)
 		}
@@ -658,7 +658,7 @@ func TestCredentialStorageOnlyOpensTheDialogWhenAsked(t *testing.T) {
 	// plus idle frames does not reopen it.
 	h.showSetting("Credential storage")
 	h.mustClick("Encrypted vault")
-	if !h.a.vu.create.open {
+	if !h.a.vu.create.isOpen() {
 		t.Fatal("clicking Encrypted vault did not open the dialog")
 	}
 	h.tt.Key(0, ui.KeyEscape)
@@ -675,7 +675,7 @@ func TestCredentialStorageOnlyOpensTheDialogWhenAsked(t *testing.T) {
 	if h.tt.Focused("Encrypted vault") {
 		h.tt.Key(0, ui.KeyEnter)
 		h.settle()
-		if !h.a.vu.create.open {
+		if !h.a.vu.create.isOpen() {
 			t.Error("Enter on the focused Encrypted vault segment did not open the dialog")
 		}
 	}

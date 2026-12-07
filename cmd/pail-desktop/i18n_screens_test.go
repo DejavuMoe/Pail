@@ -175,13 +175,13 @@ func TestI18NShell(t *testing.T) {
 
 	// the empty search shows its own text
 	h.setLocale("en")
-	h.a.search = "zzzz"
+	h.a.setSearch("zzzz")
 	h.a.rebuildRows()
 	h.settle()
 	h.mustHave("No matches", "Nothing in this folder matches “zzzz”", "Clear filter", "0 items of 9")
 	h.setLocale("zh-Hans")
 	h.mustHave("没有匹配项", "此文件夹中没有与“zzzz”匹配的项", "清除筛选", "共 9 项")
-	h.a.search = ""
+	h.a.setSearch("")
 	h.a.rebuildRows()
 	h.settle()
 
@@ -189,7 +189,7 @@ func TestI18NShell(t *testing.T) {
 	h.setLocale("en")
 	h.a.openBucket(demoVersioned) // versioning is on here, so "Show deleted" is live
 	h.settle()
-	h.waitFor("versioning known", func() bool { _, ok := h.a.versioningOf(h.a.accountID, demoVersioned); return ok })
+	h.waitFor("versioning known", func() bool { _, ok := h.a.versioningOf(h.a.accountIDSig.Peek(), demoVersioned); return ok })
 	for label, tip := range map[string]string{
 		"Flat":         locales.FlatListTip(),
 		"Show deleted": locales.PathbarShowDeletedTip(),
@@ -238,19 +238,10 @@ func bucketSectionIndex(cfg core.BucketConfig) int {
 	return 0
 }
 
-func (h *harness) closeDlgFlag(open *bool, sig *ui.Signal[bool]) {
-	*open = false
-	if sig != nil {
-		sig.Set(false)
-	}
-	h.a.notifyDlg()
-}
-
 func (h *harness) bucketOpenSection(cfg core.BucketConfig) {
 	h.t.Helper()
 	idx := bucketSectionIndex(cfg)
 	h.a.mg.bs.pick(idx)
-	h.a.notifyDlg()
 	h.settle()
 	h.waitFor("section read", func() bool { _, s := h.a.mg.bs.cur(); return s.state == loadReady || s.state == loadFailed })
 	h.settle()
@@ -281,23 +272,20 @@ func TestI18NBucket(t *testing.T) {
 	h.expectTranslated("bucket settings, public access", plain...)
 	h.bucketOpenSection(core.ConfigEncryption)
 	h.a.mg.bs.sec(core.ConfigEncryption).Update(func(s *cfgState) { s.sse = "aws:kms" })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("bucket settings, encryption with KMS", plain...)
 	h.bucketOpenSection(core.ConfigPolicy)
 	h.expectTranslated("bucket settings, policy", plain...)
 	if _, s := h.a.mg.bs.cur(); s.server == "" {
 		h.a.mg.bs.sec(core.ConfigPolicy).Update(func(s *cfgState) { s.draft, s.configuring = h.a.mg.bs.template(core.ConfigPolicy), true })
-		h.a.notifyDlg()
 		h.settle()
 		h.expectTranslated("bucket settings, policy editor", plain...)
 	}
 	sec := secDangerIndex()
 	h.a.mg.bs.pick(sec)
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("bucket settings, empty or delete", plain...)
-	h.closeDlgFlag(&h.a.mg.bs.open, h.a.mg.bs.openSig)
+	h.a.mg.bs.setOpen(false)
 	h.settle()
 
 	h.a.openNewBucket()
@@ -305,27 +293,26 @@ func TestI18NBucket(t *testing.T) {
 	h.tt.Type("bad_name")
 	h.settle()
 	h.expectTranslated("new bucket dialog", plain...)
-	h.closeDlgFlag(&h.a.mg.nb.open, h.a.mg.nb.openSig)
+	h.a.mg.nb.setOpen(false)
 	h.settle()
 
 	h.a.openDeleteBucket(bkt)
 	h.settle()
 	h.expectTranslated("delete bucket dialog", plain...)
-	h.closeDlgFlag(&h.a.mg.db.open, h.a.mg.db.openSig)
+	h.a.mg.db.setOpen(false)
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
 	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
 	h.settle()
 	h.expectTranslated("empty bucket dialog", plain...)
-	h.closeDlgFlag(&h.a.mg.eb.open, h.a.mg.eb.openSig)
+	h.a.mg.eb.setOpen(false)
 	h.settle()
 
 	h.bucketOpenRewrite(false)
 	h.expectTranslated("storage class dialog", plain...)
 	h.a.objOps.rw.update(func(f *rewriteData) { f.class = customClass })
 	h.a.objOps.rw.update(func(f *rewriteData) { f.custom = "cold!" })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("storage class dialog, custom class", plain...)
 	h.a.closeRewrite()
@@ -334,11 +321,9 @@ func TestI18NBucket(t *testing.T) {
 	h.bucketOpenRewrite(true)
 	h.expectTranslated("encryption dialog", plain...)
 	h.a.objOps.rw.update(func(f *rewriteData) { f.mode = 2 })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("encryption dialog, KMS", plain...)
 	h.a.objOps.rw.update(func(f *rewriteData) { f.mode = encSSEC })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("encryption dialog, SSE-C", plain...)
 	h.a.closeRewrite()
@@ -348,7 +333,6 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 	h.expectTranslated("move contents dialog", plain...)
 	h.a.objOps.bc.update(func(f *bucketCopyData) { f.confirming = true })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("move contents confirmation", plain...)
 	h.a.closeBucketCopy()
@@ -362,7 +346,7 @@ func TestI18NBucket(t *testing.T) {
 	h.mustHave("存储桶设置", "版本控制", "公共访问", "对象所有权", "传输加速", "关闭")
 	h.bucketOpenSection(core.ConfigPublicAccessBlock)
 	h.mustHave("阻止公共 ACL", "忽略公共 ACL", "限制公共存储桶")
-	h.closeDlgFlag(&h.a.mg.bs.open, h.a.mg.bs.openSig)
+	h.a.mg.bs.setOpen(false)
 	h.settle()
 
 	h.a.openNewBucket()
@@ -370,20 +354,20 @@ func TestI18NBucket(t *testing.T) {
 	h.tt.Type("bad_name")
 	h.settle()
 	h.mustHave("新建存储桶", "名称", "区域", "对象锁定", "创建", "取消", "只能使用小写字母、数字、句点和连字符")
-	h.closeDlgFlag(&h.a.mg.nb.open, h.a.mg.nb.openSig)
+	h.a.mg.nb.setOpen(false)
 	h.settle()
 
 	h.a.openDeleteBucket(bkt)
 	h.settle()
 	h.mustHave("删除存储桶？", "输入存储桶名称以确认", "远端操作：修改的是存储服务，不是 Pail 的设置", "存储桶 "+bkt+" 会在存储服务上被删除")
-	h.closeDlgFlag(&h.a.mg.db.open, h.a.mg.db.openSig)
+	h.a.mg.db.setOpen(false)
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
 	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
 	h.settle()
 	h.mustHave("清空存储桶？", "个对象")
-	h.closeDlgFlag(&h.a.mg.eb.open, h.a.mg.eb.openSig)
+	h.a.mg.eb.setOpen(false)
 	h.settle()
 
 	h.bucketOpenRewrite(false)
@@ -412,13 +396,13 @@ func TestI18NBucket(t *testing.T) {
 	h.hoverHelp(bsSections[bucketSectionIndex(core.ConfigVersioning)].help())
 	h.bucketOpenSection(core.ConfigPublicAccessBlock)
 	h.hoverHelp(pabHelps()[0])
-	h.closeDlgFlag(&h.a.mg.bs.open, h.a.mg.bs.openSig)
+	h.a.mg.bs.setOpen(false)
 	h.settle()
 
 	h.a.openNewBucket()
 	h.settle()
 	h.hoverHelp("Creates the bucket with Object Lock on, which also turns versioning on. It can only be chosen here, when the bucket is created.")
-	h.closeDlgFlag(&h.a.mg.nb.open, h.a.mg.nb.openSig)
+	h.a.mg.nb.setOpen(false)
 	h.settle()
 
 	h.bucketOpenRewrite(false)
@@ -616,12 +600,11 @@ func TestI18NObjectsVersions(t *testing.T) {
 	h.pseudo("versions")
 	h.zh("版本", "最新", "恢复此版本")
 	ask := func() {
-		h.a.askDeleteVersions(h.a.scope, []core.ObjectRef{{Key: "notes.txt", VersionID: h.a.mg.vers.rows[1].VersionID}})
+		h.a.askDeleteVersions(h.a.scopeSig.Peek(), []core.ObjectRef{{Key: "notes.txt", VersionID: h.a.mg.vers.rows[1].VersionID}})
 	}
 	h.pseudoDialog("delete version confirmation", ask)
 	h.zhDialog(ask, "永久删除此版本？", "将永久删除此版本，无法撤销。", "删除版本")
 	h.a.mg.vers.setSel(map[string]bool{h.a.mg.vers.rows[0].VersionID: true, h.a.mg.vers.rows[1].VersionID: true})
-	h.a.notifyHead()
 	h.settle()
 	h.pseudo("versions selected")
 	h.zh("已选择 2 个版本", "永久删除所选版本")
@@ -644,12 +627,10 @@ func TestI18NObjectsSigned(t *testing.T) {
 	h.hoverHelp("GET lets anyone with the link download the object. PUT lets them upload a file to this key, replacing what is there; a PUT link cannot point to a version.")
 	h.mustClick("Custom")
 	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "8", 2 })
-	h.a.notifyDlg()
 	h.settle()
 	h.pseudo("signed too long")
 	h.zh("最长 7 天")
 	h.a.objOps.sg.update(func(f *signedData) { f.amount, f.unit = "36", 1 })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustClick("Generate")
 	h.waitFor("result", func() bool { return len(h.a.objOps.sg.data().res) == 1 })
@@ -737,7 +718,6 @@ func TestI18NSettings(t *testing.T) {
 		h.a.openAccountForm(false)
 		h.a.af.update(func(f *acctState) { f.advanced = true })
 		h.a.af.update(func(f *acctState) { f.tried = true }) // show every error line
-		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 	pseudo("account dialog (S3-compatible, advanced)", func() {
 		h.a.openAccountForm(false)
@@ -745,13 +725,11 @@ func TestI18NSettings(t *testing.T) {
 		h.a.af.update(func(f *acctState) { f.advanced = true })
 		h.a.af.update(func(f *acctState) { f.tried = true })
 		h.a.af.update(func(f *acctState) { f.cdnURL = "ftp://cdn" })
-		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 	pseudo("account dialog (profile)", func() {
 		h.a.openAccountForm(false)
 		h.a.af.update(func(f *acctState) { f.creds = "profile" })
 		h.a.af.update(func(f *acctState) { f.tried = true })
-		h.a.notifyDlg()
 	}, func() { h.a.setAfOpen(false) })
 
 	// ---- Settings view -----------------------------------------------------------------
@@ -759,40 +737,33 @@ func TestI18NSettings(t *testing.T) {
 	h.toVault()
 	pseudo("settings (vault)", func() { h.openToolView("settings") }, func() {})
 	h.a.sf.now().errs["upload"] = "x"
-	h.a.notifyTool()
 	h.lockNow()
 	pseudo("settings (vault locked)", func() { h.openToolView("settings") }, func() {})
 	h.a.askUnlock("t", nil)
 	h.settle()
 	pseudo("unlock dialog", func() {
 		h.a.vu.unlock.st().Update(func(f *pwForm) { f.err = "x" })
-		h.a.vu.unlock.open = true
-		h.a.notifyDlg()
+		h.a.vu.unlock.setOpen(true)
 	}, func() { h.a.closeUnlock() })
 
 	// ---- vault dialogs -----------------------------------------------------------------
 	pseudo("create vault dialog", func() {
 		h.a.vu.create.show(pwForm{tried: true, pw: "short", pw2: "other"})
-		h.a.notifyDlg()
-	}, func() { h.a.vu.create.close(); h.a.notifyDlg() })
+	}, func() { h.a.vu.create.close() })
 	pseudo("existing vault dialog", func() {
 		h.a.vu.create.show(pwForm{existing: true, tried: true})
-		h.a.notifyDlg()
-	}, func() { h.a.vu.create.close(); h.a.notifyDlg() })
+	}, func() { h.a.vu.create.close() })
 	pseudo("keychain dialog", func() {
 		h.a.vu.toKeychain.show(pwForm{needPW: true})
-		h.a.notifyDlg()
-	}, func() { h.a.vu.toKeychain.close(); h.a.notifyDlg() })
+	}, func() { h.a.vu.toKeychain.close() })
 	pseudo("change password dialog", func() {
 		h.a.vu.change.show(pwForm{tried: true})
-		h.a.notifyDlg()
-	}, func() { h.a.vu.change.close(); h.a.notifyDlg() })
+	}, func() { h.a.vu.change.close() })
 	pseudo("reset dialog", func() {
 		h.a.vu.reset.form.Set(resetForm{accounts: []string{"One"}, refs: []string{"ref1"}})
 		h.a.vu.reset.setOpen(true)
-		h.a.notifyDlg()
-	}, func() { h.a.vu.reset.close(); h.a.notifyDlg() })
-	pseudo("secrets dialog", func() { h.a.openSecrets() }, func() { h.closeDlgFlag(&h.a.tl.secrets.open, h.a.tl.secrets.openSig) })
+	}, func() { h.a.vu.reset.close() })
+	pseudo("secrets dialog", func() { h.a.openSecrets() }, func() { h.a.tl.secrets.setOpen(false) })
 
 	// ---- Chinese -----------------------------------------------------------------------
 	h.setLocale("zh-Hans")
@@ -801,7 +772,6 @@ func TestI18NSettings(t *testing.T) {
 	h.mustHave("添加账户", "服务商", "测试连接", "保存", "取消", "凭证", "高级")
 	h.a.af.update(func(f *acctState) { f.provider = 1 })
 	h.a.af.update(func(f *acctState) { f.advanced = true })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("端点", "路径样式访问", "角色 ARN", "外部 ID", "会话名称", "校验和模式", "跳过 TLS 验证")
 	h.a.setAfOpen(false)
@@ -809,22 +779,18 @@ func TestI18NSettings(t *testing.T) {
 	h.openToolView("settings")
 	h.mustHave("外观", "主题", "语言", "传输", "并发上传数", "文件已存在时", "默认下载文件夹", "写入诊断日志", "安全", "凭证存储", "自动锁定", "15 分钟")
 	h.a.vu.create.show(pwForm{tried: true})
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("创建主密码", "确认密码", "创建加密保险库", "至少使用 8 个字符", "再次输入密码")
 	h.a.vu.create.close()
-	h.a.notifyDlg()
 	h.a.askUnlock("t", nil)
 	h.settle()
 	h.mustHave("解锁加密保险库", "主密码", "解锁")
 	h.a.closeUnlock()
 	h.a.vu.reset.form.Set(resetForm{})
 	h.a.vu.reset.setOpen(true)
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("重置加密保险库？", "输入 RESET 以确认", "此操作无法撤销。云端的存储桶和对象不受影响。")
 	h.a.vu.reset.close()
-	h.a.notifyDlg()
 	h.setLocale("en")
 
 	// ---- help icons --------------------------------------------------------------------
@@ -979,11 +945,11 @@ func TestI18NTools(t *testing.T) {
 		h.setLocale("zh-Hans")
 		h.a.mpAskAbort()
 		h.settle()
-		if want := "中止 2 个上传？"; h.a.confirm.title != want {
-			t.Errorf("abort title = %q, want %q", h.a.confirm.title, want)
+		if want := "中止 2 个上传？"; h.a.confirm.Peek().title != want {
+			t.Errorf("abort title = %q, want %q", h.a.confirm.Peek().title, want)
 		}
-		if want := "将丢弃 2 个未完成的上传及已上传的分段，无法撤销。"; h.a.confirm.message != want {
-			t.Errorf("abort message = %q, want %q", h.a.confirm.message, want)
+		if want := "将丢弃 2 个未完成的上传及已上传的分段，无法撤销。"; h.a.confirm.Peek().message != want {
+			t.Errorf("abort message = %q, want %q", h.a.confirm.Peek().message, want)
 		}
 		h.mustHave("中止 2 个上传？", "存储桶", "前缀")
 		h.a.setConfirmOpen(false)
@@ -1066,11 +1032,11 @@ func TestI18NTools(t *testing.T) {
 		h.a.syncAskRun()
 		h.settle()
 		for i, w := range []KV{{"任务", "Site"}, {"本地", dir}, {"远程", "s3://acme-website/sync-it/"}, {"上传", "1 个文件"}, {"下载", "0 个文件"}, {"删除", "将在目标位置删除 1 个文件"}} {
-			if h.a.confirm.rows[i] != w {
-				t.Errorf("confirm row %d = %+v, want %+v", i, h.a.confirm.rows[i], w)
+			if h.a.confirm.Peek().rows[i] != w {
+				t.Errorf("confirm row %d = %+v, want %+v", i, h.a.confirm.Peek().rows[i], w)
 			}
 		}
-		if h.a.confirm.title != "运行同步？" || !h.a.confirm.danger {
+		if h.a.confirm.Peek().title != "运行同步？" || !h.a.confirm.Peek().danger {
 			t.Errorf("confirm = %+v", h.a.confirm)
 		}
 		h.mustHave("运行同步？", "将在目标位置删除 1 个文件")

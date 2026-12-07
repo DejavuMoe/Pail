@@ -96,12 +96,10 @@ type syncTool struct {
 	pvErr  string
 }
 
-// syncState is the tool's store, the boxes of its form and the preview, and the
-// state of the discard dialog, whose open flag the shell reads until the plain
-// flags go.
+// syncState is the tool's store, the boxes of its form and the preview, and
+// what the discard dialog (syncDiscOpenSig) runs once the draft is dropped.
 type syncState struct {
 	dsc struct {
-		open bool
 		then func()
 	}
 	discName *ui.Signal[string]
@@ -363,7 +361,7 @@ func (a *app) syncSelect(id string) {
 
 func (a *app) syncNew() {
 	s := &a.tl.sync
-	f := newSyncForm(a.accountID, a.scope.Bucket)
+	f := newSyncForm(a.accountIDSig.Peek(), a.scopeSig.Peek().Bucket)
 	s.st.Update(func(t *syncTool) {
 		t.selID, t.hasDraft, t.err, t.saving = "", true, "", false
 		t.form++
@@ -461,8 +459,8 @@ func (a *app) syncAskDelete() {
 		return
 	}
 	j := t.jobs[i]
-	a.confirm = confirmState{
-		open: true, title: locales.SyncDeleteTitle(),
+	a.askConfirm(confirmState{
+		title:   locales.SyncDeleteTitle(),
 		rows:    []KV{{locales.SyncRowJob(), j.Name}, {locales.SyncRowLocal(), j.LocalDir}, {locales.SyncRowRemote(), remoteText(j.Remote)}},
 		message: locales.SyncDeleteNote(),
 		action:  locales.SyncDeleteAction(), danger: true,
@@ -493,8 +491,7 @@ func (a *app) syncAskDelete() {
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // syncChoose lets the user pick the local folder. The pick is told which form
@@ -611,12 +608,11 @@ func (a *app) syncAskRun() {
 	if job.Direction == "download" {
 		msg = locales.SyncTrashNote(trashName())
 	}
-	a.confirm = confirmState{
-		open: true, title: locales.SyncRunTitle(), rows: rows, message: msg,
+	a.askConfirm(confirmState{
+		title: locales.SyncRunTitle(), rows: rows, message: msg,
 		action: locales.SyncRun(), danger: true, dangerRows: []string{rowDeletes},
 		run: func() { a.runSyncFrom(pv, st, p) },
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // runSync starts the plan pv.

@@ -186,8 +186,8 @@ func TestTabUnderlineTravels(t *testing.T) {
 	if err := h.tt.Click("Headers"); err != nil {
 		t.Fatal(err)
 	}
-	if h.a.inspTab != 1 {
-		t.Fatalf("the tab is %d in the frame after the click, want Headers", h.a.inspTab)
+	if h.a.inspTabSig.Peek() != 1 {
+		t.Fatalf("the tab is %d in the frame after the click, want Headers", h.a.inspTabSig.Peek())
 	}
 	start := underline()
 	if start < from-1 || start >= to-1 {
@@ -240,8 +240,8 @@ func TestSidebarFillTravels(t *testing.T) {
 	if err := h.tt.Click("acme-backups"); err != nil {
 		t.Fatal(err)
 	}
-	if h.a.scope.Bucket != "acme-backups" {
-		t.Fatalf("the bucket is %q in the frame after the click", h.a.scope.Bucket)
+	if h.a.scopeSig.Peek().Bucket != "acme-backups" {
+		t.Fatalf("the bucket is %q in the frame after the click", h.a.scopeSig.Peek().Bucket)
 	}
 	if !h.tt.FrameRequested() {
 		t.Error("the sidebar fill did not start travelling on click")

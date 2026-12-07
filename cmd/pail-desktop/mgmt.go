@@ -34,8 +34,8 @@ type mgmt struct {
 	acl       aclForm
 	vers      versionsForm
 	del       deletedMode
-	clip      clipData
-	ren       renameState
+	clip      *ui.Signal[clipData]   // the in-app clipboard (clipboard.go)
+	ren       *ui.Store[renameState] // the inline rename (rename.go)
 	nb        newBucketForm
 	db        deleteBucketForm
 	eb        emptyBucketForm
@@ -177,12 +177,8 @@ func (a *app) bulkSummary(t Task) bulkSummary {
 	return s
 }
 
-// mgFrame installs reactive watchers for task follow-ups, cached bucket
-// versioning, and the open flags of the dialogs of other tracks.
+// mgFrame keeps the cached versioning of the open bucket read.
 func (a *app) mgFrame() {
-	ui.Watch(a.tasksRev.Get, func(_, _ uint64) {
-		a.pollFollows()
-	})
 	type verTarget struct {
 		acct, bucket, tool string
 	}
@@ -197,53 +193,19 @@ func (a *app) mgFrame() {
 			a.ensureVersioning(t.acct, t.bucket)
 		}
 	})
-	// The bucket, vault, link and tool dialogs still keep their open flag in a
-	// plain field that dlgRev announces; this carries it to their signals until
-	// they are converted (Wave 3 deletes it with dlgSyncOpen).
-	ui.Watch(a.dlgRev.Get, func(_, _ uint64) {
-		a.syncOwnedDialogs()
-	})
-}
-
-func dlgIsOpen(open bool, sig *ui.Signal[bool]) bool {
-	return open || (sig != nil && sig.Peek())
-}
-
-func dlgSyncOpen(open bool, sig **ui.Signal[bool]) {
-	if *sig != nil {
-		(*sig).Set(open)
-	}
-}
-
-func (a *app) syncOwnedDialogs() {
-	dlgSyncOpen(a.mg.nb.open, &a.mg.nb.openSig)
-	dlgSyncOpen(a.mg.db.open, &a.mg.db.openSig)
-	dlgSyncOpen(a.mg.eb.open, &a.mg.eb.openSig)
-	dlgSyncOpen(a.mg.bs.open, &a.mg.bs.openSig)
-	dlgSyncOpen(a.links.share.open, &a.links.share.openSig)
-	dlgSyncOpen(a.links.paste.open, &a.links.paste.openSig)
-	dlgSyncOpen(a.tl.secrets.open, &a.tl.secrets.openSig)
-	dlgSyncOpen(a.vu.create.open, &a.vu.create.openSig)
-	dlgSyncOpen(a.vu.unlock.open, &a.vu.unlock.openSig)
-	dlgSyncOpen(a.vu.change.open, &a.vu.change.openSig)
-	dlgSyncOpen(a.vu.toKeychain.open, &a.vu.toKeychain.openSig)
-	dlgSyncOpen(a.vu.reset.open, &a.vu.reset.openSig)
 }
 
 // mgModalOpen reports whether one of the management dialogs holds the keyboard.
 func (a *app) mgModalOpen() bool {
 	m := &a.mg
-	return dlgIsOpen(m.nb.open, m.nb.openSig) ||
-		dlgIsOpen(m.db.open, m.db.openSig) ||
-		dlgIsOpen(m.eb.open, m.eb.openSig) ||
-		dlgIsOpen(m.bs.open, m.bs.openSig)
+	return m.nb.isOpen() || m.db.isOpen() || m.eb.isOpen() || m.bs.isOpen()
 }
 
 // mgTyping reports whether an inline text field of these features is editing,
 // so that the window's shortcut keys leave the keyboard to it.
 func (a *app) mgTyping() bool {
 	m := &a.mg
-	return m.props.edit.active() || m.tags.edit.active() || m.ren.key != ""
+	return m.props.edit.active() || m.tags.edit.active() || m.ren.Peek().key != ""
 }
 
 // ---- cached bucket versioning ----------------------------------------------------------

@@ -97,7 +97,7 @@ func normPrefix(s string) string {
 // every other bucket (copying into the same bucket's root can only collide).
 func (a *app) destChoices(src string) []choice {
 	var out []choice
-	for _, b := range a.buckets {
+	for _, b := range a.bucketsSig.Peek() {
 		if b.Name != src {
 			out = append(out, choice{b.Name, b.Name})
 		}
@@ -352,7 +352,7 @@ func (a *app) invalidateBucket(name string) {
 	if !a.cfAvailable() || name == "" {
 		return
 	}
-	if a.scope.Bucket != name {
+	if a.scopeSig.Peek().Bucket != name {
 		a.openBucket(name)
 	}
 	a.openInvalidation("/*")

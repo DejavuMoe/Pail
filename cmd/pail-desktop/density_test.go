@@ -88,12 +88,11 @@ func TestBucketRowsShowARegionOnlyWhenItDiffers(t *testing.T) {
 
 	// An account without a region: no row has one. The accounts are a snapshot,
 	// replaced rather than edited in place.
-	acs := slices.Clone(h.a.accounts)
+	acs := slices.Clone(h.a.accountsSig.Peek())
 	for i := range acs {
 		acs[i].Region = ""
 	}
-	h.a.accounts = acs
-	h.a.notifyNav()
+	h.a.setAccounts(acs)
 	h.tt.Frame()
 	h.mustNotHave("us-west-2", "eu-west-1", "ap-southeast-2")
 }
@@ -105,14 +104,14 @@ func TestToolsGroupFoldsAndKeepsTheOpenTool(t *testing.T) {
 	h := newHarness(t, "light")
 	rows := []string{"Sync jobs", "CloudFront", "Upload rules", "MIME types", "Multipart uploads"}
 	h.mustHave(append(rows, "TOOLS", "Settings")...)
-	if h.a.collapseTools || h.env.Svc.Settings().CollapseTools {
+	if h.a.collapseToolsSig.Peek() || h.env.Svc.Settings().CollapseTools {
 		t.Fatal("the group starts folded")
 	}
 	open := h.rectOf("Sync jobs")
 	h.snap("sidebar-tools-open-light")
 
 	h.mustClick("TOOLS")
-	if !h.a.collapseTools {
+	if !h.a.collapseToolsSig.Peek() {
 		t.Fatal("the header did not fold the group")
 	}
 	h.mustHave("TOOLS", "Settings")
@@ -131,15 +130,15 @@ func TestToolsGroupFoldsAndKeepsTheOpenTool(t *testing.T) {
 	h.openToolView("rules")
 	h.mustHave("Upload rules")
 	h.mustNotHave("Sync jobs", "CloudFront", "MIME types", "Multipart uploads")
-	if h.a.navSel != "t:rules" {
-		t.Errorf("navSel = %q, want the open tool's row selected", h.a.navSel)
+	if h.a.navSelSig.Peek() != "t:rules" {
+		t.Errorf("navSel = %q, want the open tool's row selected", h.a.navSelSig.Peek())
 	}
 	h.snap("sidebar-tools-folded-open-light")
 
 	// The keyboard: the header is a button, Enter and Space toggle it.
 	h.mustClick("TOOLS")
 	h.settle()
-	if h.a.collapseTools {
+	if h.a.collapseToolsSig.Peek() {
 		t.Fatal("the second click did not unfold")
 	}
 	h.mustHave(rows...)
@@ -148,12 +147,12 @@ func TestToolsGroupFoldsAndKeepsTheOpenTool(t *testing.T) {
 	}
 	h.tt.Key(0, ui.KeyEnter)
 	h.settle()
-	if !h.a.collapseTools {
+	if !h.a.collapseToolsSig.Peek() {
 		t.Error("Enter did not fold the group")
 	}
 	h.tt.Key(0, ui.KeySpace)
 	h.settle()
-	if h.a.collapseTools {
+	if h.a.collapseToolsSig.Peek() {
 		t.Error("Space did not unfold the group")
 	}
 	h.waitFor("unfolding saved", func() bool { return !h.env.Svc.Settings().CollapseTools })
@@ -168,7 +167,7 @@ func TestCollapseToolsComesBackFromSettingsAndOldFilesUnfold(t *testing.T) {
 	}
 	a := newApp(h.env.Svc, options{theme: "light", width: testW, height: testH, demo: true, still: true})
 	t.Cleanup(a.close)
-	if !a.collapseTools {
+	if !a.collapseToolsSig.Peek() {
 		t.Error("a new window ignores the saved fold")
 	}
 	st.CollapseTools = false
@@ -184,7 +183,7 @@ func TestCollapseToolsComesBackFromSettingsAndOldFilesUnfold(t *testing.T) {
 	}
 	b := newApp(h.env.Svc, options{theme: "light", width: testW, height: testH, demo: true, still: true})
 	t.Cleanup(b.close)
-	if b.collapseTools {
+	if b.collapseToolsSig.Peek() {
 		t.Error("a settings file without the field starts folded")
 	}
 }
@@ -207,7 +206,7 @@ func (h *harness) clickTransferCounts() {
 
 func TestTransfersStripIsHiddenWithoutTasksAndTheCountsOpenThePanel(t *testing.T) {
 	h := newHarness(t, "light")
-	if len(h.a.tasks) != 0 || h.a.transfersOpen {
+	if len(h.a.tasks) != 0 || h.a.transfersOpenSig.Peek() {
 		t.Fatal("not a fresh window")
 	}
 	h.mustNotHave("Transfers", "0 active")
@@ -218,14 +217,14 @@ func TestTransfersStripIsHiddenWithoutTasksAndTheCountsOpenThePanel(t *testing.T
 
 	// The counts are a button that opens the panel with its empty state.
 	h.clickTransferCounts()
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Fatal("the status bar's counts did not open the panel")
 	}
 	h.mustHave("Transfers", "Active 0", "Completed 0", "Failed 0")
 	h.snap("transfers-opened-empty-light")
 	// And close it, which leaves no strip behind.
 	h.clickTransferCounts()
-	if h.a.transfersOpen {
+	if h.a.transfersOpenSig.Peek() {
 		t.Fatal("the counts did not close the panel")
 	}
 	h.mustNotHave("Transfers", "0 active")
@@ -234,7 +233,7 @@ func TestTransfersStripIsHiddenWithoutTasksAndTheCountsOpenThePanel(t *testing.T
 	time.Sleep(150 * time.Millisecond) // past the double-delivery guard of commands
 	h.runCmd("transfers")
 	h.settle()
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Error("the transfers command did not open the panel")
 	}
 	h.mustHave("Active 0")
@@ -276,7 +275,7 @@ func TestTransfersPanelComesWithTheFirstTaskAtOnce(t *testing.T) {
 	if end := tableBottom(); first != end || end >= rest {
 		t.Errorf("the table's bottom goes %.1f, %.1f, then %.1f: the panel did not come at once", rest, first, end)
 	}
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Error("the first task did not open the panel")
 	}
 }
@@ -301,8 +300,7 @@ func TestDensitySnapshots(t *testing.T) {
 		h.settle()
 		h.snapAudit(sz, "density-3-multi-selection")
 		h.a.clearSelection()
-		h.a.mg.clip = clipData{}
-		h.a.notifyListing() // as the clipboard announces a change
+		h.a.mg.clip.Set(clipData{})
 		h.a.setTasks([]Task{
 			{ID: "t1", Kind: core.KindUpload, Title: "Upload report.pdf", Detail: "-> s3://acme-assets/", Status: core.StatusRunning, BytesTotal: 200 << 20, BytesDone: 80 << 20, Speed: 20 << 20, Created: time.Now(), Started: time.Now()},
 			{ID: "t2", Kind: core.KindDownload, Title: "Download backup.tar.gz", Status: core.StatusSucceeded, BytesTotal: 4 << 10, BytesDone: 4 << 10, Created: time.Now(), Finished: time.Now()},
@@ -447,8 +445,7 @@ func TestToolbarShowsSelectionButtonsOnlyWithASelection(t *testing.T) {
 		t.Errorf("Paste is %.1f after Refresh: no separator", p.X-(refresh.X+refresh.W))
 	}
 	h.snap("toolbar-paste-only-light")
-	h.a.mg.clip = clipData{}
-	h.a.notifyListing() // as the clipboard announces a change
+	h.a.mg.clip.Set(clipData{})
 	h.settle()
 	if hasToolbarButton(h, "paste") {
 		t.Error("Paste stays after the clipboard emptied")

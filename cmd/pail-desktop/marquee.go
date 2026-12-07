@@ -89,10 +89,10 @@ func (a *app) rowAnchor() (i int, top float32, ok bool) {
 	if i >= 0 {
 		return i, top, true
 	}
-	if a.rowsTable != nil && a.rowsTable.Valid() && len(a.rows) > 0 {
+	if a.rowsTable != nil && a.rowsTable.Valid() && len(a.rowsSig.Peek()) > 0 {
 		first, _ := a.rowsTable.Rows.Visible()
 		rb := a.rowsTable.Rows.Bounds()
-		if rb.H > 0 && first >= 0 && first < len(a.rows) {
+		if rb.H > 0 && first >= 0 && first < len(a.rowsSig.Peek()) {
 			return first, rb.Y, true
 		}
 	}
@@ -137,7 +137,7 @@ func (a *app) dragSelCheckPointer(key string, ev ui.PointerEvent) {
 // dragSelBlankPress starts a marquee drag selection for a primary press in the
 // blank space below the last row.
 func (a *app) dragSelBlankPress(ev ui.PointerEvent) {
-	if ev.Button != 0 || a.mg.ren.key != "" || len(a.rows) == 0 || a.rowsTable == nil {
+	if ev.Button != 0 || a.mg.ren.Peek().key != "" || len(a.rowsSig.Peek()) == 0 || a.rowsTable == nil {
 		return
 	}
 	if a.drag.syncBounds != nil {
@@ -151,7 +151,7 @@ func (a *app) dragSelBlankPress(ev ui.PointerEvent) {
 	if !ok {
 		return
 	}
-	if int(math.Floor(pos)) < len(a.rows) {
+	if int(math.Floor(pos)) < len(a.rowsSig.Peek()) {
 		return
 	}
 	a.stopDragScroll()
@@ -175,7 +175,7 @@ func (a *app) dragSelBlankPress(ev ui.PointerEvent) {
 // dragSelCheckPress starts a checkbox-column drag-add for a primary press on a
 // row's checkbox cell.
 func (a *app) dragSelCheckPress(key string, ev ui.PointerEvent) {
-	if ev.Button != 0 || a.mg.ren.key != "" || len(a.rows) == 0 || a.rowsTable == nil {
+	if ev.Button != 0 || a.mg.ren.Peek().key != "" || len(a.rowsSig.Peek()) == 0 || a.rowsTable == nil {
 		return
 	}
 	row, ok := a.byKey[key]
@@ -300,13 +300,13 @@ func (a *app) dragSelApply() {
 	}
 	lo, hi := min(d.from, cur), max(d.from, cur)
 	first := max(0, int(math.Floor(lo)))
-	last := min(len(a.rows)-1, int(math.Ceil(hi))-1)
+	last := min(len(a.rowsSig.Peek())-1, int(math.Ceil(hi))-1)
 	next := make([]string, 0, len(d.base)+max(0, last-first+1))
 	if d.add {
 		next = append(next, d.base...)
 	}
 	for i := first; i <= last; i++ {
-		next = append(next, a.rows[i].Key)
+		next = append(next, a.rowsSig.Peek()[i].Key)
 	}
 	a.selSet.Replace(next...)
 	if first <= last {

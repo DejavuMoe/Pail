@@ -17,11 +17,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// acctForm is the add/edit account dialog. open is the flag that A's
-// setAfOpen and the shell keep in step with the dialog's signal; the form
-// itself is the store, one acctState per opening.
+// acctForm is the add/edit account dialog: afOpenSig says whether it shows,
+// and the form itself is the store, one acctState per opening.
 type acctForm struct {
-	open bool
 	form *ui.Store[acctState]
 }
 
@@ -437,7 +435,7 @@ func (a *app) testAccount() {
 // the provider) is ignored.
 func (a *app) acctTested(ans *testAnswer) {
 	st := a.af.st()
-	if ans == nil || !a.af.open {
+	if ans == nil || !a.afOpenSig.Peek() {
 		return
 	}
 	if cur := st.Peek(); cur.req != ans.req || cur.test != testRunning {
@@ -447,7 +445,7 @@ func (a *app) acctTested(ans *testAnswer) {
 		buckets, id := st.Peek().buckets, st.Peek().id
 		// The retry belongs to this form: a form opened since is not tested.
 		msg := a.noteErr(ans.err, "acct-test", func() {
-			if a.af.open && st.Peek().id == id {
+			if a.afOpenSig.Peek() && st.Peek().id == id {
 				a.testAccount()
 			}
 		})
@@ -483,7 +481,7 @@ func (a *app) saveAccount() {
 	a.bg(func() func() {
 		saved, err := a.svc.SaveAccount(ac, sec)
 		return func() {
-			current := a.af.open && st.Peek().id == id
+			current := a.afOpenSig.Peek() && st.Peek().id == id
 			if current {
 				st.Update(func(s *acctState) { s.saving = false })
 			}
@@ -495,7 +493,7 @@ func (a *app) saveAccount() {
 				// The retry belongs to the form that was saved: a form opened since is
 				// not submitted by an unlock.
 				msg := a.noteErr(err, "acct-save", func() {
-					if a.af.open && st.Peek().id == id {
+					if a.afOpenSig.Peek() && st.Peek().id == id {
 						a.saveAccount()
 					}
 				})
@@ -506,8 +504,7 @@ func (a *app) saveAccount() {
 			if current {
 				a.setAfOpen(false)
 			}
-			a.accounts = a.svc.Accounts()
-			a.notifyNav()
+			a.setAccounts(a.svc.Accounts())
 			if err != nil { // saved, but cleaning up the old secret failed
 				a.toast(humanError(err))
 			} else if editing == "" {
@@ -518,14 +515,11 @@ func (a *app) saveAccount() {
 			if !current {
 				return
 			}
-			if editing == "" || editing != a.accountID {
+			if editing == "" || editing != a.accountIDSig.Peek() {
 				a.selectAccount(saved.ID)
 				return
 			}
-			// The current account changed: its client was rebuilt, reload.
-			cur := a.accountID
-			a.accountID = ""
-			a.selectAccount(cur)
+			a.reloadAccount() // the current account changed: its client was rebuilt
 		}
 	})
 }
@@ -543,8 +537,8 @@ func (a *app) askRemoveAccount() {
 	if ac.Endpoint != "" {
 		where = ac.Endpoint
 	}
-	a.confirm = confirmState{
-		open: true, title: locales.AcctRemoveTitle(), danger: true, action: locales.CommonRemove(),
+	a.askConfirm(confirmState{
+		title: locales.AcctRemoveTitle(), danger: true, action: locales.CommonRemove(),
 		rows:    []KV{{locales.CommonAccount(), ac.Name}, {locales.AcctWhere(), where}},
 		message: locales.AcctRemoveMessage(),
 		run: func() {
@@ -560,8 +554,7 @@ func (a *app) askRemoveAccount() {
 				}
 			})
 		},
-	}
-	a.setConfirmOpen(true)
+	})
 }
 
 // ---- view -----------------------------------------------------------------------------------

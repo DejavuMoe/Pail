@@ -157,7 +157,7 @@ func (a *app) openRewriteSelection(enc bool) {
 	if len(keys) == 0 || !a.browsing() {
 		return
 	}
-	a.openRewrite(enc, rewriteScope{loc: a.scope, keys: keys})
+	a.openRewrite(enc, rewriteScope{loc: a.scopeSig.Peek(), keys: keys})
 }
 
 func (a *app) closeRewrite() { a.objOps.rw.close() }

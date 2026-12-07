@@ -52,14 +52,9 @@ func (a *app) view() {
 	a.syncTheme()
 	c.Post(a.uiTurn)
 
-	// Sync multi-column sort changes from the table into listing state.
+	// The table's headers write sortBySig: the rows follow it.
 	sortInit := false
-	ui.WatchFunc(a.sortBySig.Get, func(by, _ []ui.SortOrder) {
-		if len(by) == 0 {
-			by = []ui.SortOrder{{Column: "name"}}
-		}
-		a.sortBy = slices.Clone(by)
-		a.sort = by[0]
+	ui.WatchFunc(a.sortBySig.Get, func(_, _ []ui.SortOrder) {
 		if !sortInit {
 			sortInit = true
 			return
@@ -116,41 +111,27 @@ func (a *app) view() {
 
 	// The panel opens as tasks come and collapses as the last goes (autoTransfers).
 	taskCount := a.taskList.Select(func(ts *[]Task) int { return len(*ts) })
-	ui.Watch(taskCount.Get, func(_, _ int) {
-		a.autoTransfers()
-		a.transfersOpenSig.Set(a.transfersOpen)
-		a.listShowsProgress.Store(a.transfersOpen && a.transTabSig.Peek() == 0)
-	})
+	ui.Watch(taskCount.Get, func(_, _ int) { a.autoTransfers() })
 
-	// The transfer tabs write transTabSig: the event callback learns from it
-	// whether the list shows byte progress.
-	ui.Watch(a.transTabSig.Get, func(tab, _ int) {
-		a.listShowsProgress.Store(a.transfersOpen && tab == 0)
-	})
-	// The twins other files read of what a control writes itself (the
-	// inspector's tabs, the sidebar's divider), until Wave 3.
-	ui.Watch(a.inspTabSig.Get, func(tab, _ int) { a.inspTab = tab })
-	ui.Watch(a.sidebarWSig.Get, func(w, _ float32) { a.sidebarW = w })
+	// The panel and its tabs write their signals: the event callback learns
+	// from them whether the list shows byte progress.
+	ui.Watch(func() bool {
+		return a.transfersOpenSig.Get() && a.transTabSig.Get() == 0
+	}, func(on, _ bool) { a.listShowsProgress.Store(on) })
 	ui.Watch(a.themeSig.Get, func(_, _ string) { a.syncTheme() })
 
-	// Mirror ui.DialogBase Escape / backdrop closes back into dialog state.
+	// Escape or a click on the backdrop closes a dialog by writing its signal:
+	// these two also drop the answer still on its way.
 	ui.Watch(a.delOpenSig.Get, func(on, prev bool) {
-		if !on && prev && a.del.open {
+		if !on && prev {
 			a.closeDelete()
 		}
 	})
 	ui.Watch(a.newFolderSig.Get, func(on, prev bool) {
-		if !on && prev && a.newFolder {
+		if !on && prev {
 			a.closeNewFolder()
 		}
 	})
-	// A dialog closed by Escape or its backdrop writes its signal; the twins
-	// of the dialogs other files own, and confirm.open that their tests read,
-	// follow it until Wave 3.
-	ui.Watch(a.aliasOpenSig.Get, func(on, _ bool) { a.alias.open = on })
-	ui.Watch(a.afOpenSig.Get, func(on, _ bool) { a.af.open = on })
-	ui.Watch(a.confirmOpenSig.Get, func(on, _ bool) { a.confirm.open = on })
-	ui.Watch(a.syncDiscOpenSig.Get, func(on, _ bool) { a.tl.sync.dsc.open = on })
 
 	// Register global in-window keyboard shortcuts once for the window's life.
 	a.bindShortcuts()

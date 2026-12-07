@@ -49,7 +49,7 @@ func TestAccountDialogAWSProfilePickerAndRegion(t *testing.T) {
 	// when no explicit region was saved.
 	h.a.af.update(func(f *acctState) { f.name = "Work AWS" })
 	h.mustClick("Save")
-	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
+	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.afOpenSig.Peek() })
 	got := h.env.Svc.Accounts()[1]
 	if got.Provider != core.ProviderAWS || got.Credentials != core.CredProfile || got.Profile != "work" || got.Region != "" {
 		t.Fatalf("saved account = %+v", got)
@@ -79,7 +79,7 @@ func TestAccountDialogAWSProfileCustomAndEdit(t *testing.T) {
 	h.a.af.update(func(f *acctState) { f.name = "Custom AWS" })
 	h.a.af.update(func(f *acctState) { f.profile = "custom-prof" })
 	h.mustClick("Save")
-	h.waitFor("saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
+	h.waitFor("saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.afOpenSig.Peek() })
 
 	// Editing an account whose profile is not in the discovered list selects
 	// Other… and keeps the saved profile name.

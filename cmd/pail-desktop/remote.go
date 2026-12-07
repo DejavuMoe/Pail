@@ -31,7 +31,7 @@ func serviceLabel(ac core.Account, region string) string {
 // bucketRegion is the region of one of the account's buckets as listed, else
 // the account's own.
 func (a *app) bucketRegion(bucket string) string {
-	for _, b := range a.buckets {
+	for _, b := range a.bucketsSig.Peek() {
 		if b.Name == bucket && b.Region != "" {
 			return b.Region
 		}

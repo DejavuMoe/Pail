@@ -54,7 +54,7 @@ func TestPickerResultUsesOriginalTarget(t *testing.T) {
 			}
 			h.a.openPrefix("assets/")
 			h.settle()
-			from := h.a.scope
+			from := h.a.scopeSig.Peek()
 			h.a.startUpload(tc.dir)
 			if dir := <-opened; dir != tc.dir {
 				t.Fatalf("picker opened for dir=%v, want %v", dir, tc.dir)
@@ -179,7 +179,7 @@ func TestPaginationRejectsStalledCursor(t *testing.T) {
 			env := &demoEnv{Svc: svc, Dir: dir, Account: acct}
 			t.Cleanup(env.Close)
 			h := attach(t, env, "light")
-			if h.a.scope.Bucket != "b" {
+			if h.a.scopeSig.Peek().Bucket != "b" {
 				h.a.openBucket("b")
 				h.settle()
 			}
@@ -189,25 +189,25 @@ func TestPaginationRejectsStalledCursor(t *testing.T) {
 				}
 			}
 			var got []string
-			for _, e := range h.a.rows {
+			for _, e := range h.a.rowsSig.Peek() {
 				got = append(got, e.Key)
 			}
 			if strings.Join(got, ",") != strings.Join(tc.keys, ",") {
 				t.Errorf("rows %v, want %v (each page once)", got, tc.keys)
 			}
-			if h.a.loading {
+			if h.a.loadingSig.Peek() {
 				t.Error("the listing still says it is loading")
 			}
 			if tc.stall {
-				if h.a.listErr == "" {
+				if h.a.listErrSig.Peek() == "" {
 					t.Fatal("a repeated page token ended the listing without an error")
 				}
 				h.mustHave("Could not list b")
 				if len(h.a.ops) == 0 || h.a.ops[len(h.a.ops)-1].state != opFailed {
 					t.Errorf("the partial listing was recorded as %+v, want a failure", h.a.ops)
 				}
-			} else if h.a.listErr != "" {
-				t.Fatalf("a listing that ended was reported failed: %s", h.a.listErr)
+			} else if h.a.listErrSig.Peek() != "" {
+				t.Fatalf("a listing that ended was reported failed: %s", h.a.listErrSig.Peek())
 			}
 		})
 	}
@@ -229,7 +229,7 @@ func uploadOps(a *app) int {
 func TestApplyInboxSettlesTerminalThenRemoved(t *testing.T) {
 	h := newHarness(t, "light")
 	a := h.a
-	loc := a.scope
+	loc := a.scopeSig.Peek()
 	queued := Task{ID: "fast-1", Kind: core.KindUpload, Status: core.StatusQueued, Items: 1}
 	a.onEvent(core.Event{Task: queued})
 	a.drain()
@@ -343,11 +343,11 @@ func TestQuitDrainsAcceptedSettingsAndLanguage(t *testing.T) {
 
 // ---- #16: close stops the timers; drained queues keep nothing ---------------------------------
 
-// bareApp is an app without a service subscription or a window, for the
+// timerApp is an app without a service subscription or a window, for the
 // tests of its timers and queues.
-func bareApp(t *testing.T) (*app, *atomic.Int32) {
+func timerApp(t *testing.T) (*app, *atomic.Int32) {
 	t.Helper()
-	a := &app{appSelection: appSelection{selSet: ui.NewSet[string]()}}
+	a := bareApp()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.unsub = func() {}
 	a.mem = newMemPolicy()
@@ -358,13 +358,14 @@ func bareApp(t *testing.T) (*app, *atomic.Int32) {
 }
 
 func TestCloseStopsPendingTimers(t *testing.T) {
-	a, posts := bareApp(t)
+	a, posts := timerApp(t)
 	// The progress that waits for its slot sets the inbox timer.
 	a.inbox.lastApply = time.Now()
 	a.onEvent(core.Event{Task: Task{ID: "p", Kind: core.KindUpload, Status: core.StatusRunning}})
 	// Pages that arrive while a listing loads set the rebuild timer.
 	a.rebuildRows()
-	a.loading, a.rowsDirty = true, true
+	a.setLoading(true)
+	a.rowsDirty = true
 	if a.rowsDue() {
 		t.Fatal("a page right after a rebuild rebuilt at once")
 	}
@@ -390,7 +391,7 @@ func TestCloseStopsPendingTimers(t *testing.T) {
 }
 
 func TestFolderSizeQueueReleasesDrainedEntries(t *testing.T) {
-	a, _ := bareApp(t)
+	a, _ := timerApp(t)
 	defer a.close()
 	a.sizes = ui.NewStore(folderSizes{})
 	ids := []string{"k1", "k2", "k3", "k4", "k5"}

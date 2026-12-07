@@ -129,7 +129,7 @@ func (a *app) watchTarget(o *openFlag, target func() bucketTarget) {
 		a.accountsSig.Get()
 		return a.account().ID + "|" + a.account().Endpoint
 	}, func(string, string) {
-		if o.open && !a.live(target()) {
+		if o.isOpen() && !a.live(target()) {
 			o.setOpen(false)
 		}
 	})
@@ -171,11 +171,11 @@ func (a *app) openNewBucket() {
 	}
 	// The account's own region, else (AWS profile or default chain) the one
 	// its client resolved from the profile or environment.
-	region := a.svc.AccountRegion(a.accountID)
+	region := a.svc.AccountRegion(a.accountIDSig.Peek())
 	if region == "" {
 		region = "us-east-1"
 	}
-	a.mg.nb.st().Set(newBucketState{id: nextFormID(), acct: a.accountID, endpoint: a.account().Endpoint, region: region})
+	a.mg.nb.st().Set(newBucketState{id: nextFormID(), acct: a.accountIDSig.Peek(), endpoint: a.account().Endpoint, region: region})
 	a.mg.nb.setOpen(true)
 }
 
@@ -202,7 +202,7 @@ func (a *app) createBucket() {
 			bs, berr = a.svc.Buckets(ctx, acct)
 		}
 		return func() {
-			current := a.mg.nb.open && st.Peek().id == id && acct == a.accountID
+			current := a.mg.nb.isOpen() && st.Peek().id == id && acct == a.accountIDSig.Peek()
 			if st.Peek().id == id {
 				st.Update(func(f *newBucketState) { f.busy = false })
 			}
@@ -219,12 +219,11 @@ func (a *app) createBucket() {
 				a.mg.nb.setOpen(false)
 			}
 			a.toast(locales.BucketDialogsCreated(name))
-			if acct != a.accountID {
+			if acct != a.accountIDSig.Peek() {
 				return
 			}
 			if berr == nil {
-				a.buckets = bs
-				a.notifyNav()
+				a.setBuckets(bs)
 			} else {
 				a.loadBuckets(false)
 			}
@@ -246,7 +245,6 @@ func (a *app) newBucketDialog() {
 	d := &a.mg.nb
 	st := d.st()
 	openSig := d.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { d.open = on })
 	invalid := st.Select(func(f *newBucketState) bool { return bucketNameError(strings.TrimSpace(f.name)) != "" || f.busy })
 	errMsg := st.Select(func(f *newBucketState) string { return f.err })
 	dialogW(openSig, func() string {
@@ -375,14 +373,11 @@ func (a *app) deleteBucket() {
 			}
 			a.invalidateVersioning(t.acct, t.bucket)
 			a.toast(locales.BucketDialogsDeleted(t.bucket))
-			if t.acct != a.accountID {
+			if t.acct != a.accountIDSig.Peek() {
 				return
 			}
-			if a.scope.Bucket == t.bucket {
-				a.scope = Scope{AccountID: t.acct}
-				a.navSel, a.tool = "", ""
-				a.notifyNav()
-				a.clearListing()
+			if a.scopeSig.Peek().Bucket == t.bucket {
+				a.leaveBucket()
 			}
 			a.loadBuckets(true)
 		}
@@ -393,7 +388,6 @@ func (a *app) deleteBucketDialog() {
 	d := &a.mg.db
 	st := d.st()
 	openSig := d.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { d.open = on })
 	a.watchTarget(&d.openFlag, func() bucketTarget { return st.Peek().target })
 	mismatch := st.Select(func(f *deleteBucketState) bool { return f.typed != f.target.bucket || f.busy })
 	errMsg := st.Select(func(f *deleteBucketState) string { return f.err })
@@ -474,7 +468,7 @@ type emptyRead struct {
 func (a *app) openEmptyBucket(name string) {
 	a.mg.eb.st().Set(emptyBucketState{id: nextFormID(), target: a.targetOf(name), state: delCounting})
 	a.mg.eb.setOpen(true)
-	a.ensureVersioning(a.accountID, name) // the toolbar and the other dialogs share this answer
+	a.ensureVersioning(a.accountIDSig.Peek(), name) // the toolbar and the other dialogs share this answer
 }
 
 func (f emptyBucketState) summary() string {
@@ -539,7 +533,7 @@ func (a *app) emptyBucket() {
 				default:
 					a.toast(locales.BucketDialogsEmptied(t.bucket))
 				}
-				if t.acct == a.accountID && a.scope.Bucket == t.bucket {
+				if t.acct == a.accountIDSig.Peek() && a.scopeSig.Peek().Bucket == t.bucket {
 					a.reload()
 				}
 			})
@@ -573,7 +567,6 @@ func (a *app) emptyBucketDialog() {
 	d := &a.mg.eb
 	st := d.st()
 	openSig := d.sig()
-	ui.Watch(openSig.Get, func(on, _ bool) { d.open = on })
 	a.watchTarget(&d.openFlag, func() bucketTarget { return st.Peek().target })
 	view := st.SelectFunc(func(f *emptyBucketState) emptyBucketState {
 		return emptyBucketState{state: f.state, est: f.est}

@@ -169,11 +169,8 @@ func (v *vaultUI) st() *ui.Store[vaultState] {
 }
 
 func (v *vaultUI) modal() bool {
-	return dlgIsOpen(v.create.open, v.create.openSig) ||
-		dlgIsOpen(v.unlock.open, v.unlock.openSig) ||
-		dlgIsOpen(v.change.open, v.change.openSig) ||
-		dlgIsOpen(v.toKeychain.open, v.toKeychain.openSig) ||
-		dlgIsOpen(v.reset.open, v.reset.openSig)
+	return v.create.isOpen() || v.unlock.isOpen() || v.change.isOpen() ||
+		v.toKeychain.isOpen() || v.reset.isOpen()
 }
 
 // ---- state --------------------------------------------------------------------------------
@@ -294,7 +291,7 @@ func (a *app) vaultAtStart() {
 		if !a.vaultLocked() {
 			return
 		}
-		for _, ac := range a.accounts {
+		for _, ac := range a.accountsSig.Peek() {
 			if ac.Credentials == core.CredStatic && !ac.SecretMissing {
 				a.askUnlockNow("start", nil)
 				return
@@ -374,7 +371,7 @@ func (a *app) askUnlockNow(key string, retry func()) {
 		}
 		u.retries[key] = retry
 	}
-	if !u.unlock.open {
+	if !u.unlock.isOpen() {
 		u.unlock.show(pwForm{})
 	}
 }
@@ -612,7 +609,7 @@ func (a *app) openReset() {
 	u.init()
 	a.refreshVault(nil)
 	var r resetForm
-	for _, ac := range a.accounts {
+	for _, ac := range a.accountsSig.Peek() {
 		if ac.Credentials == core.CredStatic && !ac.SecretMissing {
 			r.accounts = append(r.accounts, ac.Name)
 		}
@@ -644,8 +641,7 @@ func (a *app) submitReset() {
 			a.vu.lastReset = &res
 			a.vu.st().Update(func(vs *vaultState) { vs.lastReset = &res })
 			a.vaultChanged(nil)
-			a.accounts = a.svc.Accounts()
-			a.notifyNav()
+			a.setAccounts(a.svc.Accounts())
 			a.toast(locales.VaultResetDone())
 			if a.account().SecretMissing {
 				a.loadBuckets(true)
@@ -899,7 +895,6 @@ func pwOpenWatch(d *pwDialog, onClose func()) *ui.Signal[bool] {
 				d.setOpen(true) // the move cannot be interrupted
 				return
 			}
-			d.open = false
 			if onClose != nil {
 				onClose()
 			} else {
@@ -907,7 +902,6 @@ func pwOpenWatch(d *pwDialog, onClose func()) *ui.Signal[bool] {
 			}
 			return
 		}
-		d.open = on
 	})
 	return openSig
 }
@@ -1100,11 +1094,9 @@ func (a *app) resetDialog() {
 				r.setOpen(true)
 				return
 			}
-			r.open = false
 			st.Set(resetForm{})
 			return
 		}
-		r.open = on
 	})
 	dialog(openSig, func() string {
 		return locales.VaultResetTitle()

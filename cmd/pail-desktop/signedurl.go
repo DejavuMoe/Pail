@@ -117,7 +117,7 @@ func (a *app) openSigned(keys []string, version string) {
 			version = id
 		}
 	}
-	a.objOps.sg.show(signedData{loc: a.scope, keys: keys, expiry: 1, unit: 1, version: version})
+	a.objOps.sg.show(signedData{loc: a.scopeSig.Peek(), keys: keys, expiry: 1, unit: 1, version: version})
 }
 
 // generateSigned signs every key with the chosen options.

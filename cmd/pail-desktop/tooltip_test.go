@@ -111,9 +111,9 @@ func (h *harness) hoverHelp(help string) {
 func TestDisabledToggleShowsWhyItIsOff(t *testing.T) {
 	h := newHarness(t, "light")
 	h.settle()
-	st, ok := h.a.versioningOf(h.a.accountID, h.a.scope.Bucket)
+	st, ok := h.a.versioningOf(h.a.accountIDSig.Peek(), h.a.scopeSig.Peek().Bucket)
 	if !ok || st == "Enabled" || st == "Suspended" {
-		t.Fatalf("bucket %q: versioning %q (known %v), want a known unversioned bucket", h.a.scope.Bucket, st, ok)
+		t.Fatalf("bucket %q: versioning %q (known %v), want a known unversioned bucket", h.a.scopeSig.Peek().Bucket, st, ok)
 	}
 	h.hover(locales.PathbarShowDeleted())
 	if !h.tipShown(locales.PathbarNoVersionsTip()) && !h.tt.HasText(locales.PathbarNoVersionsTip()) {

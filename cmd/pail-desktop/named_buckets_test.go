@@ -55,19 +55,21 @@ func TestNamedBucketsConnectAndOpenTheirFolder(t *testing.T) {
 	h.snap("account-named-buckets-light")
 
 	h.mustClick("Save")
-	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
+	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.afOpenSig.Peek() })
 	saved := h.env.Svc.Accounts()[1]
 	if len(saved.Buckets) != 1 || saved.Buckets[0] != (core.AccountBucket{Name: "data", Prefix: "dir/"}) {
 		t.Fatalf("saved buckets = %+v", saved.Buckets)
 	}
 	// The sidebar shows the named bucket, and it opens in its folder.
-	h.waitFor("named bucket listed", func() bool { return len(h.a.buckets) == 1 && h.a.bucketsErr == "" })
-	if h.a.buckets[0].Name != "data" || h.a.buckets[0].Prefix != "dir/" {
-		t.Fatalf("sidebar buckets = %+v", h.a.buckets)
+	h.waitFor("named bucket listed", func() bool { return len(h.a.bucketsSig.Peek()) == 1 && h.a.bucketsErrSig.Peek() == "" })
+	if h.a.bucketsSig.Peek()[0].Name != "data" || h.a.bucketsSig.Peek()[0].Prefix != "dir/" {
+		t.Fatalf("sidebar buckets = %+v", h.a.bucketsSig.Peek())
 	}
-	h.waitFor("folder opened", func() bool { return h.a.scope.Bucket == "data" && h.a.scope.Prefix == "dir/" && !h.a.loading })
-	if h.a.listErr != "" {
-		t.Fatalf("listing the named folder: %s", h.a.listErr)
+	h.waitFor("folder opened", func() bool {
+		return h.a.scopeSig.Peek().Bucket == "data" && h.a.scopeSig.Peek().Prefix == "dir/" && !h.a.loadingSig.Peek()
+	})
+	if h.a.listErrSig.Peek() != "" {
+		t.Fatalf("listing the named folder: %s", h.a.listErrSig.Peek())
 	}
 	h.mustHave("a.txt", "sub")
 	// The sidebar and the breadcrumb name the folder, and the window does not
@@ -77,21 +79,23 @@ func TestNamedBucketsConnectAndOpenTheirFolder(t *testing.T) {
 		t.Fatal("Up is offered above the named folder")
 	}
 	h.runCmd("up")
-	if h.a.scope.Prefix != "dir/" {
-		t.Fatalf("Up left the named folder for %q", h.a.scope.Prefix)
+	if h.a.scopeSig.Peek().Prefix != "dir/" {
+		t.Fatalf("Up left the named folder for %q", h.a.scopeSig.Peek().Prefix)
 	}
 	// Below it, Up works as usual and comes back to it.
 	h.a.openPrefix("dir/sub/")
-	h.waitFor("sub folder", func() bool { return !h.a.loading && h.a.listErr == "" && h.a.scope.Prefix == "dir/sub/" })
+	h.waitFor("sub folder", func() bool {
+		return !h.a.loadingSig.Peek() && h.a.listErrSig.Peek() == "" && h.a.scopeSig.Peek().Prefix == "dir/sub/"
+	})
 	h.mustHave("b.txt")
 	h.snap("named-bucket-subfolder-light")
 	if !h.a.canGoUp() {
 		t.Fatal("Up is not offered below the named folder")
 	}
 	h.runCmd("up")
-	h.waitFor("back in the named folder", func() bool { return !h.a.loading && h.a.scope.Prefix == "dir/" })
-	if h.a.listErr != "" {
-		t.Fatalf("listing after Up: %s", h.a.listErr)
+	h.waitFor("back in the named folder", func() bool { return !h.a.loadingSig.Peek() && h.a.scopeSig.Peek().Prefix == "dir/" })
+	if h.a.listErrSig.Peek() != "" {
+		t.Fatalf("listing after Up: %s", h.a.listErrSig.Peek())
 	}
 	// Whole-bucket actions cover the named folder, not the bucket root.
 	if r := h.a.bucketRoot("data"); r.Prefix != "dir/" {
@@ -124,14 +128,14 @@ func TestDeniedBucketListOffersNamingBuckets(t *testing.T) {
 	}
 	h.a.refreshAccounts()
 	h.a.selectAccount(second.ID)
-	h.waitFor("bucket list refused", func() bool { return h.a.bucketsErr != "" && !h.a.bucketsLoad })
+	h.waitFor("bucket list refused", func() bool { return h.a.bucketsErrSig.Peek() != "" && !h.a.bucketsLoadSig.Peek() })
 	if h.a.bucketsFix != fixNameBuckets {
 		t.Fatalf("bucketsFix = %d, want the offer to name the buckets", h.a.bucketsFix)
 	}
 	h.mustHave("(AccessDenied)", "Retry", "Name buckets…")
 	h.snap("buckets-denied-light")
 	h.mustClick("Name buckets…")
-	if !h.a.af.open || h.a.af.now().editing != second.ID {
+	if !h.a.afOpenSig.Peek() || h.a.af.now().editing != second.ID {
 		t.Fatalf("the offer did not open the account for editing: %+v", h.a.af)
 	}
 	h.mustHave("Edit account", "Buckets")

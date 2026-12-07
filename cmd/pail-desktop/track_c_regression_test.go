@@ -39,7 +39,7 @@ func TestStaleBucketSubmitsAfterAccountSwitchAreDropped(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
 	second := h.secondAccount()
-	first := h.a.accountID
+	first := h.a.accountIDSig.Peek()
 
 	t.Run("delete", func(t *testing.T) {
 		h.a.openDeleteBucket("acme-logs")
@@ -55,7 +55,7 @@ func TestStaleBucketSubmitsAfterAccountSwitchAreDropped(t *testing.T) {
 		if !hasBucket(h, "acme-logs") {
 			t.Fatal("a stale submit deleted the bucket")
 		}
-		if h.a.mg.db.open {
+		if h.a.mg.db.isOpen() {
 			t.Error("the dialog of the other account stays open")
 		}
 		if got := h.a.mg.db.st().Peek().target.acct; got != first {
@@ -98,7 +98,7 @@ func TestStaleBucketSubmitsAfterAccountSwitchAreDropped(t *testing.T) {
 		h.settle()
 		h.a.selectAccount(second)
 		h.settle()
-		if h.a.mg.bs.open {
+		if h.a.mg.bs.isOpen() {
 			t.Error("the settings of a bucket of the first account stay open on the second")
 		}
 		if got := h.a.mg.bs.st().Peek().target; got.acct != first || got.bucket != "acme-logs" {
@@ -190,22 +190,22 @@ func TestVaultReadsAndUnlockAreOffTheUIThread(t *testing.T) {
 	}
 
 	h.a.askUnlock("test", nil)
-	if h.a.vu.unlock.open {
+	if h.a.vu.unlock.isOpen() {
 		t.Fatal("askUnlock opened the dialog before the lock state was read")
 	}
 	nextCompletion(t, h.a)()
-	if !h.a.vu.unlock.open {
+	if !h.a.vu.unlock.isOpen() {
 		t.Fatal("the dialog did not open once the lock was read")
 	}
 
 	// While the Argon2id derivation runs, the dialog is still the user's.
 	h.a.vu.unlock.st().Update(func(f *pwForm) { f.pw = vaultPW })
 	h.a.submitUnlock()
-	if f := h.a.vu.unlock.st().Peek(); !f.busy || !h.a.vu.unlock.open {
+	if f := h.a.vu.unlock.st().Peek(); !f.busy || !h.a.vu.unlock.isOpen() {
 		t.Fatalf("submitUnlock did not return with the work under way: %+v", f)
 	}
 	h.a.vu.unlock.st().Update(func(f *pwForm) { f.err = "" }) // the form can be written while it runs
-	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.open && h.a.vu.state.Unlocked })
+	h.waitFor("unlocked", func() bool { return !h.a.vu.unlock.isOpen() && h.a.vu.state.Unlocked })
 }
 
 // #8: the answer of a dialog's write is for the form that asked. A dialog
@@ -224,8 +224,8 @@ func TestLateAnswersLeaveAReopenedDialogAlone(t *testing.T) {
 		h.a.alias.st().Update(func(f *aliasForm) { f.text = "draft" })
 		old()
 		h.settle()
-		if f := h.a.alias.st().Peek(); !h.a.alias.open || f.bucket != "acme-assets" || f.text != "draft" || f.busy || f.err != "" {
-			t.Errorf("the old save changed the new form: open=%v %+v", h.a.alias.open, f)
+		if f := h.a.alias.st().Peek(); !h.a.aliasOpenSig.Peek() || f.bucket != "acme-assets" || f.text != "draft" || f.busy || f.err != "" {
+			t.Errorf("the old save changed the new form: open=%v %+v", h.a.aliasOpenSig.Peek(), f)
 		}
 		if got := h.env.Svc.Accounts()[0].BucketAliases["acme-logs"]; got != "Logs" {
 			t.Errorf("the old save was lost: alias %q", got)
@@ -258,7 +258,7 @@ func TestLateAnswersLeaveAReopenedDialogAlone(t *testing.T) {
 	t.Run("delete bucket", func(t *testing.T) {
 		h := newRawHarness(t, "light", true)
 		for _, name := range []string{"to-delete", "to-keep"} { // empty, so the service lets them go
-			if err := h.a.svc.CreateBucket(context.Background(), h.a.accountID, name, "us-east-1", false); err != nil {
+			if err := h.a.svc.CreateBucket(context.Background(), h.a.accountIDSig.Peek(), name, "us-east-1", false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -272,8 +272,8 @@ func TestLateAnswersLeaveAReopenedDialogAlone(t *testing.T) {
 		h.a.mg.db.st().Update(func(f *deleteBucketState) { f.typed = "to" })
 		old()
 		h.settle()
-		if f := h.a.mg.db.st().Peek(); !h.a.mg.db.open || f.target.bucket != "to-keep" || f.typed != "to" || f.busy || f.err != "" {
-			t.Errorf("the old delete changed the new form: open=%v %+v", h.a.mg.db.open, f)
+		if f := h.a.mg.db.st().Peek(); !h.a.mg.db.isOpen() || f.target.bucket != "to-keep" || f.typed != "to" || f.busy || f.err != "" {
+			t.Errorf("the old delete changed the new form: open=%v %+v", h.a.mg.db.isOpen(), f)
 		}
 		if hasBucket(h, "to-delete") || !hasBucket(h, "to-keep") {
 			t.Error("the old delete was lost")
@@ -289,8 +289,8 @@ func TestLateAnswersLeaveAReopenedDialogAlone(t *testing.T) {
 		h.a.mg.eb.setOpen(false)
 		h.a.openEmptyBucket("acme-backups")
 		old()
-		if f := h.a.mg.eb.st().Peek(); !h.a.mg.eb.open || f.target.bucket != "acme-backups" || f.busy || f.err != "" {
-			t.Errorf("the old empty changed the new form: open=%v %+v", h.a.mg.eb.open, f)
+		if f := h.a.mg.eb.st().Peek(); !h.a.mg.eb.isOpen() || f.target.bucket != "acme-backups" || f.busy || f.err != "" {
+			t.Errorf("the old empty changed the new form: open=%v %+v", h.a.mg.eb.isOpen(), f)
 		}
 	})
 }

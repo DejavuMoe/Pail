@@ -172,8 +172,8 @@ func TestRecentOperationsKeepFailedAndCanceledOnesAndTheStatusBarKeepsTheLastSuc
 	h.a.openBucket("acme-logs")
 	h.settle()
 	failed := h.a.ops[len(h.a.ops)-1]
-	if failed.state != opFailed || failed.what != tookList || failed.where != "acme-logs/" || failed.err == "" || failed.err != h.a.listErr || !failed.ran {
-		t.Fatalf("a failed listing: %+v (listErr %q)", failed, h.a.listErr)
+	if failed.state != opFailed || failed.what != tookList || failed.where != "acme-logs/" || failed.err == "" || failed.err != h.a.listErrSig.Peek() || !failed.ran {
+		t.Fatalf("a failed listing: %+v (listErr %q)", failed, h.a.listErrSig.Peek())
 	}
 	if h.a.took != last {
 		t.Errorf("a failed listing set the status bar to %+v from %+v", h.a.took, last)
@@ -209,7 +209,7 @@ func TestRecentOperationsKeepFailedAndCanceledOnesAndTheStatusBarKeepsTheLastSuc
 	}
 
 	// Transfers that fail and are canceled end in finishWatch.
-	loc := h.a.scope
+	loc := h.a.scopeSig.Peek()
 	t0 := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC)
 	h.a.finishWatch(&watch{loc: loc, kind: "upload"}, []Task{
 		{Status: core.StatusFailed, Err: "boom", ItemsFailed: 1, Started: t0, Finished: t0.Add(2 * time.Second)},
@@ -257,7 +257,7 @@ func TestRecentOperationsKeepOnlyTheNewestUpToTheSetting(t *testing.T) {
 		}
 	}
 	add := func(secs int) {
-		h.a.noteOp(opEntry{what: tookUpload, ran: true, d: time.Duration(secs) * time.Second, account: h.a.accountID, accountName: "Demo", n: secs})
+		h.a.noteOp(opEntry{what: tookUpload, ran: true, d: time.Duration(secs) * time.Second, account: h.a.accountIDSig.Peek(), accountName: "Demo", n: secs})
 	}
 	secs := func() []int {
 		var out []int
@@ -438,7 +438,7 @@ func TestRecentOperationsSettings(t *testing.T) {
 func TestRecentOperationsAreTranslated(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.ops = nil
-	acct := h.a.accountID
+	acct := h.a.accountIDSig.Peek()
 	for _, e := range []opEntry{
 		{what: tookBuckets, ran: true, d: 120 * time.Millisecond},
 		{what: tookList, ran: true, d: 90 * time.Millisecond, n: 12, where: "acme-assets/"},
@@ -469,7 +469,7 @@ func TestRecentOperationsListOfAThousandStillBuilds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 1200; i++ {
-		h.a.noteOp(opEntry{what: tookUpload, ran: true, d: time.Duration(i) * time.Millisecond, account: h.a.accountID, accountName: "Demo", n: i + 1, where: "acme-assets/"})
+		h.a.noteOp(opEntry{what: tookUpload, ran: true, d: time.Duration(i) * time.Millisecond, account: h.a.accountIDSig.Peek(), accountName: "Demo", n: i + 1, where: "acme-assets/"})
 	}
 	if len(h.a.ops) != core.MaxRecentOps {
 		t.Fatalf("kept %d, want %d", len(h.a.ops), core.MaxRecentOps)

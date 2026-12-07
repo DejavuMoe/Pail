@@ -171,7 +171,6 @@ func (a *app) recentOpsPopover(anchor ui.Element) {
 	ui.PopoverBase(anchor, a.opsOpenSig, func(panel ui.Element) {
 		opsMemo := ui.NewMemoFunc(func() []opEntry {
 			ops := a.opsSig.Get()
-			a.toolRev.Get() // the RecentOps setting, which Settings announces through notifyTool
 			return a.capOps(ops)
 		}, sameSlice[opEntry])
 		count := ui.NewMemo(func() int { return len(opsMemo.Get()) })

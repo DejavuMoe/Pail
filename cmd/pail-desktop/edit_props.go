@@ -114,10 +114,10 @@ func (p *propsForm) fromHead(a *app, d objDetails) {
 func (a *app) selectionSig() string {
 	selGen := a.selGen()
 	c := &a.vc
-	if c.sig != "" && c.sigSel == selGen && c.sigRows == a.rowsGen && c.sigScope == a.scope {
+	if c.sig != "" && c.sigSel == selGen && c.sigRows == a.rowsGen && c.sigScope == a.scopeSig.Peek() {
 		return c.sig
 	}
-	head := a.scope.AccountID + "|" + a.scope.Bucket + "|" + a.scope.Prefix + "|"
+	head := a.scopeSig.Peek().AccountID + "|" + a.scopeSig.Peek().Bucket + "|" + a.scopeSig.Peek().Prefix + "|"
 	var sig string
 	if n := a.selectedCount(); n > sigExactMax {
 		// A big selection is told apart by its size and an order-independent
@@ -136,7 +136,7 @@ func (a *app) selectionSig() string {
 		slices.Sort(keys) // display order must not move a draft to a new selection
 		sig = head + strings.Join(keys, "\x00")
 	}
-	c.sig, c.sigSel, c.sigRows, c.sigScope = sig, selGen, a.rowsGen, a.scope
+	c.sig, c.sigSel, c.sigRows, c.sigScope = sig, selGen, a.rowsGen, a.scopeSig.Peek()
 	return sig
 }
 
@@ -864,7 +864,7 @@ func (a *app) propsSaved(pt core.PropertiesPatch) {
 
 // reloadSame refreshes the listing when it still shows loc's bucket.
 func (a *app) reloadSame(loc Scope) {
-	if loc.AccountID == a.scope.AccountID && loc.Bucket == a.scope.Bucket && a.scope.Bucket != "" {
+	if loc.AccountID == a.scopeSig.Peek().AccountID && loc.Bucket == a.scopeSig.Peek().Bucket && a.scopeSig.Peek().Bucket != "" {
 		a.reload()
 	}
 }

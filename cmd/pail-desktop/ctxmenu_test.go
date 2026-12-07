@@ -25,7 +25,7 @@ func (h *harness) menu() []string {
 	}
 	h.tt.Frame()
 	h.playOut()
-	if !h.a.popup.open {
+	if !h.a.menuOpen() {
 		return nil
 	}
 	out := []string{}
@@ -44,7 +44,7 @@ func (h *harness) menu() []string {
 func (h *harness) menuAll() []string {
 	h.t.Helper()
 	out := h.menu()
-	if nativeMenus || !h.a.popup.open {
+	if nativeMenus || !h.a.menuOpen() {
 		return out
 	}
 	for _, it := range h.a.popup.levels[0].items {
@@ -71,7 +71,7 @@ func (h *harness) chooseMenu(path ...string) error {
 		h.tt.Frame()
 		h.playOut() // the panel has come in: its rows are where they will stay
 		m := &h.a.popup
-		if !m.open || depth >= len(m.levels) {
+		if !h.a.menuOpen() || depth >= len(m.levels) {
 			return fmt.Errorf("no menu open at %q", strings.Join(path[:depth+1], " > "))
 		}
 		lv := m.levels[depth]
@@ -105,11 +105,11 @@ func (h *harness) closeMenu() {
 		h.tt.CloseMenu()
 		return
 	}
-	for i := 0; i < 4 && h.a.popup.open; i++ {
+	for i := 0; i < 4 && h.a.menuOpen(); i++ {
 		h.tt.Key(0, ui.KeyEscape)
 		h.tt.Frame()
 	}
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		h.t.Fatal("Escape did not close the menu")
 	}
 }
@@ -227,7 +227,7 @@ func TestMenuKeyboardNavigation(t *testing.T) {
 	h.tt.Key(0, ui.KeyEnter)
 	h.tt.Frame()
 	h.tt.Frame()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("the menu stayed open after Enter")
 	}
 	if !slices.Equal(log, []string{"golf"}) {
@@ -277,12 +277,12 @@ func TestMenuSubmenuByKeyboardAndEscape(t *testing.T) {
 	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.tt.Frame()
-	if !m.open || len(m.levels) != 1 {
-		t.Fatalf("the first Escape must close the submenu only: open %v, %d levels", m.open, len(m.levels))
+	if !h.a.menuOpen() || len(m.levels) != 1 {
+		t.Fatalf("the first Escape must close the submenu only: open %v, %d levels", h.a.menuOpen(), len(m.levels))
 	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.settle()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Fatal("the second Escape did not close the menu")
 	}
 	if len(log) != 0 {
@@ -305,7 +305,7 @@ func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 	h.openTestMenu(400, 200, testItems(&log))
 	h.tt.ClickAt(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 	h.settle()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Fatal("a click outside left the menu open")
 	}
 	if h.a.inspectorOpenSig.Peek() != insp {
@@ -315,7 +315,7 @@ func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 	h.openTestMenu(400, 200, testItems(&log))
 	h.tt.RightClickAt(ui.Point{X: 900, Y: 700})
 	h.settle()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("a right-click outside left the menu open")
 	}
 	if len(log) != 0 {
@@ -366,7 +366,7 @@ func TestMenuPointerHoverOpensSubmenuAndClickRuns(t *testing.T) {
 	h.tt.ClickAt(center(1, 0))
 	h.tt.Frame()
 	h.tt.Frame()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("the chain stayed open after choosing Echo")
 	}
 	h.settle()
@@ -377,8 +377,8 @@ func TestMenuPointerHoverOpensSubmenuAndClickRuns(t *testing.T) {
 	h.openTestMenu(400, 200, testItems(&log))
 	h.tt.ClickAt(center(0, 1))
 	h.settle()
-	if !h.a.popup.open || len(log) != 1 {
-		t.Errorf("a click on a disabled item: open %v, ran %q", h.a.popup.open, log)
+	if !h.a.menuOpen() || len(log) != 1 {
+		t.Errorf("a click on a disabled item: open %v, ran %q", h.a.menuOpen(), log)
 	}
 }
 
@@ -389,7 +389,7 @@ func TestMenuClosesOnResizeAndBlur(t *testing.T) {
 	var log []string
 	h.openTestMenu(400, 200, testItems(&log))
 	h.resize(1200, 800)
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("a resize left the menu open")
 	}
 	h.openTestMenu(400, 200, testItems(&log))
@@ -397,7 +397,7 @@ func TestMenuClosesOnResizeAndBlur(t *testing.T) {
 	h.tt.Frame()
 	h.tt.SetFocused(true)
 	h.settle()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("losing the window's focus left the menu open")
 	}
 	// The menu's modal layer is the input target, so click by position: a
@@ -406,7 +406,7 @@ func TestMenuClosesOnResizeAndBlur(t *testing.T) {
 	row := h.a.rowRects["manifest.json"]
 	h.tt.RightClickAt(ui.Point{X: row.X + row.W/2, Y: row.Y + row.H/2})
 	h.settle()
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("a right-click outside the open menu must close it, not open a second")
 	}
 	if err := h.tt.RightClick("manifest.json"); err != nil {
@@ -488,7 +488,7 @@ func TestMenusStayInsideTheSmallestWindow(t *testing.T) {
 			h.tt.RightClickAt(ui.Point{X: tbl.X + tbl.W - 6, Y: tbl.Y + tbl.H - 6})
 			h.tt.Frame()
 			h.tt.Frame()
-			if !h.a.popup.open {
+			if !h.a.menuOpen() {
 				t.Fatal("no context menu")
 			}
 			h.expectMenuInside(w, ht)
@@ -543,7 +543,7 @@ func TestButtonMenuHangsBelowItsButtonAndTakesKeys(t *testing.T) {
 	}
 	h.tt.Frame()
 	h.tt.Frame()
-	if !h.a.popup.open {
+	if !h.a.menuOpen() {
 		t.Fatal("the \"⋯\" menu did not open")
 	}
 	r := h.menuRect(0)
@@ -572,7 +572,7 @@ func TestMoreMenuChoicesAreRadioItems(t *testing.T) {
 	}
 	h.tt.Frame()
 	h.tt.Frame()
-	if !h.a.popup.open {
+	if !h.a.menuOpen() {
 		t.Fatal("the \"⋯\" menu did not open")
 	}
 	for _, name := range []string{locales.ChromeTheme(), locales.ChromeLanguage()} {
@@ -639,7 +639,7 @@ func TestShiftF10OpensTheTableMenu(t *testing.T) {
 	h.tt.Frame()
 	h.tt.Frame()
 	m := &h.a.popup
-	if !m.open || !m.point {
+	if !h.a.menuOpen() || !m.point {
 		t.Fatal("Shift+F10 did not open the context menu")
 	}
 	if lv := m.levels[0]; lv.cur < 0 || lv.items[lv.cur].disabled {
@@ -655,7 +655,7 @@ func TestShiftF10OpensTheTableMenu(t *testing.T) {
 	h.closeMenu()
 	h.tt.Key(0, ui.KeyContextMenu)
 	h.tt.Frame()
-	if !h.a.popup.open {
+	if !h.a.menuOpen() {
 		t.Error("the menu key did not open the context menu")
 	}
 }
@@ -677,7 +677,7 @@ func TestNativeMenusOnMacOS(t *testing.T) {
 			t.Errorf("native context menu %q lacks %q", menu, want)
 		}
 	}
-	if h.a.popup.open {
+	if h.a.menuOpen() {
 		t.Error("an in-window menu opened next to the native one")
 	}
 	if err := h.tt.ChooseMenuItem("Copy link", "Copy key"); err != nil {

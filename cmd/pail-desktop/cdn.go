@@ -8,7 +8,7 @@ import (
 )
 
 // bucketHasCDN is true while browsing a bucket the account serves through a CDN.
-func bucketHasCDN(a *app) bool { return a.browsing() && a.svc.HasCDN(a.scope) }
+func bucketHasCDN(a *app) bool { return a.browsing() && a.svc.HasCDN(a.scopeSig.Peek()) }
 
 // cdnSelection returns the CDN links of the selected objects (folders have none).
 func (a *app) cdnSelection() []string {
@@ -30,7 +30,7 @@ func hasCDNSelection(a *app) bool {
 
 // oneCDNObject is a single live object with a CDN link.
 func oneCDNObject(a *app) bool {
-	if !oneObject(a) || a.mg.del.on {
+	if !oneObject(a) || a.deletedModeSig.Peek() {
 		return false
 	}
 	k, _ := a.soleSelected()

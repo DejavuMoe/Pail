@@ -139,8 +139,8 @@ func (a *app) entryMemo(key string) *ui.Memo[Entry] {
 	var last Entry
 	return ui.NewMemo(func() Entry {
 		a.rowsSig.Get()
-		if idx, ok := a.byKey[key]; ok && idx >= 0 && idx < len(a.rows) {
-			last = a.rows[idx]
+		if idx, ok := a.byKey[key]; ok && idx >= 0 && idx < len(a.rowsSig.Peek()) {
+			last = a.rowsSig.Peek()[idx]
 		}
 		return last
 	})
@@ -255,7 +255,6 @@ const (
 // Calculate size button (foldersize.go).
 func (a *app) folderSizeDetail(key string) {
 	ui.DynamicOn(func() folderSizeKind {
-		a.sizeRev.Get()
 		fs := a.folderSizeOf(key)
 		switch {
 		case fs != nil && fs.state == sizeReady:
@@ -268,7 +267,6 @@ func (a *app) folderSizeDetail(key string) {
 		switch k {
 		case folderSizeDone:
 			kvTable(kvEntry{label: locales.CommonSize, value: func() string {
-				a.sizeRev.Get()
 				fs := a.folderSizeOf(key)
 				if fs == nil {
 					return ""

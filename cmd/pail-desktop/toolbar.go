@@ -53,8 +53,7 @@ func (a *app) toolbarCommands() {
 		return a.selectedCount() > 0
 	})
 	hasPaste := ui.NewMemo(func() bool {
-		a.cmdInputs() // the clipboard is announced as a change of the listing
-		return a.mg.clip.has()
+		return a.mg.clip.Get().has()
 	})
 	showGroup := ui.NewMemo(func() bool {
 		return hasSel.Get() || hasPaste.Get()

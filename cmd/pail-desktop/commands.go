@@ -94,7 +94,7 @@ func (cmd *command) tooltip() string {
 	return s
 }
 
-func (a *app) browsing() bool { return a.tool == "" && a.scope.Bucket != "" }
+func (a *app) browsing() bool { return a.toolSig.Peek() == "" && a.scopeSig.Peek().Bucket != "" }
 
 func (a *app) cmd(id string) *command {
 	if i, ok := a.commandIndex[id]; ok {
@@ -121,8 +121,8 @@ const maxCommands = 128
 func cmdBit(bits [2]uint64, i int) bool { return bits[i>>6]&(1<<(i&63)) != 0 }
 
 // commandState works out which commands can run and show. The predicates of
-// the table read the plain twins, as a handler asks them while it runs;
-// cmdInputs subscribes the memo over this to what they read.
+// the table Peek, as a handler asks them while it runs; cmdInputs subscribes
+// the memo over this to what they read.
 func (a *app) commandState() cmdState {
 	a.cmdInputs()
 	var st cmdState
@@ -139,10 +139,8 @@ func (a *app) commandState() cmdState {
 }
 
 // cmdInputs reads, tracked, every source the predicates of the command table
-// depend on. The folder sizes are read by sizeInFlight itself. The revisions
-// stand for state other tracks own and announce through notifyListing,
-// notifyNav, notifyDlg and notifyTool (the clipboard, the deleted view, the
-// vault, CDN settings) until those become stores of their own (Wave 3).
+// depend on. The folder sizes are read by sizeInFlight itself, and the vault's
+// lock by watchCommands; an account's CDN settings come with the accounts.
 func (a *app) cmdInputs() {
 	a.toolSig.Get()
 	a.scopeSig.Get()
@@ -153,10 +151,7 @@ func (a *app) cmdInputs() {
 	a.deletedModeSig.Get()
 	a.flatSig.Get()
 	a.selSet.Len()
-	a.navRev.Get()
-	a.listingRev.Get()
-	a.dlgRev.Get()
-	a.toolRev.Get()
+	a.mg.clip.Get()
 }
 
 // watchCommands makes the command state, which lasts as long as the app, and
@@ -278,8 +273,8 @@ func themeName(m locales.Messages, mode string) string {
 // accounts CloudFront belongs to.
 func awsBrowsing(a *app) bool { return a.browsing() && a.cfAvailable() }
 
-func deletedOn(a *app) bool    { return a.browsing() && a.mg.del.on }
-func liveBrowsing(a *app) bool { return a.browsing() && !a.mg.del.on }
+func deletedOn(a *app) bool    { return a.browsing() && a.deletedModeSig.Peek() }
+func liveBrowsing(a *app) bool { return a.browsing() && !a.deletedModeSig.Peek() }
 func oneSelected(a *app) bool {
 	_, one := a.soleSelected()
 	return a.browsing() && one
@@ -340,7 +335,7 @@ func commandTable() []command {
 		{ID: "restore", Label: locales.Messages.CmdRestore, Icon: "undo-2", Visible: deletedOn,
 			Enabled: func(a *app) bool { return deletedOn(a) && a.selectedCount() > 0 }, Run: func(a *app) { a.restoreSelected() }},
 		{ID: "restoreall", Label: locales.Messages.CmdRestoreAll, Icon: "undo-2", Visible: deletedOn,
-			Enabled: func(a *app) bool { return deletedOn(a) && len(a.rows) > 0 }, Run: func(a *app) { a.restoreAll() }},
+			Enabled: func(a *app) bool { return deletedOn(a) && len(a.rowsSig.Peek()) > 0 }, Run: func(a *app) { a.restoreAll() }},
 		{ID: "refresh", Label: locales.Messages.CmdRefresh, Icon: "refresh-cw", Chords: []chord{{0, ui.KeyF5, "F5"}, {ui.Cmd, ui.KeyR, "Ctrl+R"}}, Accel: "F5",
 			Enabled: (*app).browsing, Run: func(a *app) { a.reload() }},
 		{ID: "foldersize", Label: locales.Messages.CmdFolderSize, Icon: "calculator", Visible: liveBrowsing, Enabled: canSizeSelection,
@@ -348,7 +343,7 @@ func commandTable() []command {
 		{ID: "foldersizes", Label: locales.Messages.CmdFolderSizes, Icon: "calculator", Enabled: canSizeShown,
 			Run: func(a *app) { a.sizeFolders(a.shownFolders()) }},
 		{ID: "selectall", Label: locales.Messages.CmdSelectAll, Icon: "check-check", Chords: []chord{{ui.Cmd, ui.KeyA, "Ctrl+A"}},
-			Enabled: func(a *app) bool { return a.browsing() && len(a.rows) > 0 }, Run: func(a *app) { a.selectAll() }},
+			Enabled: func(a *app) bool { return a.browsing() && len(a.rowsSig.Peek()) > 0 }, Run: func(a *app) { a.selectAll() }},
 		// Esc clears the choice too, but only from the table (table).
 		{ID: "selectnone", Label: locales.Messages.CmdSelectNone, Icon: "x",
 			Enabled: func(a *app) bool { return a.browsing() && a.selectedCount() > 0 }, Run: func(a *app) { a.clearSelection() }},
@@ -382,9 +377,9 @@ func commandTable() []command {
 			Enabled: (*app).browsing, Run: (*app).openFilter},
 		{ID: "newbucket", Label: locales.Messages.CmdNewBucket, Icon: "plus", Enabled: (*app).hasAccount, Run: func(a *app) { a.openNewBucket() }},
 		{ID: "bucketsettings", Label: locales.Messages.CmdBucketSettings, Icon: "sliders-horizontal", Enabled: (*app).browsing,
-			Run: func(a *app) { a.openBucketSettings(a.scope.Bucket) }},
+			Run: func(a *app) { a.openBucketSettings(a.scopeSig.Peek().Bucket) }},
 		{ID: "vault.lock", Label: locales.Messages.CmdVaultLock, Icon: "lock", Visible: (*app).vaultMode,
-			Enabled: func(a *app) bool { return a.vaultMode() && a.vu.state.Unlocked }, Run: (*app).lockVault},
+			Enabled: func(a *app) bool { return a.vaultMode() && a.vu.st().Peek().state.Unlocked }, Run: (*app).lockVault},
 		{ID: "vault.unlock", Label: locales.Messages.CmdVaultUnlock, Icon: "lock-open", Visible: (*app).vaultMode,
 			Enabled: (*app).vaultLocked, Run: func(a *app) { a.askUnlock("menu", nil) }},
 		toolCmd("sync", locales.Messages.CmdToolSync, "refresh-ccw"),
@@ -490,10 +485,10 @@ func (a *app) buildMenu(m *menuBuilder) {
 // cursorCorner is where Shift+F10 opens the table's context menu: below the
 // name of the row the keyboard is on.
 func (a *app) cursorCorner() (x, y float32, ok bool) {
-	if a.cursor < 0 || a.cursor >= len(a.rows) {
+	if a.cursor < 0 || a.cursor >= len(a.rowsSig.Peek()) {
 		return 0, 0, false
 	}
-	r, ok := a.rowRects[a.rows[a.cursor].Key]
+	r, ok := a.rowRects[a.rowsSig.Peek()[a.cursor].Key]
 	if !ok || r.W <= 0 {
 		return 0, 0, false
 	}
@@ -510,7 +505,7 @@ func (a *app) bindShortcuts() {
 		for _, ch := range cmd.Chords {
 			chord := ch
 			ui.Shortcut(chord.Mods, chord.Key, func() {
-				if a.modalOpen() || a.popup.open || a.popupOpenSig.Peek() {
+				if a.modalOpen() || a.menuOpen() {
 					return
 				}
 				typing := a.searchEl.Focused() || a.filterEl.Focused() || a.mgTyping()
@@ -524,12 +519,12 @@ func (a *app) bindShortcuts() {
 }
 
 func (a *app) selectAll() {
-	keys := make([]string, len(a.rows))
-	for i, e := range a.rows {
+	keys := make([]string, len(a.rowsSig.Peek()))
+	for i, e := range a.rowsSig.Peek() {
 		keys[i] = e.Key
 	}
 	a.selSet.Replace(keys...)
-	a.cursor = len(a.rows) - 1
+	a.cursor = len(a.rowsSig.Peek()) - 1
 }
 
 // clearSelection chooses no row.
@@ -539,7 +534,7 @@ func (a *app) clearSelection() {
 }
 
 func (a *app) openTool(id string) {
-	prev := a.tool
+	prev := a.toolSig.Peek()
 	if id == "settings" && prev != "settings" {
 		a.sf = settingsForm{}
 		a.vu.lastReset = nil
@@ -547,17 +542,15 @@ func (a *app) openTool(id string) {
 	}
 	a.setNavSel("t:" + id)
 	a.setTool(id)
-	bumpRev(a.toolRev)
 }
 
 func (a *app) closeTool() {
 	sel := ""
-	if a.scope.Bucket != "" {
-		sel = "b:" + a.scope.Bucket
+	if a.scopeSig.Peek().Bucket != "" {
+		sel = "b:" + a.scopeSig.Peek().Bucket
 	}
 	a.setNavSel(sel)
 	a.setTool("")
-	bumpRev(a.toolRev)
 }
 
 // vaultLock is the part of the vault store the command table depends on.

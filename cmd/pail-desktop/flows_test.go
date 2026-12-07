@@ -83,7 +83,7 @@ func TestUploadCreatesTaskAndObject(t *testing.T) {
 	h.a.setTransfersOpen(false)
 	h.a.uploadPaths([]string{p}) // what a drop onto the table calls
 	h.settle()
-	if !h.a.transfersOpen {
+	if !h.a.transfersOpenSig.Peek() {
 		t.Error("the transfers panel did not open when the upload started")
 	}
 	h.waitTask("Upload hello.bin", core.StatusSucceeded)
@@ -164,7 +164,7 @@ func TestCancelButtonStopsRunningTransfer(t *testing.T) {
 	h.mustClick("Clear finished")
 	h.waitFor("tasks cleared", func() bool { return len(h.a.tasks) == 0 })
 	h.tt.Frame()
-	if h.a.transfersOpen { // no tasks left: the panel closes, and the strip has nothing to say
+	if h.a.transfersOpenSig.Peek() { // no tasks left: the panel closes, and the strip has nothing to say
 		t.Error("the panel stayed open with no tasks")
 	}
 	h.mustNotHave("Transfers", "0 active", "0 completed", "0 failed")
@@ -301,13 +301,13 @@ func TestDeleteOpensConfirmAndCancelCloses(t *testing.T) {
 	h.mustClick("manifest.json")
 	h.tt.Key(0, ui.KeyDelete)
 	h.settle()
-	if !h.a.del.open {
+	if !h.a.delOpenSig.Peek() {
 		t.Fatal("Delete did not open the confirmation")
 	}
-	size := h.a.rows[h.a.byKey["manifest.json"]].Size
+	size := h.a.rowsSig.Peek()[h.a.byKey["manifest.json"]].Size
 	h.mustHave("Delete 1 item?", demoAccountName, bkt, "(bucket root)", "manifest.json", "1 object · "+humanBytes(size), "Cancel")
 	h.mustClick("Cancel")
-	if h.a.del.open || h.tt.HasText("Delete 1 item?") {
+	if h.a.delOpenSig.Peek() || h.tt.HasText("Delete 1 item?") {
 		t.Fatal("Cancel left the dialog open")
 	}
 	if _, ok := h.env.Srv.Object(bkt, "manifest.json"); !ok {
@@ -353,12 +353,12 @@ func TestDeleteFolderCountsFirst(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	h.mustHave("Delete 1 item?", "Counting…")
-	if h.a.del.state != delCounting {
-		t.Fatalf("state = %d while counting", h.a.del.state)
+	if h.a.del.st.Peek().state != delCounting {
+		t.Fatalf("state = %d while counting", h.a.del.st.Peek().state)
 	}
 	// The danger button waits for the count: clicking it must not delete.
 	h.tt.Click("Delete 1 item")
-	if !h.a.del.open {
+	if !h.a.delOpenSig.Peek() {
 		t.Fatal("the dialog closed before the count finished")
 	}
 	h.env.Srv.Inject(nil)
@@ -389,8 +389,8 @@ func TestDeleteWithFailedCountStaysPossible(t *testing.T) {
 	h.tt.Key(0, ui.KeyDelete)
 	h.settle()
 	h.mustHave("Count unavailable")
-	if h.a.del.state != delFailed {
-		t.Fatalf("state = %d", h.a.del.state)
+	if h.a.del.st.Peek().state != delFailed {
+		t.Fatalf("state = %d", h.a.del.st.Peek().state)
 	}
 	h.env.Srv.Inject(nil)
 	h.mustClick("Delete 1 item")
@@ -420,7 +420,7 @@ func TestNewFolderValidationAndCreate(t *testing.T) {
 	if _, ok := h.env.Srv.Object(bkt, "reports2/"); !ok {
 		t.Error("the folder placeholder is not on the server")
 	}
-	if h.a.newFolder {
+	if h.a.newFolderSig.Peek() {
 		t.Error("dialog still open")
 	}
 }
@@ -463,7 +463,7 @@ func TestNewFolderStaleAnswerKeepsReopenedDialog(t *testing.T) {
 				t.Fatal("the create request never reached the server")
 			}
 			h.tt.Key(0, ui.KeyEscape)
-			if h.a.newFolder {
+			if h.a.newFolderSig.Peek() {
 				t.Fatal("Escape left the dialog open")
 			}
 			h.a.run("newfolder", "test")
@@ -481,10 +481,10 @@ func TestNewFolderStaleAnswerKeepsReopenedDialog(t *testing.T) {
 			} else {
 				h.waitFor("the created folder is listed", func() bool { return h.has("stale/") })
 			}
-			if !h.a.newFolder {
+			if !h.a.newFolderSig.Peek() {
 				t.Error("the stale answer closed the reopened dialog")
 			}
-			if h.a.folderDlg.name != "draft" || h.a.folderDlg.busy || h.a.folderDlg.err != "" {
+			if h.a.folderDlg.st.Peek().name != "draft" || h.a.folderDlg.st.Peek().busy || h.a.folderDlg.st.Peek().err != "" {
 				t.Errorf("reopened dialog = %+v", h.a.folderDlg)
 			}
 			if fail && h.has("stale/") {
@@ -778,7 +778,7 @@ func TestRetryDownloadKeepsOriginalDestination(t *testing.T) {
 		}
 		return nil
 	})
-	h.a.downloadKeys(h.a.scope, []string{"manifest.json"}, dir)
+	h.a.downloadKeys(h.a.scopeSig.Peek(), []string{"manifest.json"}, dir)
 	failed := h.waitTask("Download manifest.json", core.StatusFailed)
 	h.settle()
 	h.a.openBucket("acme-backups")
@@ -797,7 +797,7 @@ func TestRetryDownloadKeepsOriginalDestination(t *testing.T) {
 	if body, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err != nil || !strings.Contains(string(body), "acme-storefront") {
 		t.Fatalf("retried download body=%q err=%v", body, err)
 	}
-	if h.a.scope.Bucket != "acme-backups" {
+	if h.a.scopeSig.Peek().Bucket != "acme-backups" {
 		t.Fatal("retry changed the current bucket")
 	}
 	h.mustHave("Downloaded 1 file", "Show in folder")

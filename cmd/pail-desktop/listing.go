@@ -16,8 +16,8 @@ import (
 // reload lists the current scope again: what it shows may have changed, so the
 // folder sizes it could have made wrong go (dropSizes).
 func (a *app) reload() {
-	if a.scope.Bucket != "" {
-		a.dropSizes(a.scope)
+	if a.scopeSig.Peek().Bucket != "" {
+		a.dropSizes(a.scopeSig.Peek())
 	}
 	a.listScope()
 }
@@ -26,7 +26,7 @@ func (a *app) reload() {
 // until the first page arrives, and the table fills as pages come in; every
 // further page is requested right away until the listing ends.
 func (a *app) listScope() {
-	if a.scope.Bucket == "" || a.reloadHook() {
+	if a.scopeSig.Peek().Bucket == "" || a.reloadHook() {
 		return
 	}
 	if a.cancelList != nil {
@@ -35,13 +35,12 @@ func (a *app) listScope() {
 	ctx, cancel := context.WithCancel(a.ctx)
 	a.cancelList = cancel
 	a.listGen++
-	gen, scope, flat := a.listGen, a.scope, a.objOps.flat
+	gen, scope, flat := a.listGen, a.scopeSig.Peek(), a.flatSig.Peek()
 	quiet, began, acct := a.listQuiet, time.Now(), a.account()
 	// What the list of recent operations says of this listing, however it ends;
 	// each ending takes its own copy.
 	base := opEntry{what: tookList, ran: true, account: scope.AccountID, accountName: acct.Name, where: scopeText(scope)}
-	a.setLoading(true)
-	a.setListErr("")
+	a.setListState(true, "")
 	go func() {
 		defer cancel() // the listing ended, failed or was left: its context goes
 		token := ""
@@ -87,7 +86,7 @@ func (a *app) listScope() {
 					a.setLoading(false)
 					if !quiet {
 						failed := base
-						failed.state, failed.d, failed.err = opFailed, took, a.listErr
+						failed.state, failed.d, failed.err = opFailed, took, a.listErrSig.Peek()
 						a.noteOp(failed)
 					}
 					return
@@ -104,7 +103,7 @@ func (a *app) listScope() {
 					a.setLoading(false)
 					if !quiet {
 						failed := base
-						failed.state, failed.d, failed.n, failed.err = opFailed, took, len(a.raw), a.listErr
+						failed.state, failed.d, failed.n, failed.err = opFailed, took, len(a.raw), a.listErrSig.Peek()
 						a.noteOp(failed)
 					}
 					return
@@ -155,15 +154,11 @@ func (a *app) pruneSelection() {
 	}
 }
 
-// activeSort returns the current multi-column sort priority order. If a caller
-// or test modified a.sort directly, it takes precedence and syncs a.sortBy.
+// activeSort is the order of the rows, column by column: what the table's
+// headers chose (sortBySig), by name until they chose.
 func (a *app) activeSort() []ui.SortOrder {
-	if len(a.sortBy) > 0 && a.sortBy[0] == a.sort {
-		return a.sortBy
-	}
-	if a.sort.Column != "" || a.sort.Descending {
-		a.sortBy = []ui.SortOrder{a.sort}
-		return a.sortBy
+	if by := a.sortBySig.Peek(); len(by) > 0 {
+		return by
 	}
 	return []ui.SortOrder{{Column: "name"}}
 }
@@ -188,14 +183,14 @@ const rebuildEvery = 250 * time.Millisecond
 // listing wait for the next rebuildEvery, and a timer brings that turn about
 // when no other event does.
 func (a *app) rowsDue() bool {
-	sortChanged := a.sort != a.sortSeen || !slices.Equal(a.activeSort(), a.sortBySeen)
+	sortChanged := !slices.Equal(a.activeSort(), a.sortBySeen)
 	if !a.rowsDirty && !a.sizeDirty && !sortChanged {
 		return false
 	}
 	// Folder sizes that arrive while the rows are sorted by size are batched
 	// like the pages of a listing: each one moves a folder, but a sort per
 	// size would cost more than the moves are worth.
-	waits := a.loading || a.sizeDirty && !a.rowsDirty
+	waits := a.loadingSig.Peek() || a.sizeDirty && !a.rowsDirty
 	if !waits || sortChanged || a.rebuiltAt.IsZero() {
 		return true
 	}
@@ -252,13 +247,13 @@ func (a *app) rebuildRows() {
 		var byKey map[string]int
 		// A listing that came back as it was keeps the entries shown, and raw
 		// takes them over (shareRaw) rather than a second array of the same.
-		if a.byKey != nil && sameEntries(all, a.rows) {
-			all, byKey = a.rows, a.byKey
+		if a.byKey != nil && sameEntries(all, a.rowsSig.Peek()) {
+			all, byKey = a.rowsSig.Peek(), a.byKey
 		}
 		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizes: sizes, all: all, lower: lower, pos: pos, byKey: byKey}
 	}
 	a.shareRaw()
-	q := strings.ToLower(strings.TrimSpace(a.search))
+	q := strings.ToLower(strings.TrimSpace(a.searchSig.Peek()))
 	rows, byKey := sc.all, sc.byKey
 	if q == "" {
 		if byKey == nil {
@@ -275,11 +270,9 @@ func (a *app) rebuildRows() {
 		byKey = indexRows(rows)
 	}
 	a.rowsDirty, a.sizeDirty = false, false
-	a.sortSeen = a.sort
 	a.sortBySeen = slices.Clone(order)
 	a.rebuiltAt = time.Now()
-	put(a.rawSig, rawShown{gen: a.rawGen, n: len(a.raw)})
-	put(a.searchSig, a.search) // the filter the rows went through, also when a.search was written directly
+	a.rawSig.Set(rawShown{gen: a.rawGen, n: len(a.raw)})
 	// The cached entries and index are read-only once installed.
 	a.setRows(rows, byKey)
 }

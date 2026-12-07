@@ -100,13 +100,13 @@ func (a *app) accountButton() {
 	})
 	a.buttonMenu(btn, "account", locales.CommonAccount, func(m *menuBuilder) {
 		ac := a.account()
-		for _, x := range a.accounts {
+		for _, x := range a.accountsSig.Peek() {
 			x := x
 			label := x.Name
 			if x.SecretMissing {
 				label = locales.SidebarAccountSecretMissing(x.Name)
 			}
-			m.Item(label, func() { a.selectAccount(x.ID) }).Icon("user").Radio(x.ID == a.accountID)
+			m.Item(label, func() { a.selectAccount(x.ID) }).Icon("user").Radio(x.ID == a.accountIDSig.Peek())
 		}
 		m.Separator()
 		m.Item(locales.SidebarAddAccount(), func() { a.openAccountForm(false) }).Icon("plus")
@@ -216,7 +216,7 @@ func (a *app) bucketList() {
 	// The box writes bucketFilterSig; the twin is for the files that read it.
 	var list *ui.ListElement[Bucket, string]
 	ui.Watch(a.bucketFilterSig.Get, func(v, was string) {
-		a.bucketFilter = v
+		a.bucketFilterSig.Set(v)
 		if v == "" && was != "" && list != nil {
 			// Cleared, the list is whole again: the bucket chosen through the
 			// filter stays in view rather than the list going back to its top.
@@ -288,9 +288,9 @@ func (a *app) bucketList() {
 						switch a.bucketsFix {
 						case fixUnlock:
 							secondaryButton(locales.SidebarUnlock(), false).Disabled(a.bucketsLoadSig).OnClick(func() {
-								id := a.accountID
+								id := a.accountIDSig.Peek()
 								a.askUnlock("buckets", func() {
-									if a.accountID == id {
+									if a.accountIDSig.Peek() == id {
 										a.loadBuckets(true)
 									}
 								})
@@ -476,10 +476,10 @@ func (a *app) setCollapseTools(on bool) {
 // navigate reacts to a new sidebar choice.
 func (a *app) navigate() {
 	switch {
-	case strings.HasPrefix(a.navSel, "b:"):
-		a.openBucket(strings.TrimPrefix(a.navSel, "b:"))
-	case strings.HasPrefix(a.navSel, "t:"):
-		a.openTool(strings.TrimPrefix(a.navSel, "t:"))
+	case strings.HasPrefix(a.navSelSig.Peek(), "b:"):
+		a.openBucket(strings.TrimPrefix(a.navSelSig.Peek(), "b:"))
+	case strings.HasPrefix(a.navSelSig.Peek(), "t:"):
+		a.openTool(strings.TrimPrefix(a.navSelSig.Peek(), "t:"))
 	}
 }
 
@@ -499,5 +499,5 @@ func (a *app) bucketsErrText() string {
 	if a.bucketsFix == fixSecret {
 		return locales.StateBucketsSecretMissing()
 	}
-	return a.bucketsErr
+	return a.bucketsErrSig.Peek()
 }

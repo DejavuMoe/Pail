@@ -20,7 +20,7 @@ func TestSetupLinkFillsTheFormAndKeepsValidation(t *testing.T) {
 	h.a.openSetupLink(link.URL())
 	h.settle()
 	f := h.a.af.now()
-	if !h.a.af.open || f.editing != "" || !f.fromLink || f.linkKeys {
+	if !h.a.afOpenSig.Peek() || f.editing != "" || !f.fromLink || f.linkKeys {
 		t.Fatalf("form not opened from the link: %+v", f)
 	}
 	if f.name != "Quant" || f.provider != 1 || f.endpoint != h.env.Srv.URL || f.region != "ap-northeast-1" ||
@@ -31,14 +31,13 @@ func TestSetupLinkFillsTheFormAndKeepsValidation(t *testing.T) {
 	h.mustHave("Filled in from a setup link", host, "Enter the access key ID", "Enter the secret access key")
 	h.snap("account-from-link-light")
 	h.mustClick("Save")
-	if len(h.env.Svc.Accounts()) != 1 || !h.a.af.open {
+	if len(h.env.Svc.Accounts()) != 1 || !h.a.afOpenSig.Peek() {
 		t.Fatal("a link without keys was saved")
 	}
 
 	h.a.af.update(func(f *acctState) { f.access, f.secret = "demo", "demo-secret" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.af.open })
+	h.waitFor("account saved", func() bool { return len(h.env.Svc.Accounts()) == 2 && !h.a.afOpenSig.Peek() })
 	var got core.Account
 	for _, ac := range h.env.Svc.Accounts() {
 		if ac.Name == "Quant" {
@@ -69,7 +68,7 @@ func TestOpeningSomethingElseOnlySaysSo(t *testing.T) {
 	h := newHarness(t, "light")
 	h.a.openSetupLink("pail://bucket?name=x")
 	h.waitToast("This is not a Pail setup link.")
-	if h.a.af.open {
+	if h.a.afOpenSig.Peek() {
 		t.Fatal("the form opened for a link that is not a setup link")
 	}
 }
@@ -88,9 +87,8 @@ func TestPasteSetupLink(t *testing.T) {
 	h.mustHave("This is not a Pail setup link.")
 	h.snap("paste-link-error-light")
 	h.a.links.paste.st().Update(func(f *pasteForm) { f.text = core.SetupLink{Name: "Pasted", Credentials: core.CredAnonymous}.URL() })
-	h.a.notifyDlg()
 	h.mustClick("Continue")
-	if h.a.links.paste.open || !h.a.af.open || h.a.af.now().name != "Pasted" || h.a.af.now().creds != core.CredAnonymous {
+	if h.a.links.paste.isOpen() || !h.a.afOpenSig.Peek() || h.a.af.now().name != "Pasted" || h.a.af.now().creds != core.CredAnonymous {
 		t.Fatalf("paste did not open the form: %+v", h.a.af)
 	}
 }
@@ -114,19 +112,18 @@ func TestSetupLinkOnFirstRun(t *testing.T) {
 	h.mustHave("Connect an S3 account", "Add account", "Add from setup link…")
 	h.snap("welcome-link-light")
 	h.mustClick("Add from setup link…")
-	if !h.a.links.paste.open || h.a.links.paste.st().Peek().text != link {
+	if !h.a.links.paste.isOpen() || h.a.links.paste.st().Peek().text != link {
 		t.Fatalf("paste dialog: %+v", h.a.links.paste)
 	}
 	h.mustClick("Continue")
 	f := h.a.af.now()
-	if !h.a.af.open || !f.fromLink || f.name != "Quant" || f.endpoint != env.Srv.URL {
+	if !h.a.afOpenSig.Peek() || !f.fromLink || f.name != "Quant" || f.endpoint != env.Srv.URL {
 		t.Fatalf("form not filled in: %+v", f)
 	}
 	h.a.af.update(func(f *acctState) { f.access, f.secret = "demo", "demo-secret" })
-	h.a.notifyDlg()
 	h.mustClick("Save")
-	h.waitFor("first account saved", func() bool { return len(env.Svc.Accounts()) == 1 && !h.a.af.open })
-	h.waitFor("sidebar shows the account", func() bool { return h.a.hasAccount() && len(h.a.buckets) == 1 })
+	h.waitFor("first account saved", func() bool { return len(env.Svc.Accounts()) == 1 && !h.a.afOpenSig.Peek() })
+	h.waitFor("sidebar shows the account", func() bool { return h.a.hasAccount() && len(h.a.bucketsSig.Peek()) == 1 })
 }
 
 // Add account starts from a link too: the paste dialog opens over the form
@@ -138,13 +135,13 @@ func TestAddAccountFormTakesALink(t *testing.T) {
 	h.a.openAccountForm(false)
 	h.settle()
 	h.mustClick("Fill in from a setup link…")
-	if !h.a.links.paste.open || h.a.links.paste.st().Peek().text != "" {
+	if !h.a.links.paste.isOpen() || h.a.links.paste.st().Peek().text != "" {
 		t.Fatalf("paste dialog: %+v", h.a.links.paste)
 	}
 	h.tt.Type(core.SetupLink{Name: "Typed", Credentials: core.CredAnonymous}.URL())
 	h.snap("account-form-paste-light")
 	h.mustClick("Continue")
-	if h.a.links.paste.open || !h.a.af.open || h.a.af.now().name != "Typed" || h.a.af.now().creds != core.CredAnonymous {
+	if h.a.links.paste.isOpen() || !h.a.afOpenSig.Peek() || h.a.af.now().name != "Typed" || h.a.af.now().creds != core.CredAnonymous {
 		t.Fatalf("form: %+v", h.a.af)
 	}
 	h.mustNotHave("Fill in from a setup link…") // the form now says where it came from
@@ -161,16 +158,13 @@ func TestI18NSetupLink(t *testing.T) {
 	h.settle()
 	h.expectTranslated("share setup link", plain...)
 	h.a.links.share.st().Update(func(f *shareForm) { f.access, f.secret = "AKIAFORQUANT", "s" })
-	h.a.notifyDlg()
 	h.settle()
 	h.expectTranslated("share setup link with keys", append(plain, plainIn(map[string]bool{"AKIAFORQUANT": true}))...)
-	h.a.links.share.open = false
-	h.a.notifyDlg()
+	h.a.links.share.setOpen(false)
 	h.a.openPasteLink()
 	h.settle()
 	h.expectTranslated("paste setup link", plain...)
-	h.a.links.paste.open = false
-	h.a.notifyDlg()
+	h.a.links.paste.setOpen(false)
 	h.a.openSetupLink(core.SetupLink{Name: "Quant", Provider: core.ProviderS3, Endpoint: h.env.Srv.URL}.URL())
 	h.settle()
 	h.expectTranslated("account form from a link", append(plain, plainIn(map[string]bool{h.env.Srv.URL: true}))...)
@@ -202,7 +196,6 @@ func TestShareSetupLink(t *testing.T) {
 	h.snap("share-link-light")
 
 	h.a.links.share.st().Update(func(f *shareForm) { f.access, f.secret = "AKIAFORQUANT", "quant-secret" })
-	h.a.notifyDlg()
 	h.settle()
 	h.mustHave("Anyone who has this link can use these keys.")
 	h.mustNotHave("quant-secret", "Leave both empty") // the secret is copied, not shown; the warning replaces the hint

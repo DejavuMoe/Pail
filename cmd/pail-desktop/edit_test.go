@@ -180,7 +180,7 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 
 	h.mustClick("Edit Cache-Control")
 	h.typeAndEnter("no-cache")
-	h.a.sort = ui.SortOrder{Column: "name", Descending: true}
+	h.a.sortBySig.Set([]ui.SortOrder{{Column: "name", Descending: true}})
 	h.a.rebuildRows()
 	h.settle()
 	h.expectChosen("README.txt", "manifest.json")
@@ -192,7 +192,7 @@ func TestMultiSelectEditShowsMixedAndSaysHowMany(t *testing.T) {
 	h.mustNotHave("Save")
 	h.snap("headers-multi-save-light")
 	h.mustClick("Update 2 items")
-	if h.a.confirm.open {
+	if h.a.confirmOpenSig.Peek() {
 		t.Fatal("the multi-object save asked again")
 	}
 	h.waitToast("Saved")
@@ -748,14 +748,14 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			started, release := holdRequests(t, h, match)
 			h.chooseForHeaders("notes.txt")
 			vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
-			loc := h.a.scope
+			loc := h.a.scopeSig.Peek()
 			ref := core.ObjectRef{Key: "notes.txt", VersionID: vs[2].VersionID}
 			if action == "restore" {
 				h.a.restoreVersion(loc, ref)
 			} else {
 				h.a.askDeleteVersions(loc, []core.ObjectRef{ref})
-				h.a.confirm.run()
-				h.a.confirm = confirmState{}
+				h.a.confirm.Peek().run()
+				h.a.confirm.Set(confirmState{})
 				h.a.setConfirmOpen(false)
 			}
 			waitStarted(t, started)
