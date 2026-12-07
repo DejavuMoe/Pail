@@ -18,6 +18,13 @@ type clipData struct {
 
 func (c clipData) has() bool { return len(c.keys) > 0 }
 
+// draggedRows is the in-app drag payload carried when dragging rows from the
+// object table onto a folder row or breadcrumb segment.
+type draggedRows struct {
+	src  Scope
+	keys []string
+}
+
 // liveSelection is a selection of listed objects (not the deleted view) that
 // the table shows: chosen rows the folder filter hides do not count.
 func liveSelection(a *app) bool { return a.browsing() && a.selectedCount() > 0 && !a.mg.del.on }
@@ -31,6 +38,9 @@ func (a *app) copySelection(cut bool) {
 		return
 	}
 	a.mg.clip = clipData{loc: a.scope, keys: keys, cut: cut}
+	if a.listingRev != nil {
+		a.notifyListing()
+	}
 }
 
 // isCutRow reports whether key waits to be moved from the open folder.
@@ -64,6 +74,9 @@ func (a *app) transferKeys(src Scope, keys []string, dest Scope, move, clearClip
 			}
 			if clearClip {
 				a.mg.clip = clipData{}
+				if a.listingRev != nil {
+					a.notifyListing()
+				}
 			}
 			a.follow(id, a.copyDone(move, src, dest))
 		}
@@ -110,13 +123,10 @@ func copyFailedText(move bool, detail string) string {
 	return locales.ClipboardCopyFailed(detail)
 }
 
-// dropMove moves the selected rows into dest after a drag, as Cut and Paste
-// do: the drop is the decision, the move can be undone by dragging back, and
-// the toast says what moved.
-func (a *app) dropMove(dest Scope) {
-	src := a.scope
+// dropMoveKeys moves srcKeys from src into dest, skipping dest itself.
+func (a *app) dropMoveKeys(src Scope, srcKeys []string, dest Scope) {
 	var keys []string
-	for _, k := range a.selectedKeys() {
+	for _, k := range srcKeys {
 		if k != dest.Prefix {
 			keys = append(keys, k)
 		}
@@ -127,15 +137,19 @@ func (a *app) dropMove(dest Scope) {
 	a.transferKeys(src, keys, dest, true, false)
 }
 
-// dropTarget makes e take rows dragged from the object table: dest is the
-// folder they move into ("" key means not a target and the drop is ignored).
-// It reports whether rows are over e right now.
-func (a *app) dropTarget(e ui.Element, dest *Scope) bool {
-	_, over := ui.DragOver[any](e)
-	if _, ok := ui.Drop[any](e); ok && dest != nil && a.sel.Len() > 0 {
-		a.dropMove(*dest)
-	}
-	return over && dest != nil
+// dropTarget makes e take rows dragged from the object table and updates over
+// while eligible rows hover above it.
+func (a *app) dropTarget(e ui.Element, destFn func() (Scope, bool), over *ui.Signal[bool]) {
+	e.OnDragOver(func(_ draggedRows, in bool) {
+		_, ok := destFn()
+		over.Set(in && ok)
+	})
+	e.OnDrop(func(v draggedRows, _ ui.Point) {
+		over.Set(false)
+		if dest, ok := destFn(); ok {
+			a.dropMoveKeys(v.src, v.keys, dest)
+		}
+	})
 }
 
 // folderScope is the scope of a folder key below the open folder.

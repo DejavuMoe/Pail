@@ -3,18 +3,22 @@ package main
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/ui"
 )
 
-// viewCache holds what the frame derives from the listing, the choice, the
-// folder sizes and the clipboard, each with the counters it was computed at
-// (rawGen, rowsGen, sel.gen, sizeGen): a frame in which none of them moved
-// reads it back instead of walking the rows again.
+// viewCache holds derived values from the listing, the selection, the folder
+// sizes and the clipboard, each keyed by the generation counters it was
+// computed at so unchanged reads share one pass.
 type viewCache struct {
-	// builds counts how often each derived value was made (tests pin that a
-	// frame in which nothing moved makes none).
-	// folded counts the names rawIndex folded on the UI thread, rowText the
-	// rows whose cell texts were formatted (rowTexts).
+	// builds counts how often each derived value was built (tests pin that
+	// unchanged turns do not rebuild).
 	builds struct{ keys, selSum, folderSum, shown, sorted, clip, folded, rowText int }
+
+	// Reactive change detector for a.selSet (selGen in selection.go).
+	selVer       *ui.Memo[uint64]
+	selVerSet    *ui.Set[string]
+	selSeq       uint64
+	selVerQueued bool
 
 	// selectedKeys
 	keys              []string
@@ -22,7 +26,7 @@ type viewCache struct {
 	keysN             int
 	keysOK            bool
 
-	// selectionSig
+	// selectionSig (edit_props.go)
 	sig             string
 	sigSel, sigRows uint64
 	sigScope        Scope
@@ -46,7 +50,8 @@ type viewCache struct {
 	idleScope Scope
 	idleOK    bool
 
-	srt sortedCache // rebuildRows
+	srt        sortedCache    // rebuildRows
+	sortBySeen []ui.SortOrder // last multi-column sort rebuilt
 
 	// the clipboard's keys as a set (isCutRow), for the slice it was made from
 	clipFor []string
@@ -59,8 +64,7 @@ type viewCache struct {
 }
 
 // inClip reports whether key is on the in-app clipboard. The set is made once
-// per clipboard: a Ctrl+X of a thousand rows asked about every visible row on
-// every frame would otherwise scan the thousand each time.
+// per clipboard so cut-row checks stay O(1).
 func (a *app) inClip(key string) bool {
 	keys := a.mg.clip.keys
 	c := &a.vc
@@ -93,7 +97,6 @@ type rowText struct {
 const rowTextMax = 2048
 
 // syncRowTexts drops the texts kept when the rows or the language changed.
-// The table calls it once a frame, before its cells.
 func (a *app) syncRowTexts() {
 	c := &a.vc
 	lang := i18n.Locale()
@@ -108,10 +111,10 @@ func (a *app) syncRowTexts() {
 	c.textsRows, c.textsLang = a.rowsGen, lang
 }
 
-// rowTexts returns the texts of e's cells: formatted the first frame its row
-// shows, then read back until the rows or the language change, where they
-// were formatted for every row shown in every frame.
+// rowTexts returns the formatted cell texts for e, caching per row key until
+// the rows or language change.
 func (a *app) rowTexts(e *Entry) rowText {
+	a.syncRowTexts()
 	c := &a.vc
 	if t, ok := c.texts[e.Key]; ok {
 		return t

@@ -8,6 +8,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -123,8 +124,8 @@ func (a *app) anyIdle(keys []string) bool {
 // not being sized, whether or not it has a size already.
 func canSizeSelection(a *app) bool { return liveBrowsing(a) && a.anyIdle(a.selectedFolders()) }
 
-// canSizeShown is asked by the toolbar and the menu every frame; the answer
-// holds until the rows, the open folder or a folder's size state change.
+// canSizeShown is asked by the toolbar and the menu; the answer holds until
+// the rows, the open folder or a folder's size state change.
 func canSizeShown(a *app) bool {
 	if !liveBrowsing(a) {
 		return false
@@ -145,6 +146,7 @@ func (a *app) sizeFolders(keys []string) {
 	if a.sizes.by == nil {
 		a.sizes.by = map[string]*folderSize{}
 	}
+	changed := false
 	for _, k := range keys {
 		if a.sizeInFlight(k) {
 			continue
@@ -155,8 +157,12 @@ func (a *app) sizeFolders(keys []string) {
 		a.sizes.by[id] = &folderSize{scope: s, state: sizeQueued}
 		a.sizeGen++
 		a.sizes.queue = append(a.sizes.queue, id)
+		changed = true
 	}
 	a.pumpSizes()
+	if changed && a.sizeRev != nil {
+		a.notifySize()
+	}
 }
 
 // pumpSizes starts queued walks while fewer than folderSizeWorkers run.
@@ -189,6 +195,9 @@ func (a *app) walkFolder(fs *folderSize) {
 				a.post(func() {
 					if current() && fs.state == sizeRunning {
 						fs.est = p
+						if a.sizeRev != nil {
+							a.notifySize()
+						}
 					}
 				})
 			}
@@ -208,8 +217,11 @@ func (a *app) walkFolder(fs *folderSize) {
 			default:
 				fs.state, fs.est = sizeReady, est
 			}
-			if a.sort.Column == "size" {
+			if a.sortedBySize() {
 				a.sizeDirty = true // the folder moves to its place among the folders
+			}
+			if a.sizeRev != nil {
+				a.notifySize()
 			}
 		})
 	}()
@@ -219,6 +231,7 @@ func (a *app) walkFolder(fs *folderSize) {
 // the folder s, of the folders above it and of those below it, in its bucket.
 // Their walks stop.
 func (a *app) dropSizes(s Scope) {
+	changed := false
 	for id, fs := range a.sizes.by {
 		f := fs.scope
 		if f.AccountID != s.AccountID || f.Bucket != s.Bucket {
@@ -232,42 +245,120 @@ func (a *app) dropSizes(s Scope) {
 		}
 		delete(a.sizes.by, id)
 		a.sizeGen++
+		changed = true
+	}
+	if changed && a.sizeRev != nil {
+		a.notifySize()
 	}
 }
+
+type sizeCellKind uint8
+
+const (
+	sizeKindNone sizeCellKind = iota
+	sizeKindBusy
+	sizeKindFailed
+	sizeKindReady
+)
 
 // folderSizeCell is the Size cell of a folder row: a dash until it is asked
 // for, then a spinner with the running total, then the size (its object
 // count in the tooltip), or "Failed" with the reason.
-func (a *app) folderSizeCell(c *ui.Context, e *Entry) {
-	k := tk(c)
-	fs := a.folderSizeOf(e.Key)
-	box := ui.Row(c.Key("size")).FillWidth().Height(18).Gap(6).AlignItems(ui.Center).Justify(ui.End)
-	if a.dropRow(box, e) {
-		a.mg.dropKey = e.Key
-	}
-	text := func(s string, col ui.Color) {
-		ui.Text(c, s).FontSize(sizeSecondary).TextColor(col).SingleLine().TextAlign(ui.End)
-	}
-	switch {
-	case fs == nil:
-		box.Tooltip(locales.ObjectsSizeNotCalculated())
-		box.Children(func() { text(locales.ObjectsSizeUnknown(), k.TextSubtle) })
-	case fs.state == sizeQueued || fs.state == sizeRunning:
-		box.Tooltip(locales.ObjectsSizeCalculating())
-		box.Children(func() {
-			ui.Spinner(c).Size(12, 12)
-			if fs.est.Objects > 0 {
-				text(humanBytes(fs.est.Bytes), k.TextMuted)
+func (a *app) folderSizeCell(e Entry, dropKeySig *ui.Signal[string], realTheme *ui.Memo[*ui.Theme]) {
+	box := ui.Row().Key("size").Style(
+		style.Width(style.Fill), style.Height(18), style.Gap(6),
+		style.Align(style.Center), style.Justify(style.End),
+	)
+	a.dropRow(box, e, dropKeySig)
+	box.Tooltip(func() string {
+		a.sizeRev.Get()
+		a.scopeSig.Get()
+		a.langRev.Get()
+		fs := a.folderSizeOf(e.Key)
+		switch {
+		case fs == nil:
+			return locales.ObjectsSizeNotCalculated()
+		case fs.state == sizeQueued || fs.state == sizeRunning:
+			return locales.ObjectsSizeCalculating()
+		case fs.state == sizeFailed:
+			return locales.ObjectsSizeFailedTip(fs.err)
+		default:
+			return locales.ScopeCountSummary(locales.CommonObjects(fs.est.Objects), humanBytes(fs.est.Bytes))
+		}
+	})
+	kindMemo := ui.NewMemo(func() sizeCellKind {
+		a.sizeRev.Get()
+		a.scopeSig.Get()
+		fs := a.folderSizeOf(e.Key)
+		switch {
+		case fs == nil:
+			return sizeKindNone
+		case fs.state == sizeQueued || fs.state == sizeRunning:
+			return sizeKindBusy
+		case fs.state == sizeFailed:
+			return sizeKindFailed
+		default:
+			return sizeKindReady
+		}
+	})
+	box.Children(func() {
+		ui.DynamicOn(kindMemo.Get, func(kind sizeCellKind) {
+			switch kind {
+			case sizeKindNone:
+				ui.Text(func() string {
+					a.langRev.Get()
+					return locales.ObjectsSizeUnknown()
+				}).Style(
+					style.FontSize(sizeSecondary),
+					fgTok(func(k tokens) style.Color { return k.TextSubtle }),
+					style.SingleLine(true), style.TextAlign(style.End),
+				)
+			case sizeKindBusy:
+				ui.Themed(realTheme).Style(style.Background(style.Transparent)).Children(func() {
+					ui.Spinner().Style(style.Width(12), style.Height(12))
+				})
+				ui.Show(func() bool {
+					a.sizeRev.Get()
+					a.scopeSig.Get()
+					fs := a.folderSizeOf(e.Key)
+					return fs != nil && fs.est.Objects > 0
+				}, func() {
+					ui.Text(func() string {
+						a.sizeRev.Get()
+						a.scopeSig.Get()
+						fs := a.folderSizeOf(e.Key)
+						if fs == nil {
+							return ""
+						}
+						return humanBytes(fs.est.Bytes)
+					}).Style(
+						style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted),
+						style.SingleLine(true), style.TextAlign(style.End),
+					)
+				})
+			case sizeKindFailed:
+				ui.Icon(icons.Get("circle-alert")).Style(style.FontSize(12), style.TextColor(style.Palette.Danger))
+				ui.Text(func() string {
+					a.langRev.Get()
+					return locales.ObjectsSizeFailed()
+				}).Style(
+					style.FontSize(sizeSecondary), style.TextColor(style.Palette.Danger),
+					style.SingleLine(true), style.TextAlign(style.End),
+				)
+			case sizeKindReady:
+				ui.Text(func() string {
+					a.sizeRev.Get()
+					a.scopeSig.Get()
+					fs := a.folderSizeOf(e.Key)
+					if fs == nil {
+						return ""
+					}
+					return humanBytes(fs.est.Bytes)
+				}).Style(
+					style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted),
+					style.SingleLine(true), style.TextAlign(style.End),
+				)
 			}
 		})
-	case fs.state == sizeFailed:
-		box.Tooltip(locales.ObjectsSizeFailedTip(fs.err))
-		box.Children(func() {
-			ui.Icon(c, icons.Get("circle-alert")).FontSize(12).TextColor(k.Danger)
-			text(locales.ObjectsSizeFailed(), k.Danger)
-		})
-	default:
-		box.Tooltip(locales.ScopeCountSummary(locales.CommonObjects(fs.est.Objects), humanBytes(fs.est.Bytes)))
-		box.Children(func() { text(humanBytes(fs.est.Bytes), k.TextMuted) })
-	}
+	})
 }

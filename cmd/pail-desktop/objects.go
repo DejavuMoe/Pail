@@ -1,16 +1,21 @@
 package main
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// The object table's metrics. Its rows are built under a theme whose Spacing
-// is tableSpacing (table), which makes mygo's rows and header 8 units high and
-// pads its cells by 1.5 units vertically and 2.5 horizontally.
+// The object table's metrics. MyGo's table header is fixed at tableHeaderH
+// (32px), while data rows are built at tableRowH (30px) under a theme whose
+// Spacing is tableSpacing.
 const (
 	tableSpacing = 3.75
+	tableHeaderH = 32
 	tableRowH    = 8 * tableSpacing
 	cellPadX     = 2.5 * tableSpacing
 	cellPadY     = 1.5 * tableSpacing
@@ -18,14 +23,16 @@ const (
 )
 
 // objectColumns are the table columns, titled in the language shown now. The
-// check box column comes first and stays there: Fixed, it is neither moved
-// nor resized. Its width comes out of the name's minimum, so that the three
-// columns of the narrowest table still fit beside the inspector at 960.
+// check box column comes first and stays there: Fixed and Frozen, it is
+// neither moved nor resized, and stays pinned under the select-all overlay
+// when the table scrolls sideways. Its width comes out of the name's minimum,
+// so that the three columns of the narrowest table still fit beside the
+// inspector at 960.
 func objectColumns() []ui.TableColumn {
 	return []ui.TableColumn{
-		{ID: "check", Width: checkColW, Fixed: true},
+		{ID: "check", Width: checkColW, Fixed: true, Frozen: true},
 		{Title: locales.CommonName(), ID: "name", MinWidth: 180 - checkColW, Sortable: true},
-		{Title: locales.CommonSize(), ID: "size", Width: 96, MinWidth: 64, Align: ui.End, Sortable: true},
+		{Title: locales.CommonSize(), ID: "size", Width: 96, MinWidth: 64, Align: style.End, Sortable: true},
 		{Title: locales.ObjectsColType(), ID: "type", Width: 110, MinWidth: 64, Sortable: true},
 		{Title: locales.ObjectsColModified(), ID: "modified", Width: 140, MinWidth: 100, Sortable: true},
 		{Title: locales.ObjectsColClass(), ID: "class", Width: 130, MinWidth: 90, Sortable: true},
@@ -63,189 +70,527 @@ func visibleColumns(tier int) []ui.TableColumn {
 	}
 }
 
+func columnIDs(cols []ui.TableColumn) []string {
+	ids := make([]string, len(cols))
+	for i, c := range cols {
+		ids[i] = c.ID
+	}
+	return ids
+}
+
+// projectTableLayout derives the layout for the currently visible columns from
+// the canonical full layout. Narrow tier 2 keeps its own width budget so saved
+// wide widths never force horizontal scrolling at 960px.
+func projectTableLayout(full ui.TableLayout, cols []ui.TableColumn, tier int) ui.TableLayout {
+	vis := make(map[string]struct{}, len(cols))
+	for _, c := range cols {
+		vis[c.ID] = struct{}{}
+	}
+	var order []string
+	if len(full.Order) > 0 {
+		seen := make(map[string]struct{}, len(cols))
+		for _, id := range full.Order {
+			if _, ok := vis[id]; ok {
+				if _, dup := seen[id]; !dup {
+					seen[id] = struct{}{}
+					order = append(order, id)
+				}
+			}
+		}
+	}
+	var widths map[string]float32
+	if tier < 2 && len(full.Widths) > 0 {
+		for _, c := range cols {
+			if c.Fixed {
+				continue
+			}
+			if w, ok := full.Widths[c.ID]; ok {
+				if widths == nil {
+					widths = make(map[string]float32, len(cols))
+				}
+				widths[c.ID] = w
+			}
+		}
+	}
+	return ui.TableLayout{Order: order, Widths: widths}
+}
+
+// mergeTableLayout merges a visible-tier column reorder/resize back into the
+// canonical full layout: reordered visible IDs fill only the slots previously
+// occupied by visible movable columns, keeping hidden columns in their saved
+// positions and preserving their saved widths.
+func mergeTableLayout(full, visible ui.TableLayout, visibleIDs []string) ui.TableLayout {
+	allCols := objectColumns()
+	visSet := make(map[string]struct{}, len(visibleIDs))
+	for _, id := range visibleIDs {
+		visSet[id] = struct{}{}
+	}
+
+	var order []string
+	if len(visible.Order) > 0 {
+		fixed := make(map[string]bool, len(allCols))
+		for _, c := range allCols {
+			fixed[c.ID] = c.Fixed
+		}
+		movable := make([]string, 0, len(allCols))
+		seen := make(map[string]struct{}, len(allCols))
+		for _, id := range full.Order {
+			if isFixed, ok := fixed[id]; ok && !isFixed {
+				if _, dup := seen[id]; !dup {
+					seen[id] = struct{}{}
+					movable = append(movable, id)
+				}
+			}
+		}
+		for _, c := range allCols {
+			if !c.Fixed {
+				if _, dup := seen[c.ID]; !dup {
+					seen[c.ID] = struct{}{}
+					movable = append(movable, c.ID)
+				}
+			}
+		}
+		base := make([]string, 0, len(allCols))
+		for _, c := range allCols {
+			if c.Fixed {
+				base = append(base, c.ID)
+			} else {
+				base = append(base, movable[0])
+				movable = movable[1:]
+			}
+		}
+
+		visMovable := make([]string, 0, len(visibleIDs))
+		visSeen := make(map[string]struct{}, len(visibleIDs))
+		for _, id := range visible.Order {
+			if _, ok := visSet[id]; ok && !fixed[id] {
+				if _, dup := visSeen[id]; !dup {
+					visSeen[id] = struct{}{}
+					visMovable = append(visMovable, id)
+				}
+			}
+		}
+		for _, id := range base {
+			if _, ok := visSet[id]; ok && !fixed[id] {
+				if _, dup := visSeen[id]; !dup {
+					visSeen[id] = struct{}{}
+					visMovable = append(visMovable, id)
+				}
+			}
+		}
+
+		order = make([]string, len(base))
+		mi := 0
+		for i, id := range base {
+			if _, ok := visSet[id]; ok && !fixed[id] {
+				order[i] = visMovable[mi]
+				mi++
+			} else {
+				order[i] = id
+			}
+		}
+	} else {
+		order = slices.Clone(full.Order)
+	}
+
+	var widths map[string]float32
+	if len(full.Widths) > 0 {
+		widths = maps.Clone(full.Widths)
+	}
+	for _, id := range visibleIDs {
+		if w, ok := visible.Widths[id]; ok {
+			if widths == nil {
+				widths = make(map[string]float32, len(visible.Widths))
+			}
+			widths[id] = w
+		}
+	}
+	return ui.TableLayout{Order: order, Widths: widths}
+}
+
 // lastColInset is the room the right-most column keeps at its end, beside the
 // cell's own padding, so that its text stays clear of the scroll bar's slot
 // (scrollGutter).
 const lastColInset = scrollGutter - cellPadX
 
+type objectsViewMode uint8
+
+const (
+	objectsModeError objectsViewMode = iota
+	objectsModeLoading
+	objectsModeEmpty
+	objectsModeTable
+)
+
 // objects is the object table with its loading, error and empty states.
 // Dropping OS files on it uploads them into the current prefix.
-func (a *app) objects(c *ui.Context) {
-	k := tk(c)
-	zone := ui.Column(c).Grow(1).MinHeight(0).MinWidth(0)
-	if files := zone.DroppedFiles(); len(files) > 0 {
-		a.uploadPaths(files)
-	}
-	over := zone.FileDragOver()
-	zone.Children(func() {
+func (a *app) objects() {
+	fileDragOver := ui.NewSignal(false)
+	modeMemo := ui.NewMemo(func() objectsViewMode {
+		a.listingRev.Get()
+		err := a.listErrSig.Get()
+		loading := a.loadingSig.Get()
+		rows := a.rowsSig.Get()
 		switch {
-		case a.listErr != "" && len(a.rows) == 0:
-			a.listErrorBanner(c)
-		case a.loading && len(a.raw) == 0:
-			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Spinner(c).Size(22, 22)
-				mutedText(c, locales.ObjectsLoading(a.bucketLabel(a.scope.Bucket)))
-			})
-		case len(a.rows) == 0:
-			a.emptyState(c)
+		case err != "" && len(rows) == 0:
+			return objectsModeError
+		case loading && len(a.raw) == 0:
+			return objectsModeLoading
+		case len(rows) == 0:
+			return objectsModeEmpty
 		default:
-			if a.listErr != "" { // a later page failed: keep what was loaded
-				a.listErrorBanner(c)
-			}
-			a.table(c)
-			if !over && a.dropHintShown() {
-				a.dropHint(c)
-			}
+			return objectsModeTable
 		}
-		if over {
-			ui.Column(c).Absolute().Top(4).Left(4).Right(4).Bottom(4).PassThrough().Center().Gap(8).
-				Background(k.Selection.Alpha(0.5)).Border(1.5, k.Accent).Radius(RadiusPopover).Children(func() {
-				ui.Icon(c, icons.Get("upload")).FontSize(24).TextColor(k.Accent)
-				prefix := a.bucketLabel(a.scope.Bucket) + "/" + a.scope.Prefix
-				ui.Text(c, locales.ObjectsDropToUpload(prefix)).FontSize(sizeBody).FontWeight(500).TextColor(k.Text)
+	})
+	zone := ui.Column().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).
+		OnFileDrop(func(files []string) {
+			fileDragOver.Set(false)
+			if len(files) > 0 {
+				a.uploadPaths(files)
+			}
+		}).
+		OnFileDragOver(func(over bool) {
+			fileDragOver.Set(over)
+		})
+	zone.Children(func() {
+		ui.DynamicOn(modeMemo.Get, func(mode objectsViewMode) {
+			switch mode {
+			case objectsModeError:
+				a.listErrorBanner()
+			case objectsModeLoading:
+				ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+					ui.Spinner().Style(style.Width(22), style.Height(22))
+					mutedText(func() string {
+						a.langRev.Get()
+						return locales.ObjectsLoading(a.bucketLabel(a.scopeSig.Get().Bucket))
+					})
+				})
+			case objectsModeEmpty:
+				a.emptyState()
+			case objectsModeTable:
+				ui.Show(func() bool { return a.listErrSig.Get() != "" }, func() {
+					a.listErrorBanner() // a later page failed: keep what was loaded
+				})
+				a.table()
+				ui.Show(func() bool {
+					return !fileDragOver.Get() && a.dropHintShown()
+				}, func() {
+					a.dropHint()
+				})
+			}
+		})
+		ui.Show(fileDragOver, func() {
+			ui.Column().Style(
+				style.Position(style.Absolute), style.Top(4), style.Left(4), style.Right(4), style.Bottom(4),
+				style.Align(style.Center), style.Justify(style.Center), style.Gap(8),
+				style.Background(style.Palette.Selection.Alpha(0.5)),
+				style.BorderWidth(1.5), style.BorderColor(style.Palette.Accent),
+				style.Radius(RadiusPopover),
+			).PassThrough(true).Children(func() {
+				ui.Icon(icons.Get("upload")).Style(style.FontSize(24), style.TextColor(style.Palette.Accent))
+				ui.Text(func() string {
+					a.langRev.Get()
+					sc := a.scopeSig.Get()
+					return locales.ObjectsDropToUpload(a.bucketLabel(sc.Bucket) + "/" + sc.Prefix)
+				}).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text))
 			})
-		}
+		})
 	})
 }
 
-func (a *app) table(c *ui.Context) {
-	k := tk(c)
-	rows := a.rows
-	clear(a.rowRects)
-	clear(a.rowTops)
-	a.list.Key = func(i int) any { return rows[i].Key }
-	a.list.Label = func(i int) string { return rows[i].Name }
-	a.list.Selection = &a.sel.Selection
-	a.list.Selected = &a.cursor
-	a.list.Sort = &a.sort
-	// Reorder switches on dragging rows; what a drop on the table itself would
-	// mean (a new order) has no meaning for object keys, so it does nothing.
-	a.list.Reorder = func([]int, int) {}
-	prevDropKey := a.mg.dropKey
-	a.mg.dropKey = ""
-	// Rows paint their choice with the theme's Accent. the design spec gives
-	// the table the softer Selection token, so the rows are built under a
-	// theme whose Accent is that token; the rest of the frame keeps the real
-	// Accent.
-	defer tableThemeEdges(c, false)()
+func (a *app) table() {
+	readTok := tokensReader()
+	readTheme := themeReader()
+	realTheme := ui.NewMemo(readTheme)
 
-	cols := visibleColumns(a.lay.colTier)
-	inset := func(col int) float32 { return lastColInset * b2f(col == len(cols)-1) }
-	chosen := a.selectedCount()
-	everyBox := chosen >= 2 // the selection bar is up: every row shows its box
-	a.syncRowTexts()
-	// The cells of a row are built one after the other: its texts are looked
-	// up once for them all.
-	textRow, text := -1, rowText{}
-	cell := func(row, col int) {
-		e := &rows[row]
-		if row != textRow {
-			textRow, text = row, a.rowTexts(e)
+	type tableColsKey struct {
+		tier int
+		lang uint64
+	}
+	ui.DynamicOn(func() tableColsKey {
+		return tableColsKey{tier: a.layout().colTier, lang: a.langRev.Get()}
+	}, func(ck tableColsKey) {
+		cols := visibleColumns(ck.tier)
+		visIDs := columnIDs(cols)
+		inset := func(col int) float32 { return lastColInset * b2f(col == len(cols)-1) }
+
+		// Scoped column layout for the visible tier: merges reorders/resizes
+		// back into a.tableLayoutSig without losing hidden columns' positions
+		// or saved widths, and keeps narrow tier 2 on its own width budget.
+		viewLayoutSig := ui.NewSignalFunc(projectTableLayout(a.tableLayoutSig.Peek(), cols, ck.tier), ui.TableLayout.Equal)
+		ui.WatchFunc(a.tableLayoutSig.Get, func(full, _ ui.TableLayout) {
+			next := projectTableLayout(full, cols, ck.tier)
+			if ck.tier >= 2 {
+				next.Widths = viewLayoutSig.Peek().Widths
+			}
+			if !next.Equal(viewLayoutSig.Peek()) {
+				viewLayoutSig.Set(next)
+			}
+		}, ui.TableLayout.Equal)
+		viewLayoutInit := false
+		ui.WatchFunc(viewLayoutSig.Get, func(vis, _ ui.TableLayout) {
+			if !viewLayoutInit {
+				viewLayoutInit = true
+				return
+			}
+			if ck.tier >= 2 {
+				vis.Widths = nil
+			}
+			full := a.tableLayoutSig.Peek()
+			if vis.Equal(projectTableLayout(full, cols, ck.tier)) {
+				return
+			}
+			merged := mergeTableLayout(full, vis, visIDs)
+			if !merged.Equal(full) {
+				a.tableLayoutSig.Set(merged)
+			}
+		}, ui.TableLayout.Equal)
+
+		hoverKeySig := ui.NewSignal("")
+		hoverSel := ui.NewSelector(hoverKeySig)
+		dropKeySig := ui.NewSignal("")
+		dropSel := ui.NewSelector(dropKeySig)
+		everyBox := ui.NewMemo(func() bool { return a.selectedCount() >= 2 })
+
+		nameEls := map[string]ui.Element{}
+		checkEls := map[string]ui.Element{}
+
+		// Keep a.cursor aligned with the active selection for Shift+F10 context menus.
+		ui.Watch(a.selGen, func(_, _ uint64) {
+			if a.cursor >= 0 && a.cursor < len(a.rows) && a.selSet.PeekHas(a.rows[a.cursor].Key) {
+				return
+			}
+			a.cursor = -1
+			if keys := a.selectedKeys(); len(keys) > 0 {
+				if i, ok := a.byKey[keys[0]]; ok {
+					a.cursor = i
+				}
+			}
+		})
+
+		syncBounds := func(tb *ui.TableElement[Entry, string]) {
+			if tb == nil || !tb.Valid() {
+				return
+			}
+			a.tblRect = tb.Bounds()
+			for k, el := range nameEls {
+				if b := el.Bounds(); b.H > 0 {
+					a.rowRects[k] = b
+				}
+			}
+			for k, el := range checkEls {
+				if b := el.Bounds(); b.H > 0 {
+					a.rowTops[k] = b.Y
+				}
+			}
 		}
-		switch cols[col].ID {
-		case "check":
-			if a.rowCheck(c, row, e, everyBox, text.label) {
-				a.extendKey = e.Key
+
+		rowCell := func(e Entry, col int) {
+			text := a.rowTexts(&e)
+			switch cols[col].ID {
+			case "check":
+				a.rowCheck(e, everyBox, hoverSel, realTheme, text.label, checkEls)
+			case "name":
+				deletedMemo := ui.NewMemo(func() bool {
+					a.listingRev.Get()
+					a.deletedModeSig.Get()
+					return a.isDeletedRow(e.Key)
+				})
+				fadedMemo := ui.NewMemo(func() bool {
+					a.listingRev.Get()
+					a.deletedModeSig.Get()
+					return a.isDeletedRow(e.Key) || a.isCutRow(e.Key)
+				})
+				renamingMemo := ui.NewMemo(func() bool {
+					a.listingRev.Get()
+					return a.mg.ren.key == e.Key
+				})
+				cell := ui.Row().Key("name").Style(
+					style.Height(18), style.Gap(8), style.MinWidth(0), style.Align(style.Center),
+					style.When(func() bool { return dropSel.Is(e.Key) },
+						style.Background(ldActiveFill), style.Radius(RadiusSmall)),
+				)
+				a.dropRow(cell, e, dropKeySig)
+				nameEls[e.Key] = cell
+				ui.OnCleanup(func() {
+					if nameEls[e.Key] == cell {
+						delete(nameEls, e.Key)
+						delete(a.rowRects, e.Key)
+					}
+				})
+				cell.Children(func() {
+					ui.Icon(icons.ForKey(e.Key, e.Folder)).Style(
+						style.FontSize(16),
+						fgTok(func(k tokens) style.Color {
+							if e.Folder && !fadedMemo.Get() {
+								return k.FolderIcon
+							}
+							return k.TextSubtle
+						}),
+					)
+					ui.Show(renamingMemo, func() {
+						a.renameInput(e)
+					}, func() {
+						tipIfCut(ui.Text(e.Name).Style(
+							style.FontSize(sizeBody),
+							fgTok(func(k tokens) style.Color {
+								if fadedMemo.Get() {
+									return k.TextSubtle
+								}
+								return k.Text
+							}),
+							style.SingleLine(true), style.Grow(1), style.MinWidth(0),
+						), e.Name)
+						ui.Show(deletedMemo, func() {
+							badge(locales.ObjectsDeleted())
+						})
+					})
+				})
+			case "size":
+				if e.Folder {
+					a.folderSizeCell(e, dropKeySig, realTheme)
+				} else {
+					a.dataCell(e, "size", text.size, true, style.End, 0, false, dropKeySig)
+				}
+			case "type":
+				a.dataCell(e, "type", text.typ, true, style.Start, inset(col), false, dropKeySig)
+			case "modified":
+				a.dataCell(e, "modified", text.mod, true, style.Start, inset(col), e.Folder, dropKeySig)
+			case "class":
+				a.dataCell(e, "class", text.class, true, style.Start, inset(col), e.Folder, dropKeySig)
 			}
-		case "name":
-			deleted, cut := a.isDeletedRow(e.Key), a.isCutRow(e.Key)
-			faded := deleted || cut
-			cell := ui.Row(c.Key("name")).Height(18).Gap(8).MinWidth(0).AlignItems(ui.Center)
-			// Rows dragged over a folder move into it; over a file they are
-			// swallowed so the table shows no reorder marker.
-			hover := a.dropRow(cell, e)
-			if hover {
-				a.mg.dropKey = e.Key
-			}
-			over := hover || prevDropKey == e.Key
-			cell.Children(func() {
-				ic := ui.Icon(c, icons.ForKey(e.Key, e.Folder)).FontSize(16).TextColor(k.TextSubtle)
-				if e.Folder && !faded {
-					ic.TextColor(k.FolderIcon)
+		}
+
+		// The table and, over the empty header of its check box column, the
+		// select-all box and 1px header divider (siblings outside themedTable so
+		// they keep real Border, Accent and AccentText).
+		ui.Column().Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+			var tb *ui.TableElement[Entry, string]
+			themedTable(false, func() {
+				tb = ui.Table(a.rowsSig, func(e Entry) string { return e.Key }, cols, rowCell).
+					SelectMany(a.selSet).
+					SortBy(a.sortBySig).
+					Columns(viewLayoutSig).
+					DragRows(func(rows []int) any {
+						if a.mg.del.on || a.mg.ren.key != "" {
+							return nil
+						}
+						keys := make([]string, 0, len(rows))
+						for _, i := range rows {
+							if i >= 0 && i < len(a.rows) {
+								keys = append(keys, a.rows[i].Key)
+							}
+						}
+						if len(keys) == 0 {
+							return nil
+						}
+						return draggedRows{src: a.scope, keys: keys}
+					}).
+					DragLabel(func(rows []int) string {
+						if len(rows) > 0 && rows[0] >= 0 && rows[0] < len(a.rows) {
+							return a.rows[rows[0]].Name
+						}
+						return ""
+					}).
+					OnActivate(func(Entry) { a.openSelected() }).
+					RowLabel(func(e Entry) string { return e.Name }).
+					RowHeight(tableRowH).
+					Label(func() string {
+						a.langRev.Get()
+						return locales.ObjectsTable()
+					}).
+					Style(style.Grow(1), style.MinHeight(0))
+			})
+
+			a.rowsTable = tb
+			a.drag.syncBounds = func() { syncBounds(tb) }
+			ui.OnCleanup(func() {
+				a.stopDragScroll()
+				if a.rowsTable == tb {
+					a.rowsTable = nil
 				}
-				if a.mg.ren.key == e.Key {
-					a.renameInput(c, *e)
-					return
-				}
-				col := k.Text
-				if faded {
-					col = k.TextSubtle
-				}
-				tipIfCut(ui.Text(c, e.Name).FontSize(sizeBody).TextColor(col).SingleLine().Grow(1).MinWidth(0), e.Name)
-				if deleted {
-					badge(c, locales.ObjectsDeleted())
+				a.drag.syncBounds = nil
+				a.mg.dropKey = ""
+				clear(a.rowRects)
+				clear(a.rowTops)
+			})
+
+			// Blank-space drag selection & click-to-clear on the scrollable rows body.
+			tb.Rows.OnPointer(a.dragSelRowsPointer)
+
+			// Track which row is under the pointer so its checkbox fades in.
+			tb.Rows.OnPointerMove(func(x, y float32) {
+				syncBounds(tb)
+				_, wy := tb.Rows.LocalToWindow(x, y)
+				key := a.rowKeyAtWindowY(wy)
+				a.hoverKey = key
+				hoverKeySig.Set(key)
+			})
+			tb.Rows.OnHover(func(in bool) {
+				if !in {
+					a.hoverKey = ""
+					hoverKeySig.Set("")
 				}
 			})
-			if over {
-				cell.Background(k.ActiveFill).Radius(RadiusSmall)
-			}
-			a.rowRects[e.Key] = cell.Bounds()
-		case "size":
-			if e.Folder {
-				a.folderSizeCell(c, e)
-			} else {
-				a.dataCell(c, e, "size", text.size, true, ui.End, 0, false)
-			}
-		case "type":
-			a.dataCell(c, e, "type", text.typ, true, ui.Start, inset(col), false)
-		case "modified":
-			a.dataCell(c, e, "modified", text.mod, true, ui.Start, inset(col), e.Folder)
-		case "class":
-			a.dataCell(c, e, "class", text.class, true, ui.Start, inset(col), e.Folder)
-		}
-	}
-	// The table and, over the empty header of its check box column, the
-	// select-all box: mygo's headers show their title alone.
-	var tbl ui.Element
-	ui.Column(c).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
-		tbl = ui.Table(c, &a.list, cols, len(rows), cell).Grow(1).MinHeight(0).Label(locales.ObjectsTable())
-		a.sel.sync() // the table's keys, clicks and Ctrl+A change the choice in mygo
-		a.selectAllBox(c, chosen)
-		tableHeaderLine(c)
+
+			// Draw the rubber-band marquee box and keep live geometry synced for
+			// keyboard context menus and tests.
+			tb.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				a.tblRect = r
+				for k, el := range nameEls {
+					if b := el.Bounds(); b.H > 0 {
+						a.rowRects[k] = b
+					}
+				}
+				for k, el := range checkEls {
+					if b := el.Bounds(); b.H > 0 {
+						a.rowTops[k] = b.Y
+					}
+				}
+				if box, ok := a.dragSelRect(r); ok {
+					k := ui.Untrack(readTok)
+					p.Fill(box, k.Selection.Alpha(0.5), 2)
+					p.Border(box, k.Accent, 1, 2)
+				}
+			})
+
+			// Esc gives up a drag selecting rows, or clears the choice.
+			tb.Rows.OnShortcut(0, ui.KeyEscape, func() {
+				if a.drag.on {
+					a.dragSelCancel()
+				} else if a.selSet.PeekLen() > 0 && a.mg.ren.key == "" {
+					a.clearSelection()
+				}
+			})
+
+			a.contextMenu(tb.Element, menuSpec{
+				name:  locales.MenuObjectActions(),
+				keyAt: a.cursorCorner,
+			}, a.buildMenu)
+
+			a.selectAllBox()
+			tableHeaderLine()
+		})
 	})
-	a.tblRect = tbl.Bounds()
-	tbl.HandleInput(a.dragSelInput)
-	a.dragSelFrame(c)
-	tbl.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if box, ok := a.dragSelRect(r); ok {
-			p.Fill(box, k.Selection.Alpha(0.5), 2)
-			p.Stroke(box, k.Accent, 2, 1)
-		}
-	})
-	if key := a.extendKey; key != "" {
-		a.extendKey = ""
-		if i, ok := a.byKey[key]; ok {
-			a.list.ExtendTo(i)
-			a.sel.sync()
-		}
-	}
-	// Esc gives up a drag selecting rows, or clears the choice.
-	if (a.drag.on || a.sel.Len() > 0 && a.mg.ren.key == "") && tbl.Shortcut(0, ui.KeyEscape) {
-		if a.drag.on {
-			a.dragSelCancel()
-		} else {
-			a.clearSelection()
-		}
-	}
-	a.hoverKey = a.rowUnderPointer(tbl)
-	// While a row is renamed, Shift+F10 is the name input's own editing menu.
-	a.contextMenu(tbl, menuSpec{name: locales.MenuObjectActions(), keyAt: a.cursorCorner, noKeys: a.mg.ren.key != ""}, a.buildMenu)
-	if tbl.Submitted() {
-		a.openSelected()
-	}
 }
 
 // dropHintMinRoom is the empty room below the last row that a short list needs
 // before it shows the drop hint.
 const dropHintMinRoom = 120
 
-// dropHintRoom is the height left empty below the last row, from this frame's
+// dropHintRoom is the height left empty below the last row, from the current
 // layout: the body above the status bar and the transfers panel (shell.go) less
 // the top bar, the path bar and, with two or more rows chosen, the selection
-// bar, then the header and the rows. It is not read from Element.Bounds, which
-// lags a frame behind a resize.
+// bar, then the header and the rows.
 func (a *app) dropHintRoom() float32 {
-	room := a.bodyH - topBarH - pathBarH - tableBodyTop - float32(len(a.rows))*tableRowH
+	bh := a.bodyH
+	if a.bodyHMemo != nil {
+		bh = a.bodyHMemo.Get()
+	}
+	if a.listingRev != nil {
+		a.listingRev.Get()
+	}
+	room := bh - topBarH - pathBarH - tableBodyTop - float32(len(a.rows))*tableRowH
 	if a.selectedCount() >= 2 {
 		room -= selBarH
 	}
@@ -256,6 +601,12 @@ func (a *app) dropHintRoom() float32 {
 // hint: nothing loading, no filter, no deleted view, a failed page leaves the
 // banner in the way, and uploads possible here.
 func (a *app) dropHintShown() bool {
+	if a.listingRev != nil {
+		a.listingRev.Get()
+	}
+	if a.cmdRev != nil {
+		a.cmdRev.Get()
+	}
 	if a.loading || a.search != "" || a.mg.del.on || a.listErr != "" || len(a.rows) == 0 {
 		return false
 	}
@@ -267,78 +618,113 @@ func (a *app) dropHintShown() bool {
 
 // dropHint is the one line in the empty area below a short list. It is
 // pass-through: clicks, the rubber band and the context menu reach the table.
-func (a *app) dropHint(c *ui.Context) {
-	k := tk(c)
-	ui.Row(c.Key("drophint")).Absolute().Left(0).Right(0).Bottom(0).Top(tableBodyTop + float32(len(a.rows))*tableRowH).
-		PassThrough().Center().Gap(6).Children(func() {
-		ui.Icon(c, icons.Get("upload")).FontSize(14).TextColor(k.TextSubtle)
-		ui.Text(c, locales.ObjectsDropHint()).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine()
+func (a *app) dropHint() {
+	ui.Row().Key("drophint").Style(
+		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Top(func() float32 {
+			a.listingRev.Get()
+			return tableBodyTop + float32(len(a.rows))*tableRowH
+		}),
+		style.Align(style.Center), style.Justify(style.Center), style.Gap(6),
+	).PassThrough(true).Children(func() {
+		ui.Icon(icons.Get("upload")).Style(
+			style.FontSize(14),
+			fgTok(func(k tokens) style.Color { return k.TextSubtle }),
+		)
+		ui.Text(func() string {
+			a.langRev.Get()
+			return locales.ObjectsDropHint()
+		}).Style(
+			style.FontSize(sizeSecondary),
+			fgTok(func(k tokens) style.Color { return k.TextSubtle }),
+			style.SingleLine(true),
+		)
 	})
 }
 
-// rowCheck is the check box of row i, showing whether it is chosen. It shows
-// on the row under the pointer, on chosen rows and, with every, on all rows;
+// rowCheck is the check box of row e, showing whether it is chosen. It shows
+// on the row under the pointer, on chosen rows and, with everyBox, on all rows;
 // elsewhere it is transparent and keeps its place. Its target is the whole
-// cell, padding included. A click adds the row to the choice or takes it out,
-// as a Ctrl/Cmd-click does, and leaves the other rows as they are; it reports
-// a Shift-click, which the table extends the choice to once it is built. The
-// box takes no focus: the press lands on the table, which keeps the keys.
-func (a *app) rowCheck(c *ui.Context, i int, e *Entry, every bool, label string) (extend bool) {
-	on := a.sel.Has(e.Key)
-	hit := ui.Row(c.Key("check")).Width(checkColW).Height(tableRowH).Margin(-cellPadY, -cellPadX).Center().
-		Role(ui.RoleCheckBox).Checked(on).Label(label)
-	if b := hit.Bounds(); b.H > 0 {
-		a.rowTops[e.Key] = b.Y
-	}
-	// The table takes the pointer's presses on the box (dragSelInput); a
-	// click comes from assistive technology.
-	if hit.Clicked() {
-		if hit.ClickModifiers()&ui.Shift != 0 {
-			extend = true
-		} else {
-			if on {
-				a.sel.Remove(e.Key)
-			} else {
-				a.sel.Add(e.Key)
-			}
-			on = !on
-			a.cursor = i
-		}
-	}
-	st := checkOff
-	if on {
-		st = checkOn
-	}
-	shown := on || every || a.hoverKey == e.Key || hit.Hovered()
-	hit.Children(func() {
-		box := checkBox(c, st, hit.Hovered(), false)
-		if !shown {
-			box.Opacity(0) // its column stays, so the names do not move
+// cell, padding included.
+func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[string], realTheme *ui.Memo[*ui.Theme], label string, checkEls map[string]ui.Element) {
+	hit := ui.Row().Key("check").Group().Style(
+		style.Width(checkColW), style.Height(tableRowH), style.Margin(0, -10),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Role(ui.RoleCheckBox).Checked(func() bool { return a.selSet.Has(e.Key) }).Label(label)
+	checkEls[e.Key] = hit
+	ui.OnCleanup(func() {
+		if checkEls[e.Key] == hit {
+			delete(checkEls, e.Key)
+			delete(a.rowTops, e.Key)
 		}
 	})
-	return extend
+	hit.OnPointer(func(ev ui.PointerEvent) {
+		a.dragSelCheckPointer(e.Key, ev)
+	})
+	// Assistive-technology click (mouse clicks are handled on PointerRelease in
+	// dragSelCheckPointer, which sets skipClick so OnClick does not double-fire).
+	hit.OnClick(func() {
+		if a.drag.skipClick {
+			a.drag.skipClick = false
+			return
+		}
+		a.toggleCheckRow(e.Key, ui.Current().Modifiers())
+	})
+	hit.Children(func() {
+		ui.Themed(realTheme).Style(style.Background(style.Transparent)).Children(func() {
+			box := checkBox(func() checkState {
+				if a.selSet.Has(e.Key) {
+					return checkOn
+				}
+				return checkOff
+			}, ui.Element{})
+			box.Style(ui.LiveOpacity(func() float32 {
+				if a.selSet.Has(e.Key) || everyBox.Get() || hoverSel.Is(e.Key) {
+					return 1
+				}
+				return 0
+			}))
+		})
+	})
 }
 
 // selectAllBox is the select-all check box over the header of the check box
 // column: checked when every row shown is chosen, mixed when some are. A
 // click chooses every row shown, as Ctrl/Cmd+A does, or none when all are.
-func (a *app) selectAllBox(c *ui.Context, chosen int) {
+func (a *app) selectAllBox() {
 	cmd := a.cmd("selectall")
-	st := selectAllState(chosen, len(a.rows))
-	box := ui.Row(c.Key("selectall")).Absolute().Top(0).Left(0).Width(checkColW).Height(tableRowH).Center().
-		Role(ui.RoleCheckBox).Checked(st == checkOn).Label(cmd.text()).Tooltip(cmd.tooltip())
-	if st == checkMixed {
-		box.Mixed()
-	}
-	if box.Clicked() {
-		if st == checkOn {
+	stMemo := ui.NewMemo(func() checkState {
+		a.listingRev.Get()
+		return selectAllState(a.selectedCount(), len(a.rows))
+	})
+	box := ui.Row().Key("selectall").Group().Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0),
+		style.Width(checkColW), style.Height(tableHeaderH),
+		style.Align(style.Center), style.Justify(style.Center),
+	).Role(ui.RoleCheckBox).
+		Checked(func() bool { return stMemo.Get() == checkOn }).
+		AccessMixed(func() bool { return stMemo.Get() == checkMixed }).
+		Label(func() string {
+			a.langRev.Get()
+			return cmd.text()
+		}).
+		Tooltip(func() string {
+			a.langRev.Get()
+			return cmd.tooltip()
+		})
+	box.OnClick(func() {
+		if stMemo.Peek() == checkOn {
 			a.clearSelection()
 		} else {
 			a.selectAll()
 		}
-		a.list.Focus(c)
-	}
-	box.Children(func() { checkBox(c, st, box.Hovered(), false) })
+		if a.rowsTable != nil {
+			a.rowsTable.Rows.Focus()
+		}
+	})
+	box.Children(func() {
+		checkBox(stMemo.Get, ui.Element{})
+	})
 }
 
 // selectAllState is the select-all box with chosen of n rows shown chosen.
@@ -361,32 +747,47 @@ func (a *app) openSelected() {
 	if key := keys[0]; key[len(key)-1] == '/' {
 		a.openPrefix(key)
 	} else {
-		a.inspectorOpen, a.inspTab = true, 0
+		a.setInspectorOpen(true)
+		a.setInspTab(0)
 	}
 }
 
-func (a *app) listErrorBanner(c *ui.Context) {
-	errorBanner(c, nil, locales.ObjectsListFailed(a.scope.Bucket, a.listErr), a.loading, a.reload)
+func (a *app) listErrorBanner() {
+	errorBanner(nil, func() string {
+		a.langRev.Get()
+		return locales.ObjectsListFailed(a.scopeSig.Get().Bucket, a.listErrSig.Get())
+	}, a.loadingSig, a.reload)
 }
 
-func (a *app) emptyState(c *ui.Context) {
-	ui.Column(c).Grow(1).Center().Gap(4).Children(func() {
-		name, title, sub := "folder-open", locales.ObjectsEmptyTitle(), locales.ObjectsEmptySub()
-		if a.mg.del.on {
-			name, title, sub = "trash-2", locales.ObjectsNoDeletedTitle(), locales.ObjectsNoDeletedSub()
-		}
-		if a.search != "" {
-			name, title, sub = "search", locales.ObjectsNoMatchesTitle(), locales.ObjectsNoMatchesSub(a.search)
-		}
-		emptyLines(c, name, title, sub)
-		if a.search != "" {
-			ghostButton(c, nil, locales.ObjectsClearFilter(), locales.ObjectsClearFilter(), false).Margin(12, 0, 0, 0).OnClick(func() { a.search = ""; a.rebuildRows() })
-		}
+func (a *app) emptyState() {
+	ui.Column().Style(style.Grow(1), style.Align(style.Center), style.Justify(style.Center), style.Gap(4)).Children(func() {
+		ui.Dynamic(func() {
+			a.langRev.Get()
+			del := a.deletedModeSig.Get()
+			search := a.searchSig.Get()
+			name, title, sub := "folder-open", locales.ObjectsEmptyTitle(), locales.ObjectsEmptySub()
+			if del {
+				name, title, sub = "trash-2", locales.ObjectsNoDeletedTitle(), locales.ObjectsNoDeletedSub()
+			}
+			if search != "" {
+				name, title, sub = "search", locales.ObjectsNoMatchesTitle(), locales.ObjectsNoMatchesSub(search)
+			}
+			emptyLines(name, title, sub)
+			if search != "" {
+				ghostButton(nil, locales.ObjectsClearFilter(), locales.ObjectsClearFilter(), false).
+					Style(style.Margin(12, 0, 0, 0)).
+					OnClick(func() {
+						a.search = ""
+						a.searchSig.Set("")
+						a.rebuildRows()
+					})
+			}
+		})
 	})
 }
 
 // dropDest is the folder rows dropped on e move into; false for anything that
-// is not a folder (a drop is then swallowed).
+// is not a folder.
 func (a *app) dropDest(e *Entry) (Scope, bool) {
 	if !e.Folder || a.mg.del.on {
 		return Scope{}, false
@@ -394,42 +795,53 @@ func (a *app) dropDest(e *Entry) (Scope, bool) {
 	return a.folderScope(e.Key), true
 }
 
-// dropRow is dropTarget for a cell of e's row: the folder the rows move into
-// is worked out only while rows are dragged over the cell or dropped on it,
-// not for every folder cell of every frame.
-func (a *app) dropRow(cell ui.Element, e *Entry) bool {
-	_, over := ui.DragOver[any](cell)
-	_, dropped := ui.Drop[any](cell)
-	if !over && !dropped {
-		return false
+// dropRow wires drag-over and drop handlers on a cell of a folder row.
+func (a *app) dropRow(cell ui.Element, e Entry, dropKeySig *ui.Signal[string]) {
+	if !e.Folder {
+		return
 	}
-	dest, ok := a.dropDest(e)
-	if !ok {
-		return false
-	}
-	if dropped && a.sel.Len() > 0 {
-		a.dropMove(dest)
-	}
-	return over
+	cell.OnDragOver(func(_ draggedRows, over bool) {
+		if _, ok := a.dropDest(&e); !ok {
+			return
+		}
+		if over {
+			a.mg.dropKey = e.Key
+			dropKeySig.Set(e.Key)
+		} else if dropKeySig.Peek() == e.Key {
+			a.mg.dropKey = ""
+			dropKeySig.Set("")
+		}
+	})
+	cell.OnDrop(func(v draggedRows, _ ui.Point) {
+		if dropKeySig.Peek() == e.Key {
+			a.mg.dropKey = ""
+			dropKeySig.Set("")
+		}
+		if dest, ok := a.dropDest(&e); ok {
+			a.dropMoveKeys(v.src, v.keys, dest)
+		}
+	})
 }
 
 // dataCell is a secondary table cell that, like the name, takes rows dropped
 // on its row. tail is extra room kept at its end (lastColInset in the last
 // column).
-func (a *app) dataCell(c *ui.Context, e *Entry, id, text string, show bool, align ui.Align, tail float32, dash bool) {
-	box := ui.Row(c.Key(id)).FillWidth().Height(18).Padding(0, tail, 0, 0).AlignItems(ui.Center)
-	if align == ui.End {
-		box.Justify(ui.End)
+func (a *app) dataCell(e Entry, id, text string, show bool, align style.Alignment, tail float32, dash bool, dropKeySig *ui.Signal[string]) {
+	justify := style.Start
+	if align == style.End {
+		justify = style.End
 	}
-	if a.dropRow(box, e) {
-		a.mg.dropKey = e.Key
-	}
+	box := ui.Row().Key(id).Style(
+		style.Width(style.Fill), style.Height(18),
+		style.Padding(0, tail, 0, 0), style.Align(style.Center), style.Justify(justify),
+	)
+	a.dropRow(box, e, dropKeySig)
 	box.Children(func() {
 		if dash {
-			subtleText(c, text).SingleLine() // a folder has no value here
+			subtleText(text).Style(style.SingleLine(true)) // a folder has no value here
 			return
 		}
-		secondaryCell(c, text, show, align)
+		secondaryCell(text, show, align)
 	})
 }
 
@@ -442,27 +854,24 @@ func folderDash(e *Entry, text string) string {
 }
 
 // secondaryCell is a 12px muted table cell, empty when show is false.
-func secondaryCell(c *ui.Context, s string, show bool, align ui.Align) {
+func secondaryCell(s string, show bool, align style.Alignment) {
 	if !show {
 		return
 	}
-	t := ui.Text(c, s).FontSize(sizeSecondary).TextColor(tk(c).TextMuted).SingleLine()
-	if align == ui.End {
-		t.TextAlign(ui.End)
+	t := ui.Text(s).Style(
+		style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted),
+		style.SingleLine(true),
+	)
+	if align == style.End {
+		t.Style(style.TextAlign(style.End))
 	}
 }
 
-// rowUnderPointer returns the key of the visible row under the pointer ("" over
-// blank space or the header). Table rows are hit areas of their own, so the
-// cells' previous-frame bounds are matched against the pointer instead.
-func (a *app) rowUnderPointer(tbl ui.Element) string {
-	px, py, over := tbl.PointerPosition()
-	if !over {
-		return ""
-	}
-	_, y := tbl.LocalToWindow(px, py)
+// rowKeyAtWindowY returns the key of the mounted row whose vertical span
+// contains window coordinate wy, or "" if over blank space or the header.
+func (a *app) rowKeyAtWindowY(wy float32) string {
 	for key, r := range a.rowRects {
-		if y >= r.Y && y < r.Y+r.H {
+		if wy >= r.Y && wy < r.Y+r.H {
 			return key
 		}
 	}

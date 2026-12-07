@@ -7,6 +7,7 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -15,7 +16,7 @@ type renameState struct {
 	key   string // the row being renamed, "" when none
 	name  string
 	err   string
-	fresh int // frames before a lost focus ends the edit
+	fresh int // kept for compatibility with state inspection
 }
 
 func canRename(a *app) bool {
@@ -31,9 +32,17 @@ func (a *app) startRename() {
 	}
 	e := a.rows[a.byKey[keys[0]]]
 	a.mg.ren = renameState{key: e.Key, name: e.Name, fresh: 3}
+	if a.listingRev != nil {
+		a.notifyListing()
+	}
 }
 
-func (a *app) cancelRename() { a.mg.ren = renameState{} }
+func (a *app) cancelRename() {
+	a.mg.ren = renameState{}
+	if a.listingRev != nil {
+		a.notifyListing()
+	}
+}
 
 // renameError validates the new name of e; "" means valid.
 func (a *app) renameError(e Entry, name string) string {
@@ -83,6 +92,9 @@ func (a *app) commitRename(fromEnter bool) {
 		}
 		r.err = msg
 		a.toast(msg)
+		if a.listingRev != nil {
+			a.notifyListing()
+		}
 		return
 	}
 	loc, key := a.scope, e.Key
@@ -109,7 +121,7 @@ func (a *app) commitRename(fromEnter bool) {
 				}
 				// The renamed row stays chosen under its new name, unless
 				// something else was chosen while the rename ran.
-				if k, one := a.soleSelected(); loc == a.scope && (a.sel.Len() == 0 || one && k == key) {
+				if k, one := a.soleSelected(); loc == a.scope && (a.selSet.PeekLen() == 0 || one && k == key) {
 					sel := loc.Prefix + name
 					if isFolderKey(key) {
 						sel += "/"
@@ -127,35 +139,57 @@ func (a *app) commitRename(fromEnter bool) {
 }
 
 // renameInput is the name cell while its row is being renamed.
-func (a *app) renameInput(c *ui.Context, e Entry) {
-	k := tk(c)
-	r := &a.mg.ren
-	invalid := r.err != "" || (strings.TrimSpace(r.name) != e.Name && a.renameError(e, strings.TrimSpace(r.name)) != "")
-	box := ui.Row(c.Key("rename")).Height(24).Padding(0, 6).Radius(RadiusControl).AlignItems(ui.Center).Background(k.Surface).Grow(1).MinWidth(0).Margin(-3, 0)
-	if invalid {
-		box.Border(1, k.Danger)
-	} else {
-		box.Border(1, k.Focus)
-	}
-	var in ui.Element
-	box.Children(func() {
-		in = ui.TextInputBase(c.Key("rename-in"), &r.name).Label(locales.RenameLabel()).AutoFocus().FontSize(sizeBody).Grow(1).MinWidth(0)
+func (a *app) renameInput(e Entry) {
+	draftSig := ui.NewSignal(a.mg.ren.name)
+	errSig := ui.NewSignal(a.mg.ren.err)
+	invalid := ui.NewMemo(func() bool {
+		a.listingRev.Get()
+		if a.mg.ren.err != "" || errSig.Get() != "" {
+			return true
+		}
+		d := strings.TrimSpace(draftSig.Get())
+		return d != e.Name && a.renameError(e, d) != ""
 	})
-	if in.Changed() {
-		r.err = ""
-	}
-	switch {
-	case in.Submitted():
-		a.commitRename(true)
-	case in.Shortcut(0, ui.KeyEscape):
-		a.cancelRename()
-	case r.fresh > 0:
-		// Select the base name, not the extension, while the field settles.
-		in.SetTextSelection(0, utf8.RuneCountInString(renameStem(e)))
-		r.fresh--
-	case !in.Focused():
-		a.commitRename(false)
-	}
+	box := ui.Row().Key("rename").Style(
+		s.Height(24), s.Padding(0, 6), s.Radius(RadiusControl), s.Align(s.Center),
+		s.Background(s.Palette.Surface), s.Grow(1), s.MinWidth(0), s.Margin(-3, 0),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Focus),
+		s.When(invalid, s.BorderColor(s.Palette.Danger)),
+	)
+	box.Children(func() {
+		in := ui.TextInputBase(draftSig).OnSubmit(func() {
+			a.mg.ren.name = draftSig.Peek()
+			a.commitRename(true)
+		})
+		in.Key("rename-in").Label(func() string {
+			a.langRev.Get()
+			return locales.RenameLabel()
+		}).AutoFocus().Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
+		in.OnChange(func() {
+			a.mg.ren.name = draftSig.Peek()
+			a.mg.ren.err = ""
+			errSig.Set("")
+		})
+		in.OnShortcut(0, ui.KeyEscape, func() {
+			a.cancelRename()
+		})
+		seenFocus := false
+		in.OnFocus(func(focused bool) {
+			if focused {
+				if !seenFocus {
+					seenFocus = true
+					// Select the base name, not the extension, on initial focus.
+					in.SetTextSelection(0, utf8.RuneCountInString(renameStem(e)))
+					a.mg.ren.fresh = 0
+				}
+				return
+			}
+			if seenFocus && a.mg.ren.key == e.Key {
+				a.mg.ren.name = draftSig.Peek()
+				a.commitRename(false)
+			}
+		})
+	})
 }
 
 // renameStem is the part of the name a rename selects first: the whole name of

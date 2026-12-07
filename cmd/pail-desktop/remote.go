@@ -7,6 +7,7 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -45,23 +46,25 @@ func (a *app) bucketRegion(bucket string) string {
 // remoteNotice is a Danger-tinted box: a cloud icon, the heading "On the
 // storage service", msg, and the account and service the change goes to.
 // Three cues (icon, wash and heading) tell it from a warning about Pail itself.
-func (a *app) remoteNotice(c *ui.Context, msg, bucket string) {
-	k := tk(c)
+func (a *app) remoteNotice(msg, bucket string) {
 	ac := a.account()
-	ui.Column(c).Gap(8).Padding(10, 12).Radius(RadiusControl).
-		Background(k.Danger.Alpha(0.10)).Border(1, k.Danger.Alpha(0.35)).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+	ui.Column().Style(
+		s.Gap(8), s.Padding(10, 12), s.Radius(RadiusControl),
+		s.Background(s.Palette.Danger.Alpha(0.10)),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Danger.Alpha(0.35)),
+	).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Start)).Children(func() {
 			// 2 down puts the cloud's middle on the middle of the heading's
 			// capitals (13px, 600), as the icons of the sidebar sit on theirs.
-			ui.Icon(c, icons.Get("cloud")).FontSize(14).TextColor(k.Danger).Shrink(0).Margin(2, 0, 0, 0)
-			ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-				ui.Text(c, locales.RemoteHeading()).FontSize(sizeBody).FontWeight(600).TextColor(k.Text)
-				ui.Text(c, msg).FontSize(sizeSecondary).TextColor(k.Text)
+			ui.Icon(icons.Get("cloud")).Style(s.FontSize(14), s.TextColor(s.Palette.Danger), s.NoShrink(true), s.Margin(2, 0, 0, 0))
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Text(locales.RemoteHeading()).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.Text))
+				ui.Text(msg).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text))
 			})
 		})
-		ui.Column(c).Gap(6).Padding(0, 0, 0, 22).Children(func() {
-			fieldRow(c, locales.CommonAccount(), ac.Name, false)
-			fieldRow(c, locales.RemoteService(), serviceLabel(ac, a.bucketRegion(bucket)), false)
+		ui.Column().Style(s.Gap(6), s.Padding(0, 0, 0, 22)).Children(func() {
+			fieldRow(locales.CommonAccount(), ac.Name, false)
+			fieldRow(locales.RemoteService(), serviceLabel(ac, a.bucketRegion(bucket)), false)
 		})
 	})
 }
