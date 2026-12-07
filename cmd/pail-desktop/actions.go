@@ -252,7 +252,8 @@ func (a *app) uploadPaths(paths []string) {
 				})))
 				return
 			}
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.addWatch(gid, &watch{loc: loc, kind: "upload"})
 		}
 	})
@@ -295,7 +296,8 @@ func (a *app) downloadKeys(loc Scope, keys []string, dest string) {
 				})))
 				return
 			}
-			a.transfersOpen, a.transTab = true, 0
+			a.setTransfersOpen(true)
+			a.setTransTab(0)
 			a.addWatch(gid, &watch{loc: loc, kind: "download", dest: dest, file: file})
 		}
 	})
@@ -332,7 +334,7 @@ func (a *app) askDelete() {
 	}
 	a.closeDelete()
 	d := &a.del
-	d.open, d.loc, d.keys, d.state, d.err = true, a.scope, keys, delReady, ""
+	d.loc, d.keys, d.state, d.err = a.scope, keys, delReady, ""
 	d.est = core.Estimate{}
 	folders := false
 	for _, k := range keys {
@@ -343,6 +345,7 @@ func (a *app) askDelete() {
 			d.est.Objects++
 			d.est.Bytes += a.rows[a.byKey[k]].Size
 		}
+		a.setDelOpen(true)
 		return
 	}
 	d.state = delCounting
@@ -350,6 +353,7 @@ func (a *app) askDelete() {
 	d.cancel = cancel
 	gen := d.gen
 	sel := core.Selection{Location: d.loc, Keys: keys}
+	a.setDelOpen(true)
 	a.bg(func() func() {
 		defer cancel()
 		est, err := a.svc.Estimate(ctx, sel)
@@ -359,21 +363,23 @@ func (a *app) askDelete() {
 			}
 			if err != nil {
 				a.del.state, a.del.err = delFailed, humanError(err)
+				a.notifyDlg()
 				return
 			}
 			a.del.est, a.del.state = est, delReady
+			a.notifyDlg()
 		}
 	})
 }
 
 // closeDelete closes the dialog and drops any answer still on its way.
 func (a *app) closeDelete() {
-	a.del.open = false
 	a.del.gen++
 	if a.del.cancel != nil {
 		a.del.cancel()
 		a.del.cancel = nil
 	}
+	a.setDelOpen(false)
 }
 
 // summary is the dialog's one-line count.
@@ -402,8 +408,9 @@ func (a *app) confirmDelete() {
 				a.toast(locales.ActionsDeleteFailed(a.noteErr(err, "delete", nil)))
 				return
 			}
-			a.sel.Clear()
+			a.selSet.Clear()
 			a.cursor = -1
+			a.notifyCmd()
 			a.addWatch(id, &watch{loc: d.loc, kind: "delete"})
 		}
 	})
@@ -420,13 +427,13 @@ type folderState struct {
 
 func (a *app) openNewFolder() {
 	a.folderDlg = folderState{gen: a.folderDlg.gen + 1}
-	a.newFolder = true
+	a.setNewFolderOpen(true)
 }
 
 // closeNewFolder closes the dialog and drops any answer still on its way.
 func (a *app) closeNewFolder() {
-	a.newFolder = false
 	a.folderDlg.gen++
+	a.setNewFolderOpen(false)
 }
 
 func (a *app) confirmNewFolder() {
@@ -437,6 +444,7 @@ func (a *app) confirmNewFolder() {
 	loc := a.scope
 	gen := a.folderDlg.gen
 	a.folderDlg.busy, a.folderDlg.err = true, ""
+	a.notifyDlg()
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
@@ -466,9 +474,10 @@ func (a *app) folderCreated(gen int, loc Scope, name string, err error) {
 	a.folderDlg.busy = false
 	if err != nil {
 		a.folderDlg.err = humanError(err)
+		a.notifyDlg()
 		return
 	}
-	a.newFolder = false
+	a.setNewFolderOpen(false)
 	if loc == a.scope {
 		a.selectAfter = loc.Prefix + name + "/"
 		a.reload()

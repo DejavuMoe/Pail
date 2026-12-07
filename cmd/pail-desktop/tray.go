@@ -64,8 +64,10 @@ func (a *app) closeHides() bool {
 // setQuitWhenIdle saves whether closing an idle window quits.
 func (a *app) setQuitWhenIdle(on bool) {
 	a.tray.quitIdle = on
+	a.notifyTool()
 	a.applySetting("quitIdle", func(st *core.Settings) { st.QuitWhenIdle = on }, func() {
 		a.tray.quitIdle = a.svc.Settings().QuitWhenIdle
+		a.notifyTool()
 	})
 }
 
@@ -75,11 +77,13 @@ func (a *app) setTrayShown(on bool) {
 	if a.tray.set != nil {
 		a.tray.set(on)
 	}
+	a.notifyTool()
 	a.applySetting("tray", func(st *core.Settings) { st.HideTrayIcon = !on }, func() {
 		a.tray.on = !a.svc.Settings().HideTrayIcon
 		if a.tray.set != nil {
 			a.tray.set(a.tray.on)
 		}
+		a.notifyTool()
 	})
 }
 
@@ -200,13 +204,13 @@ func (t *trayIcon) buildMenu() *mygo.Menu {
 		mygo.Separator(),
 		{ID: "tray.status", Label: a.trayStatus(), Disabled: true},
 		{ID: "tray.transfers", Label: locales.TrayShowTransfers(), Click: func(*mygo.MenuItem, *mygo.Window) {
-			a.transfersOpen = true
+			a.runInUI(func() { a.setTransfersOpen(true) })
 			t.open()
 		}},
 		mygo.Separator(),
 		{ID: "tray.upload", Label: upload.text(), Click: func(*mygo.MenuItem, *mygo.Window) {
 			t.open()
-			a.run("upload.files", "menu")
+			a.runInUI(func() { a.run("upload.files", "menu") })
 			t.redraw()
 		}},
 		mygo.Separator(),

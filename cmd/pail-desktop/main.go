@@ -101,7 +101,7 @@ func main() {
 			log.Printf("restore transfers: %v", err)
 		} else if n > 0 {
 			a.toast(locales.TransfersRestored(n))
-			a.transfersOpen = true
+			a.setTransfersOpen(true)
 		}
 	}
 	a.quit = mygo.App.Quit
@@ -158,14 +158,30 @@ func main() {
 		// the main thread, read by goroutines too (the file dialog's parent,
 		// the smoke test's screenshot).
 		var cur atomic.Pointer[mygo.Window]
-		redraw := func() {
+		runOnWindow := func(fn func()) {
 			if win := cur.Load(); win != nil {
-				win.Update(func() {})
+				win.Update(func() {
+					fn()
+					a.uiTurn()
+				})
+				return
 			}
+			fn()
+			a.uiTurn()
 		}
+		a.onWindow = runOnWindow
+		redraw := func() { runOnWindow(func() {}) }
 		w := &appWindow{a: a, quit: mygo.App.Quit, redraw: redraw}
 		a.pick = pickPaths(cur.Load)
-		quiet := func() { mygo.RunOnMain(a.uiTurn) }
+		quiet := func() {
+			if cur.Load() != nil {
+				if c := a.uiCtxAtomic.Load(); c != nil {
+					c.Post(a.uiTurn)
+					return
+				}
+			}
+			mygo.RunOnMain(a.uiTurn)
+		}
 		a.quietWake.Store(&quiet)
 		w.make = func() winHandle {
 			// The window is made hidden and shows once its first frame is
@@ -213,6 +229,9 @@ func main() {
 				}
 			}
 			a.wake.Store(&wake)
+			if len(a.pending) > 0 {
+				wake()
+			}
 		}
 		installMenu(a, runtime.GOOS, mygo.App.SetMenu, redraw)
 		tray := installTray(a, w.open, w.visible, redraw, a.tray.on)
@@ -249,10 +268,10 @@ func main() {
 	}
 
 	a.close()
-	// The single instance lock is the process's until it exits (mygo
-	// v0.10): a launch meanwhile waits, without a word, for this one to
-	// end. So the work after the window has gone is bounded: past
-	// quitDeadline the process exits all the same and the launch goes on.
+	// The single instance lock is held by the process until it exits: a
+	// second launch meanwhile waits, without a word, for this one to end.
+	// So the work after the window has gone is bounded: past quitDeadline
+	// the process exits all the same and the launch goes on.
 	if !finishWithin(quitDeadline, func() {
 		if stopDemo != nil {
 			stopDemo() // stops the service, the server and removes the temp dir

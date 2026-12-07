@@ -22,6 +22,7 @@ func (a *app) resetHead() {
 	// reply still on its way is dropped.
 	a.mg.acl = aclForm{gen: a.mg.acl.gen + 1}
 	a.mg.vers = versionsForm{gen: a.mg.vers.gen + 1}
+	a.notifyHead()
 }
 
 // headTouched is told that an operation in loc has ended which may have
@@ -35,7 +36,9 @@ func (a *app) headTouched(loc Scope, all bool, keys ...string) {
 		return
 	}
 	if a.headState != loadReady || !a.headDrafts() {
-		a.headKey = "" // nothing to keep: the next frame reads it from scratch
+		a.headKey = "" // nothing to keep: read it from scratch
+		a.notifyHead()
+		a.ensureHead()
 		return
 	}
 	a.refreshHead()
@@ -79,6 +82,7 @@ func (a *app) refreshHead() {
 	seq, gen, key, scope := a.headSeq, a.headGen, a.headKey, a.scope
 	a.mg.acl = aclForm{gen: a.mg.acl.gen + 1}
 	a.mg.vers = versionsForm{gen: a.mg.vers.gen + 1}
+	a.notifyHead()
 	a.bg(func() func() {
 		ctx, cancel := a.timeout(30 * time.Second)
 		defer cancel()
@@ -96,6 +100,7 @@ func (a *app) refreshHead() {
 			if t := &a.mg.tags; t.ready && t.key == key && t.gen == gen {
 				rebaseTags(t, info.Tags)
 			}
+			a.notifyHead()
 		}
 	})
 }
@@ -114,6 +119,7 @@ func (a *app) ensureHead() {
 	}
 	a.resetHead()
 	a.headKey, a.headState = key, loadBusy
+	a.notifyHead()
 	gen, scope := a.headGen, a.scope
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	a.cancelHead = cancel
@@ -127,12 +133,15 @@ func (a *app) ensureHead() {
 			if err != nil {
 				a.headState, a.headErr = loadFailed, a.noteErr(err, "head", func() {
 					if gen == a.headGen {
-						a.resetHead() // the next frame asks again
+						a.resetHead()
+						a.ensureHead()
 					}
 				})
+				a.notifyHead()
 				return
 			}
 			a.head, a.headState = info, loadReady
+			a.notifyHead()
 		}
 	})
 }

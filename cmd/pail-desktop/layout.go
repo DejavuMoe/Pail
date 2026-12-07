@@ -3,6 +3,7 @@ package main
 import (
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -56,9 +57,9 @@ func (b *breakpoint) update(w float32) bool {
 }
 
 // layoutMetrics is what the views need to know about widths, worked out from
-// the size of this frame and the pane widths the app holds. Reading the boxes
-// of the last frame instead (Element.Bounds) would lay out one frame late
-// during a window resize.
+// the window size and the pane widths the app holds. Reading the boxes of the
+// last frame instead (Element.Bounds) would lay out one frame late during a
+// window resize.
 type layoutMetrics struct {
 	sidebarW  float32 // the sidebar pane as the Split lays it out
 	inspW     float32 // the inspector pane, 0 when it is not shown
@@ -77,7 +78,7 @@ type layoutIn struct {
 	barRight        float32 // the room of the window buttons in the top bar
 }
 
-// layoutState keeps the breakpoints' memory from frame to frame.
+// layoutState keeps the breakpoints' memory across resizes.
 type layoutState struct {
 	toolbar, path, colsAll, colsFour breakpoint
 }
@@ -97,8 +98,8 @@ func fitPane(want, total float32) float32 {
 	return max(min(want, total-dividerW-splitMinPn), splitMinPn)
 }
 
-// metrics works out the layout of one frame.
-func (s *layoutState) metrics(in layoutIn) layoutMetrics {
+// metrics works out the layout for one window size / pane configuration.
+func (st *layoutState) metrics(in layoutIn) layoutMetrics {
 	var m layoutMetrics
 	m.sidebarW = fitPane(in.sidebarW, in.winW)
 	m.barW = in.winW - m.sidebarW - dividerW
@@ -108,64 +109,93 @@ func (s *layoutState) metrics(in layoutIn) layoutMetrics {
 		m.centerW = first
 		m.inspW = m.barW - dividerW - first
 	}
-	m.tbCompact = s.toolbar.update(m.barW - in.barRight)
-	m.compact = s.path.update(m.centerW)
-	if s.colsAll.update(m.centerW) {
+	m.tbCompact = st.toolbar.update(m.barW - in.barRight)
+	m.compact = st.path.update(m.centerW)
+	if st.colsAll.update(m.centerW) {
 		m.colTier = 1
-		if s.colsFour.update(m.centerW) {
+		if st.colsFour.update(m.centerW) {
 			m.colTier = 2
 		}
 	} else {
-		s.colsFour.update(m.centerW) // keeps its memory while the wider one decides
+		st.colsFour.update(m.centerW) // keeps its memory while the wider one decides
 	}
 	return m
 }
 
-// splitFx styles the divider of one Split. The mygo Split paints its line with
-// the theme's Accent while hovered or dragged, which the design keeps for
-// focus, selection and primary actions; the Split gets a private copy of the
-// theme whose Accent is BorderStrong at hover and TextSubtle while the line is
-// moving.
-type splitFx struct {
-	th    ui.Theme
-	moved time.Time // the last frame the divider moved
-}
+// splitFx identifies one Split divider on appPanes.
+type splitFx struct{}
 
 // splitDragHold is how long after its last move a divider still counts as
 // dragged: the Split does not say whether the pointer is still down.
 const splitDragHold = 200 * time.Millisecond
 
 // split is ui.Split or ui.SplitVertical, filling the room it is given, with the
-// divider colours of fx. It reports whether the divider moved. The panes are
-// built under the real theme.
-func (a *app) split(c *ui.Context, fx *splitFx, vertical bool, size *float32, first, second func()) (changed bool) {
-	k := tk(c)
-	real := c.Theme()
-	fx.th = *real
-	under := func(f func()) func() {
+// divider colours of the design (BorderStrong at hover, TextSubtle while
+// dragged) instead of Accent. The panes are built under the real theme via
+// ui.Themed so zero c.SetTheme calls happen inside the view body.
+func (a *app) split(_ *splitFx, vertical bool, sizeSig *ui.Signal[float32], first, second func()) *ui.SplitElement {
+	c := ui.Current()
+	dragging := ui.NewSignal(false)
+	var cancelHold func()
+	ui.OnCleanup(func() {
+		if cancelHold != nil {
+			cancelHold()
+			cancelHold = nil
+		}
+	})
+	seen := false
+	ui.Watch(sizeSig.Get, func(_, _ float32) {
+		if !seen {
+			seen = true
+			return
+		}
+		dragging.Set(true)
+		if cancelHold != nil {
+			cancelHold()
+		}
+		cancelHold = c.After(splitDragHold, func() {
+			cancelHold = nil
+			dragging.Set(false)
+		})
+	})
+
+	readTheme := themeReader()
+	readTok := tokensReader()
+	realThemeMemo := ui.NewMemo(func() *ui.Theme {
+		return readTheme()
+	})
+	splitThemeMemo := ui.NewMemo(func() *ui.Theme {
+		base := readTheme()
+		k := readTok()
+		th := *base
+		if dragging.Get() {
+			th.Accent = k.TextSubtle
+		} else {
+			th.Accent = k.BorderStrong
+		}
+		return &th
+	})
+
+	under := func(fn func()) func() {
 		return func() {
-			c.SetTheme(real)
-			f()
-			c.SetTheme(&fx.th)
+			ui.Themed(realThemeMemo).Style(
+				s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+				s.Background(s.Transparent),
+			).Children(fn)
 		}
 	}
-	c.SetTheme(&fx.th)
-	var e ui.Element
-	if vertical {
-		e = ui.SplitVertical(c, size, under(first), under(second))
-	} else {
-		e = ui.Split(c, size, under(first), under(second))
-	}
-	c.SetTheme(real)
-	changed = e.Grow(1).MinHeight(0).Changed()
-	if changed {
-		fx.moved = c.Now()
-	}
-	// The Split paints its line from fx.th when it draws, after this build.
-	fx.th.Accent = k.BorderStrong
-	if c.Now().Sub(fx.moved) < splitDragHold {
-		fx.th.Accent = k.TextSubtle
-		c.After(splitDragHold)
-	}
-	return changed
+
+	var sp *ui.SplitElement
+	ui.Themed(splitThemeMemo).Style(
+		s.Width(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0),
+		s.Background(s.Transparent),
+	).Children(func() {
+		if vertical {
+			sp = ui.SplitVertical(sizeSig, under(first), under(second))
+		} else {
+			sp = ui.Split(sizeSig, under(first), under(second))
+		}
+		sp.Style(s.Width(s.Fill), s.Grow(1), s.MinWidth(0), s.MinHeight(0))
+	})
+	return sp
 }

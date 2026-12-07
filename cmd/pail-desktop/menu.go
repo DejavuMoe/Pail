@@ -16,7 +16,10 @@ func (a *app) nativeMenu(redraw func()) *mygo.Menu {
 		cmd := a.cmd(id)
 		return &mygo.MenuItem{
 			ID: id, Label: cmd.text(), Accelerator: cmd.Accel, Disabled: !a.enabled(cmd),
-			Click: func(*mygo.MenuItem, *mygo.Window) { a.run(id, "menu"); redraw() },
+			Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.runInUI(func() { a.run(id, "menu") })
+				redraw()
+			},
 		}
 	}
 	items := func(ids ...string) []*mygo.MenuItem {
