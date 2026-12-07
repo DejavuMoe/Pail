@@ -51,9 +51,10 @@ func (a *app) nativeMenu(redraw func()) *mygo.Menu {
 	return m
 }
 
-// syncMenu mirrors command availability into the native menu; it runs every
-// frame and only touches items whose state changed.
-func (a *app) syncMenu() {
+// syncMenu mirrors the command state into the native menu (the effect of
+// watchCommands runs it as the state changes), touching only the items whose
+// state changed.
+func (a *app) syncMenu(st cmdState) {
 	if a.menu == nil {
 		return
 	}
@@ -63,7 +64,7 @@ func (a *app) syncMenu() {
 		if it == nil {
 			continue
 		}
-		on := a.enabled(cmd)
+		on := cmdBit(st.on, i)
 		if prev, seen := a.menuState[cmd.ID]; !seen || prev != on {
 			a.menuState[cmd.ID] = on
 			it.SetEnabled(on)

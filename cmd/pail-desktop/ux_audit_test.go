@@ -284,7 +284,7 @@ func seedTasks(h *harness) {
 	h.a.rebuildTransfers()
 	h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
 	h.a.setTransfersOpen(true)
-	h.a.notifyTasks()
+	h.a.publishTasks()
 	h.tt.Frame()
 }
 

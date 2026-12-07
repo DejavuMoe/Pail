@@ -332,7 +332,7 @@ func switchRow(label string, on *ui.Signal[bool]) ui.Element {
 }
 
 // emptyBlock is a centered empty state: 32px icon, 13px title, 12px subtitle.
-func emptyBlock(icon, title, sub string, height float32) {
+func emptyBlock[T, S ui.StringValue](icon string, title T, sub S, height float32) {
 	sizeAttr := s.Grow(1)
 	if height > 0 {
 		sizeAttr = s.Height(height)
@@ -343,10 +343,10 @@ func emptyBlock(icon, title, sub string, height float32) {
 }
 
 // emptyLines is the content of an empty state: icon, title, subtitle.
-func emptyLines(icon, title, sub string) {
+func emptyLines[T, S ui.StringValue](icon string, title T, sub S) {
 	ui.Icon(icons.Get(icon)).Style(s.FontSize(32), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.Margin(4, 0, 4, 0))
 	ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
-	if sub != "" {
+	if !noText(sub) {
 		ui.Text(sub).Style(secondaryText, s.TextAlign(s.Center))
 	}
 }

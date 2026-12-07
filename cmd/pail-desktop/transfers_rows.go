@@ -77,6 +77,17 @@ type trView struct {
 	// screen alone.
 	units []trUnit
 	spare []trRow
+	// pub is publishTransfers' own: each tab's rows as last compared with what
+	// the views show, filled in place.
+	pub [3][]trRow
+}
+
+// trCounts is what the transfer views count: the tabs, the files moving each
+// way, and whether Pause all and Resume all do anything.
+type trCounts struct {
+	n                [3]int
+	up, down         int
+	pausable, paused bool
 }
 
 // trUnit is what the Active tab is sorted by: a task that stands alone, or a
@@ -281,6 +292,39 @@ func (a *app) rebuildTransfers() {
 		}
 	}
 	v.progress = taskbarProgress(a.tasks, groups)
+	a.publishTransfers()
+}
+
+// publishTransfers hands what rebuildTransfers derived to the views: the counts
+// as one comparable value, and each tab's rows (the overflow line last) as a
+// list of its own, set only when a row changed. A batch of events that moved
+// nothing on a tab wakes nothing there, and one that moved a row wakes that
+// row's bindings alone (transfersPanel's ForStore).
+func (a *app) publishTransfers() {
+	if a.trShown == nil {
+		return // a bare app (benchmarks): no views
+	}
+	v := &a.tv
+	a.trShown.Set(trCounts{n: v.n, up: v.up, down: v.down, pausable: v.pausable, paused: v.paused})
+	for tab := range a.trLists {
+		rows, more := v.pub[tab][:0], v.activeMore
+		if tab == 0 {
+			rows = append(rows, v.active...)
+		} else {
+			for _, t := range v.finished[tab-1] {
+				rows = append(rows, trRow{kind: trTask, t: t})
+			}
+			more = v.finishedMore[tab-1]
+		}
+		if more > 0 {
+			rows = append(rows, trRow{kind: trMore, n: more})
+		}
+		clear(rows[len(rows):cap(rows)])
+		v.pub[tab] = rows
+		if !slices.Equal(rows, a.trLists[tab].Peek()) {
+			a.trLists[tab].Set(slices.Clone(rows))
+		}
+	}
 }
 
 // groupTitle is the group's name in the language shown: what was uploaded or

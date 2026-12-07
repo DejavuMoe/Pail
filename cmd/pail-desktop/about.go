@@ -11,10 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-type aboutState struct{ open bool }
-
-type keysState struct{ open bool }
-
 var (
 	iconOnce   sync.Once
 	iconBitmap *ui.Bitmap
@@ -38,54 +34,50 @@ func (a *app) aboutDialog() {
 	dialog(a.aboutOpenSig, func() string {
 		return locales.AboutTitle()
 	}, func() {
-		inLanguage(func() {
-			ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
-				if b := appIconBitmap(); b != nil {
-					ui.Image(b).Style(s.Width(56), s.Height(56), s.Radius(RadiusAbout), s.NoShrink(true))
-				} else {
-					ui.Icon(icons.Get("database")).Style(s.FontSize(32), s.TextColor(s.Palette.TextMuted))
-				}
-				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-					// The version link's text starts 8px inside its hover fill, the
-					// gap between it and the name.
-					ui.Row().Style(s.Align(s.Baseline)).Children(func() {
-						ui.Text("Pail").Style(s.FontSize(sizeTitle), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true))
-						a.versionLink(locales.AboutVersion(version), true)
-					})
-					// A link's text starts 8px inside its hover fill: -8 puts the
-					// first icon on the name's left edge.
-					ui.Row().Style(s.Margin(0, 0, 0, -8), s.Align(s.Center)).Children(func() {
-						a.authorLink(locales.AboutAuthorLink(authorName))
-						a.licenseLink()
-					})
+		ui.Row().Style(s.Gap(16), s.Align(s.Center)).Children(func() {
+			if b := appIconBitmap(); b != nil {
+				ui.Image(b).Style(s.Width(56), s.Height(56), s.Radius(RadiusAbout), s.NoShrink(true))
+			} else {
+				ui.Icon(icons.Get("database")).Style(s.FontSize(32), s.TextColor(s.Palette.TextMuted))
+			}
+			ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+				// The version link's text starts 8px inside its hover fill, the
+				// gap between it and the name.
+				ui.Row().Style(s.Align(s.Baseline)).Children(func() {
+					ui.Text("Pail").Style(s.FontSize(sizeTitle), s.FontWeight(600), s.TextColor(s.Palette.Text), s.SingleLine(true))
+					a.versionLink(locales.AboutVersion(version), true)
 				})
-			})
-			hairline()
-			ui.Column().Style(s.Gap(4)).Children(func() {
-				sectionLabel(strings.ToUpper(locales.AboutThirdParty()))
-				// Each notice links the project and, at the right, its license
-				// text; -8 at either end puts the text on the column's edges.
-				notice := func(name, url, license, licenseURL string) {
-					ui.Row().Key("notice:"+url).Style(s.Height(28), s.Gap(12), s.Align(s.Center)).Children(func() {
-						a.link("github", name, locales.AboutOpenNotice(name), url).Style(s.Margin(0, 0, 0, -8), s.Shrink(1), s.MinWidth(0))
-						ui.Spacer()
-						linkButton(icons.Get("scale"), license, locales.AboutOpenLicense(), true).Style(s.Margin(0, -8, 0, 0), s.NoShrink(true)).
-							OnClick(func() { a.openExternal(licenseURL) })
-					})
-				}
-				ui.Column().Children(func() {
-					notice(locales.AboutMygo(), mygoURL, locales.AboutLicense(), mygoLicenseURL)
-					notice(locales.AboutLucide(), lucideURL, locales.AboutLicenseIsc(), lucideLicenseURL)
-					notice(locales.AboutInter(), interURL, locales.AboutLicenseOfl(), interLicenseURL)
+				// A link's text starts 8px inside its hover fill: -8 puts the
+				// first icon on the name's left edge.
+				ui.Row().Style(s.Margin(0, 0, 0, -8), s.Align(s.Center)).Children(func() {
+					a.authorLink(locales.AboutAuthorLink(authorName))
+					a.licenseLink()
 				})
 			})
 		})
-	}, func() {
-		inLanguage(func() {
-			buttonRow(func() {
-				secondaryButton(locales.CommonClose(), false).OnClick(func() {
-					a.setAboutOpen(false)
+		hairline()
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			sectionLabel(func() string { return strings.ToUpper(locales.AboutThirdParty()) })
+			// Each notice links the project and, at the right, its license
+			// text; -8 at either end puts the text on the column's edges.
+			notice := func(name, url, license, licenseURL string) {
+				ui.Row().Key("notice:"+url).Style(s.Height(28), s.Gap(12), s.Align(s.Center)).Children(func() {
+					a.link("github", name, locales.AboutOpenNotice(name), url).Style(s.Margin(0, 0, 0, -8), s.Shrink(1), s.MinWidth(0))
+					ui.Spacer()
+					linkButton(icons.Get("scale"), license, locales.AboutOpenLicense(), true).Style(s.Margin(0, -8, 0, 0), s.NoShrink(true)).
+						OnClick(func() { a.openExternal(licenseURL) })
 				})
+			}
+			ui.Column().Children(func() {
+				notice(locales.AboutMygo(), mygoURL, locales.AboutLicense(), mygoLicenseURL)
+				notice(locales.AboutLucide(), lucideURL, locales.AboutLicenseIsc(), lucideLicenseURL)
+				notice(locales.AboutInter(), interURL, locales.AboutLicenseOfl(), interLicenseURL)
+			})
+		})
+	}, func() {
+		buttonRow(func() {
+			secondaryButton(locales.CommonClose(), false).OnClick(func() {
+				a.setAboutOpen(false)
 			})
 		})
 	})
@@ -170,39 +162,35 @@ func (a *app) keysDialog() {
 	dialogW(a.keysOpenSig, func() string {
 		return locales.KeysTitle()
 	}, 480, func() {
-		inLanguage(func() {
-			for _, g := range paletteGroups {
-				var rows []*command
-				for i := range a.commands {
-					if cmd := &a.commands[i]; cmd.Group == g && len(cmd.Chords) > 0 {
-						rows = append(rows, cmd)
-					}
+		for _, g := range paletteGroups {
+			var rows []*command
+			for i := range a.commands {
+				if cmd := &a.commands[i]; cmd.Group == g && len(cmd.Chords) > 0 {
+					rows = append(rows, cmd)
 				}
-				if len(rows) == 0 {
-					continue
-				}
-				ui.Column().Key("keys:" + g).Style(s.Gap(6)).Children(func() {
-					sectionLabel(strings.ToUpper(groupName(locales.In(i18n.Locale()), g)))
-					hairline()
-					for _, cmd := range rows {
-						var names []string
-						for _, ch := range cmd.Chords {
-							names = append(names, ch.String())
-						}
-						ui.Row().Key(cmd.ID).Style(s.Height(24), s.Gap(12), s.Align(s.Center)).Children(func() {
-							ui.Text(strings.TrimSuffix(cmd.text(), "…")).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-							ui.Text(strings.Join(names, "  ·  ")).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
-						})
-					}
-				})
 			}
-		})
+			if len(rows) == 0 {
+				continue
+			}
+			ui.Column().Key("keys:" + g).Style(s.Gap(6)).Children(func() {
+				sectionLabel(func() string { return strings.ToUpper(groupName(locales.In(i18n.Locale()), g)) })
+				hairline()
+				for _, cmd := range rows {
+					var names []string
+					for _, ch := range cmd.Chords {
+						names = append(names, ch.String())
+					}
+					ui.Row().Key(cmd.ID).Style(s.Height(24), s.Gap(12), s.Align(s.Center)).Children(func() {
+						ui.Text(func() string { return strings.TrimSuffix(cmd.text(), "…") }).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+						ui.Text(strings.Join(names, "  ·  ")).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
+					})
+				}
+			})
+		}
 	}, func() {
-		inLanguage(func() {
-			buttonRow(func() {
-				secondaryButton(locales.CommonClose(), false).OnClick(func() {
-					a.setKeysOpen(false)
-				})
+		buttonRow(func() {
+			secondaryButton(locales.CommonClose(), false).OnClick(func() {
+				a.setKeysOpen(false)
 			})
 		})
 	})

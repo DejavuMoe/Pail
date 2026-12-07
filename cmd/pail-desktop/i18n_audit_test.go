@@ -116,7 +116,6 @@ func i18nScenarios(loc string) []struct {
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
 			h.a.setTransfersOpen(true)
 			h.a.setTransTab(0)
-			h.a.notifyTasks()
 		}},
 		{"transfers-scan", func(h *harness) {
 			// A download whose scan goes on (the total grows), with one file running and
@@ -132,7 +131,6 @@ func i18nScenarios(loc string) []struct {
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
 			h.a.setTransfersOpen(true)
 			h.a.setTransTab(0)
-			h.a.notifyTasks()
 		}},
 		{"transfers-failed", func(h *harness) {
 			now := time.Now()
@@ -143,7 +141,6 @@ func i18nScenarios(loc string) []struct {
 			h.a.tl.tr = trAuto{init: true, seen: len(h.a.tasks), prevOpen: true}
 			h.a.setTransfersOpen(true)
 			h.a.setTransTab(2)
-			h.a.notifyTasks()
 		}},
 		{"account-help-tooltip", func(h *harness) {
 			h.openAdvancedAccountForm()

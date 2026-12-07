@@ -240,7 +240,7 @@ func (h *harness) openTestMenuMotion(x, y float32, items func(m *menuBuilder)) {
 		h.t.Fatal("the test menu has no items")
 	}
 	h.a.popup.point, h.a.popup.x, h.a.popup.y = true, x, y
-	h.a.notifyMenu()
+	h.a.menuChanged()
 	h.tt.Frame()
 	h.tt.Frame()
 }
@@ -307,7 +307,7 @@ func TestStateChangesShowAtOnce(t *testing.T) {
 		// A drag of the divider moves the panel with the pointer.
 		h.a.setTransfersOpen(true)
 		h.tt.Frame()
-		divY := float32(testH-statusBarH) - h.a.transH - dividerW/2
+		divY := float32(testH-statusBarH) - h.a.transHSig.Peek() - dividerW/2
 		h.tt.MoveTo(ui.Point{X: 700, Y: divY})
 		h.tt.Press(ui.Point{X: 700, Y: divY}, 0)
 		h.tt.MoveTo(ui.Point{X: 700, Y: divY - 60})
@@ -447,7 +447,7 @@ func TestMotionComesToRest(t *testing.T) {
 	seedTasks(h)
 	h.tt.Key(ui.Cmd, ui.KeyK)
 	h.step(50 * time.Millisecond)
-	if !h.a.pal.open {
+	if !h.a.palOpenSig.Peek() {
 		t.Fatal("the palette did not open")
 	}
 	h.tt.Key(0, ui.KeyEscape)

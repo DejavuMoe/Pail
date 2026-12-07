@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -270,14 +271,15 @@ func TestListingDerivedValuesAreKept(t *testing.T) {
 	if got := a.vc.builds; got != b {
 		t.Fatalf("frames over an unchanged listing built %+v, want %+v", got, b)
 	}
-	// The listing changing is what makes them again.
-	a.raw = append(a.raw, Entry{Key: "zzz/", Name: "zzz", Folder: true})
+	// The listing changing, as the rows rebuilt from it show, is what makes
+	// them again.
+	a.setRaw(append(slices.Clone(a.raw), Entry{Key: "zzz/", Name: "zzz", Folder: true}), nil, true)
 	a.rawGen++
+	a.rebuildRows()
 	if f, _, _ := a.folderSummary(); f != 7 {
 		t.Fatalf("%d folders after one was added, want 7", f)
 	}
 	// Sizing a folder changes the answer of canSizeShown without the rows moving.
-	a.rebuildRows()
 	if !canSizeShown(a) {
 		t.Fatal("folders are shown and none is being sized")
 	}
@@ -285,14 +287,15 @@ func TestListingDerivedValuesAreKept(t *testing.T) {
 		if e.Folder {
 			s := a.scope
 			s.Prefix = e.Key
-			a.sizes.by = map[string]*folderSize{}
-			for _, e2 := range a.rows {
-				if e2.Folder {
-					s.Prefix = e2.Key
-					a.sizes.by[sizeKey(s.AccountID, s.Bucket, e2.Key)] = &folderSize{scope: s, state: sizeRunning}
+			a.sizes.Update(func(sz *folderSizes) {
+				sz.by = map[string]folderSize{}
+				for _, e2 := range a.rows {
+					if e2.Folder {
+						s.Prefix = e2.Key
+						sz.by[sizeKey(s.AccountID, s.Bucket, e2.Key)] = folderSize{scope: s, state: sizeRunning}
+					}
 				}
-			}
-			a.sizeGen++
+			})
 			break
 		}
 	}
@@ -489,7 +492,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	a := h.a
 	h.tt.Frame()
 	shown := a.vc.builds.rowText
-	if n := len(a.vc.texts); n == 0 || n > len(a.rows) {
+	if n := len(a.texts.by); n == 0 || n > len(a.rows) {
 		t.Fatalf("the table keeps the texts of %d rows of %d", n, len(a.rows))
 	}
 	for range 5 {
@@ -506,7 +509,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	}
 	// The texts kept are what the formatting functions say.
 	for _, e := range a.rows {
-		if txt, ok := a.vc.texts[e.Key]; ok {
+		if txt, ok := a.texts.by[e.Key]; ok {
 			want := rowText{label: locales.ObjectsSelectRow(e.Name), typ: typeLabel(e), mod: folderDash(&e, formatTime(e.Modified)), class: folderDash(&e, storageLabel(e.StorageClass))}
 			if !e.Folder {
 				want.size = humanBytes(e.Size)
@@ -545,7 +548,7 @@ func TestFramesWithNothingChangedFormatNoRowText(t *testing.T) {
 	if a.vc.builds.rowText == added {
 		t.Fatal("a new language kept the texts of the old one")
 	}
-	for key, txt := range a.vc.texts {
+	for key, txt := range a.texts.by {
 		if i, ok := a.byKey[key]; ok && txt.label != locales.ObjectsSelectRow(a.rows[i].Name) {
 			t.Fatalf("%s: label %q in the new language", key, txt.label)
 		}
@@ -578,8 +581,11 @@ func TestRowTextsSyncsWithoutEffectFlush(t *testing.T) {
 	}
 
 	// Update raw and rebuildRows without running any frame flush; rowTexts must
-	// immediately invalidate the stale entry.
-	a.raw[idx].Size = newSize
+	// immediately invalidate the stale entry. The listing is a snapshot,
+	// replaced rather than edited (setRows): the new one is a copy.
+	raw := slices.Clone(a.raw)
+	raw[idx].Size = newSize
+	a.setRaw(raw, nil, true)
 	a.rawGen++
 	a.rebuildRows()
 	rowIdx := a.byKey[key]
@@ -588,18 +594,14 @@ func TestRowTextsSyncsWithoutEffectFlush(t *testing.T) {
 	}
 }
 
-// selVer is initialized unowned so tearing down child Show/DynamicOn/Memo
-// scopes (selection bar, tier changes, locale switches) never disposes and
-// recreates it or spuriously invalidates selection caches.
+// TestSelVerSurvivesOwnerChurn: tearing down and making again the views that
+// read the choice (the selection bar, the table's tiers, a language switch)
+// does not move selGen nor make the chosen keys again: the memos over the
+// choice belong to the app, and what reads them comes and goes.
 func TestSelVerSurvivesOwnerChurn(t *testing.T) {
 	h := newHarness(t, "light") // not parallel: switches locale
 	a := h.a
 	h.settle()
-
-	orig := a.vc.selVer
-	if orig == nil {
-		t.Fatal("selVer was not initialized after settle")
-	}
 
 	// Toggle selection bar visibility (Show branch mount/unmount).
 	a.selSet.Replace("README.txt", "manifest.json")
@@ -608,18 +610,16 @@ func TestSelVerSurvivesOwnerChurn(t *testing.T) {
 	h.settle()
 	a.selSet.Replace("README.txt")
 	h.settle()
-	if a.vc.selVer != orig {
-		t.Fatal("selVer was recreated after selection bar Show churn")
+	if got := a.selectedKeys(); !slices.Equal(got, []string{"README.txt"}) {
+		t.Fatalf("after the selection bar came and went the choice is %v", got)
 	}
 
 	// Resize across table column tiers (DynamicOn teardown/rebuild) without
-	// changing selection: selVer stays the same instance and selGen does not advance.
+	// changing selection: selGen does not advance and the keys are not made again.
 	genBefore := a.selGen()
+	built := a.vc.builds.keys
 	h.resize(960, 600)
 	h.resize(1440, 900)
-	if a.vc.selVer != orig {
-		t.Fatal("selVer was recreated after table tier DynamicOn churn")
-	}
 	if got := a.selGen(); got != genBefore {
 		t.Fatalf("selGen advanced across tier resize with unchanged selection: %d -> %d", genBefore, got)
 	}
@@ -627,11 +627,11 @@ func TestSelVerSurvivesOwnerChurn(t *testing.T) {
 	// Language switch rebuilds the table DynamicOn branch too.
 	h.setLocale("zh-Hans")
 	h.setLocale("en")
-	if a.vc.selVer != orig {
-		t.Fatal("selVer was recreated after locale switch")
-	}
 	if got := a.selGen(); got != genBefore {
 		t.Fatalf("selGen advanced across locale switch with unchanged selection: %d -> %d", genBefore, got)
+	}
+	if a.vc.builds.keys != built {
+		t.Fatalf("the chosen keys were made %d times across the churn, want 0", a.vc.builds.keys-built)
 	}
 	assertCleanReactivity(t, h.tt)
 }

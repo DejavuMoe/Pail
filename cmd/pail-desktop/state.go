@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"maps"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -73,8 +74,41 @@ func sameSlice[E any](a, b []E) bool {
 	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
-// revSig creates a revision counter signal whose updates always notify readers.
-func revSig() *ui.Signal[uint64] { return ui.NewSignalFunc(uint64(0), nil) }
+// revSig creates a revision counter signal; each bump is a new value, so it
+// wakes its readers every time.
+func revSig() *ui.Signal[uint64] { return ui.NewSignal(uint64(0)) }
+
+// sameEntries is the equality of rowsSig: the same rows in the same order,
+// field for field, so that a listing that came back as it was wakes nothing.
+func sameEntries(x, y []Entry) bool {
+	if len(x) != len(y) {
+		return false
+	}
+	if len(x) == 0 || &x[0] == &y[0] {
+		return true
+	}
+	for i := range x {
+		p, q := &x[i], &y[i]
+		if p.Key != q.Key || p.Name != q.Name || p.Folder != q.Folder || p.Size != q.Size ||
+			p.StorageClass != q.StorageClass || p.ETag != q.ETag || !p.Modified.Equal(q.Modified) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameBuckets is the equality of bucketsSig: the same buckets, field for field.
+func sameBuckets(x, y []Bucket) bool {
+	return slices.EqualFunc(x, y, func(p, q Bucket) bool {
+		return p.Name == q.Name && p.Region == q.Region && p.Prefix == q.Prefix && p.Created.Equal(q.Created)
+	})
+}
+
+// sameAccounts is the equality of accountsSig: the same accounts, every
+// setting compared (there are few of them, and an account holds slices).
+func sameAccounts(x, y []Account) bool {
+	return len(x) == len(y) && (len(x) == 0 || &x[0] == &y[0] || reflect.DeepEqual(x, y))
+}
 
 // bumpRev increments a revision signal if non-nil.
 func bumpRev(sig *ui.Signal[uint64]) {
@@ -140,14 +174,13 @@ type app struct {
 	// Scoped revision signals notify reactive views on domain mutations.
 	navRev     *ui.Signal[uint64]
 	listingRev *ui.Signal[uint64]
-	sizeRev    *ui.Signal[uint64]
-	headRev    *ui.Signal[uint64]
-	tasksRev   *ui.Signal[uint64]
-	opsRev     *ui.Signal[uint64]
-	menuRev    *ui.Signal[uint64]
-	dlgRev     *ui.Signal[uint64]
-	toolRev    *ui.Signal[uint64]
-	cmdRev     *ui.Signal[uint64]
+	// sizeRev and tasksRev are read by inspector.go and mgmt.go; nothing bumps
+	// them any more (the sizes and the tasks are stores). Wave 3 deletes them.
+	sizeRev  *ui.Signal[uint64]
+	headRev  *ui.Signal[uint64]
+	tasksRev *ui.Signal[uint64]
+	dlgRev   *ui.Signal[uint64]
+	toolRev  *ui.Signal[uint64]
 
 	// Dialog open signals paired with the dialog structs below (all initialized
 	// in newApp so modalOpen and ui.DialogBase never dereference a nil signal).
@@ -166,8 +199,6 @@ type app struct {
 	tray  trayUI       // the notification area / menu bar icon (tray.go)
 	popup menuState    // the in-window menu (ctxmenu.go)
 	pal   paletteState // the command palette (palette.go)
-	about aboutState   // the About dialog (about.go)
-	keys  keysState    // the keyboard shortcuts dialog (about.go)
 	// settingsTail preserves UI submission order; settingsPending ignores
 	// completions superseded by a newer intent for the same key.
 	settingsMu      sync.Mutex
@@ -264,9 +295,8 @@ type appPlatform struct {
 	// localeSet shows a language (App.SetLocale), langSave keeps the choice.
 	localeSet func(tag string)
 	langSave  func(tag string) error
-	// langBusy: a langSave runs off the UI thread; langDirty: a newer choice waits.
-	langBusy, langDirty bool
-	langPending         string
+	// langW writes the choices with langSave, one at a time (i18n.go).
+	langW langWriter
 	// mem hands the heap back to the system when much of it was dropped
 	// (memory.go); nil in apps the tests build bare.
 	mem *memPolicy
@@ -294,13 +324,19 @@ type appNav struct {
 	searchEl        ui.Element // path bar search/filter input
 	crumbEl         ui.Element // the last breadcrumb: where Esc in the filter goes
 	filter          pathFilter // the folder filter of a compact path bar (pathbar.go)
-	navSel          string     // sidebar choice: "b:<bucket>" or "t:<tool>"
+	filterSig       *ui.Signal[pathFilter]
+	navSel          string // sidebar choice: "b:<bucket>" or "t:<tool>"
 	navSelSig       *ui.Signal[string]
 	navMark         markGroup // the fill of the sidebar's current row (currentFill)
 	tool            string    // "" when the object browser shows
 	toolSig         *ui.Signal[string]
 	scope           Scope
 	scopeSig        *ui.Signal[Scope]
+	// navIs tells each sidebar row whether it is the current one, waking the
+	// two rows whose answer changed; it is made with the view (shell.go).
+	navIs *ui.Selector[string]
+	// bucketRows is the sidebar's list of buckets while it is mounted.
+	bucketRows *ui.ListElement[Bucket, string]
 }
 
 // appListing is the open folder: what was loaded, and the rows the table
@@ -317,51 +353,61 @@ type appListing struct {
 	rawSettled bool
 	rows       []Entry // filtered and sorted, what the table shows
 	rowsSig    *ui.Signal[[]Entry]
+	rawSig     *ui.Signal[rawShown] // which listing the rows were last rebuilt from
 	byKey      map[string]int
 	rowsDirty  bool
 	sizeDirty  bool // a folder size arrived while the rows are sorted by size
 	// rawGen and rowsGen move when raw (the listing) and rows (what is shown of
 	// it) are replaced: what is derived from them (viewcache.go) is kept until then.
-	rawGen, rowsGen, sizeGen uint64
-	vc                       viewCache
-	rebuiltAt                time.Time // when the rows were last rebuilt
-	rebuildWake              bool      // a timer is set to bring the next rebuild about
-	loading                  bool
-	loadingSig               *ui.Signal[bool]
-	flatSig                  *ui.Signal[bool]
-	deletedModeSig           *ui.Signal[bool]
-	listErr                  string
-	listErrSig               *ui.Signal[string]
-	listGen                  int
-	cancelList               context.CancelFunc
-	selectAfter              string // key to select once the listing has loaded
-	listQuiet                bool   // the list being started is a refresh after an action: it keeps took
-	search                   string
-	searchSig                *ui.Signal[string]
-	sort                     ui.SortOrder
-	sortSeen                 ui.SortOrder
-	sortBy                   []ui.SortOrder
-	sortBySig                *ui.Signal[[]ui.SortOrder]
-	tableLayoutSig           *ui.Signal[ui.TableLayout]
-	rowsTable                *ui.TableElement[Entry, string]
-	sizes                    folderSizes // the folder sizes asked for (foldersize.go)
+	rawGen, rowsGen uint64
+	vc              viewCache   // build counters, and edit_props.go's selection signature (selection.go)
+	clipIdx         clipIndex   // the clipboard's keys as a set (inClip)
+	texts           rowTexts    // the cell texts of the rows made (objects.go)
+	rebuiltAt       time.Time   // when the rows were last rebuilt
+	rebuildWake     bool        // a timer is set to bring the next rebuild about
+	rebuildTimer    *time.Timer // that timer, stopped by close
+	loading         bool
+	loadingSig      *ui.Signal[bool]
+	flatSig         *ui.Signal[bool]
+	deletedModeSig  *ui.Signal[bool]
+	listErr         string
+	listErrSig      *ui.Signal[string]
+	listGen         int
+	cancelList      context.CancelFunc
+	selectAfter     string // key to select once the listing has loaded
+	listQuiet       bool   // the list being started is a refresh after an action: it keeps took
+	search          string
+	searchSig       *ui.Signal[string]
+	sort            ui.SortOrder
+	sortSeen        ui.SortOrder
+	sortBy          []ui.SortOrder
+	sortBySig       *ui.Signal[[]ui.SortOrder]
+	tableLayoutSig  *ui.Signal[ui.TableLayout]
+	rowsTable       *ui.TableElement[Entry, string]
+	srt             sortedCache            // the whole listing in sort order (rebuildRows)
+	sortBySeen      []ui.SortOrder         // the sort the rows were last rebuilt in
+	sizes           *ui.Store[folderSizes] // the folder sizes asked for (foldersize.go)
+	sizeWork        sizeWork               // the walks behind them, which no view shows
 }
 
 // appOpsLog is how long operations took: the last one in the status bar and
 // the recent ones in their list (optime.go, recentops.go).
 type appOpsLog struct {
-	took    opTime    // how long the last finished operation took
-	ops     []opEntry // the recent operations, oldest first
-	opSeq   uint64    // how many operations were recorded (opEntry.seq)
-	opsOpen bool      // the list of them shows above the status bar
+	took  opTime    // how long the last finished operation took
+	ops   []opEntry // the recent operations, oldest first
+	opSeq uint64    // how many operations were recorded (opEntry.seq)
+	// tookSig and opsSig are what the status bar and the list show of took and
+	// ops, set by publishOps.
+	tookSig *ui.Signal[opTime]
+	opsSig  *ui.Signal[[]opEntry]
 }
 
 // appSelection is the choice of rows in the table and the pointer over it
 // (selection.go, marquee.go).
 type appSelection struct {
 	selSet    *ui.Set[string]
-	selSum    selSummary // selectedCount and selectedInfo, kept until rows/selection move
-	cursor    int        // row last chosen, -1 for none
+	sel       selMemos // the choice and the rows, as their readers ask (selection.go)
+	cursor    int      // row last chosen, -1 for none
 	hoverKey  string
 	rowRects  map[string]ui.Rect
 	rowTops   map[string]float32 // top of each row built, in the window, by key (marquee.go)
@@ -374,19 +420,15 @@ type appSelection struct {
 // transfers panel, and this frame's layout (layout.go, shell.go).
 type appPanes struct {
 	themeSig         *ui.Signal[string]
-	inspectorOpen    bool
 	inspectorOpenSig *ui.Signal[bool]
 	inspTab          int
 	inspTabSig       *ui.Signal[int]
-	inspW            float32
 	inspWSig         *ui.Signal[float32]
 	sidebarW         float32
 	sidebarWSig      *ui.Signal[float32]
 	transfersOpen    bool
 	transfersOpenSig *ui.Signal[bool]
-	transTab         int
 	transTabSig      *ui.Signal[int]
-	transH           float32
 	transHSig        *ui.Signal[float32]
 	lay              layoutMetrics // latest layout metrics (synced from layMemo)
 	layMemo          *ui.Memo[layoutMetrics]
@@ -414,10 +456,17 @@ type appDetails struct {
 // appTasks is the queue as the UI knows it, and what to do when a task ends
 // (tasks.go, transfers.go).
 type appTasks struct {
-	tasks        []Task // submission order
-	applies      int    // task event batches applied (tests count them)
-	reindexes    int    // times the task list was indexed from scratch (tests count them)
-	tv           trView // what the transfers panel, status bar and tray show of tasks
+	tasks     []Task // submission order
+	applies   int    // task event batches applied (tests count them)
+	reindexes int    // times the task list was indexed from scratch (tests count them)
+	tv        trView // what the transfers panel, status bar and tray show of tasks
+	// taskList is the task list as the views read it, reconciled with tasks
+	// once per batch of task events (publishTasks); trShown and trLists are
+	// what the transfer views show of tv, each set only when it changed
+	// (publishTransfers).
+	taskList     *ui.Store[[]Task]
+	trShown      *ui.Signal[trCounts]
+	trLists      [3]*ui.Signal[[]trRow]
 	taskIdx      map[string]int
 	inbox        eventInbox
 	unsub        func()
@@ -435,6 +484,11 @@ type appCommands struct {
 	menuState    map[string]bool
 	commands     []command
 	commandIndex map[string]int
+	// cmdMemo is which commands can run and show now (commandState); an
+	// effect over it keeps the native menu in step, window or not.
+	cmdMemo *ui.Memo[cmdState]
+	// menuSig is what the in-window menu's views read of popup (menuChanged).
+	menuSig *ui.Signal[menuShown]
 }
 
 // eventInbox collects task events from the queue's goroutine; one pending
@@ -442,9 +496,10 @@ type appCommands struct {
 type eventInbox struct {
 	mu        sync.Mutex
 	events    []core.Event
-	scheduled bool // an apply is queued for the UI thread
-	urgent    bool // the queued events hold more than progress
-	timerSet  bool // a timer will bring the progress that waited
+	scheduled bool        // an apply is queued for the UI thread
+	urgent    bool        // the queued events hold more than progress
+	timer     *time.Timer // brings the progress that waited; nil when none is set
+	closed    bool        // the app has stopped: events are dropped
 	lastApply time.Time
 }
 
@@ -469,21 +524,22 @@ func newApp(svc *core.Service, opts options) *app {
 		sizeRev:          revSig(),
 		headRev:          revSig(),
 		tasksRev:         revSig(),
-		opsRev:           revSig(),
-		menuRev:          revSig(),
 		dlgRev:           revSig(),
 		toolRev:          revSig(),
-		cmdRev:           revSig(),
 
-		delOpenSig:      sigOf(false),
-		newFolderSig:    sigOf(false),
-		aliasOpenSig:    sigOf(false),
-		afOpenSig:       sigOf(false),
-		confirmOpenSig:  sigOf(false),
-		palOpenSig:      sigOf(false),
-		aboutOpenSig:    sigOf(false),
-		keysOpenSig:     sigOf(false),
-		opsOpenSig:      sigOf(false),
+		delOpenSig:     sigOf(false),
+		newFolderSig:   sigOf(false),
+		aliasOpenSig:   sigOf(false),
+		afOpenSig:      sigOf(false),
+		confirmOpenSig: sigOf(false),
+		palOpenSig:     sigOf(false),
+		aboutOpenSig:   sigOf(false),
+		keysOpenSig:    sigOf(false),
+		opsOpenSig:     sigOf(false),
+		appOpsLog: appOpsLog{
+			tookSig: sigOf(opTime{}),
+			opsSig:  ui.NewSignalFunc([]opEntry(nil), slices.Equal),
+		},
 		popupOpenSig:    sigOf(false),
 		syncDiscOpenSig: sigOf(false),
 
@@ -500,18 +556,20 @@ func newApp(svc *core.Service, opts options) *app {
 			progressSet: func(mygo.ProgressBar) {},
 		},
 		appNav: appNav{
-			accountsSig:     ui.NewSignalFunc([]Account(nil), sameSlice[Account]),
+			accountsSig:     ui.NewSignalFunc([]Account(nil), sameAccounts),
 			accountIDSig:    sigOf(""),
-			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), sameSlice[Bucket]),
+			bucketsSig:      ui.NewSignalFunc([]Bucket(nil), sameBuckets),
 			bucketsLoadSig:  sigOf(false),
 			bucketsErrSig:   sigOf(""),
 			bucketFilterSig: sigOf(""),
 			navSelSig:       sigOf(""),
+			filterSig:       sigOf(pathFilter{}),
 			toolSig:         sigOf(""),
 			scopeSig:        sigOf(Scope{}),
 		},
 		appListing: appListing{
-			rowsSig:        ui.NewSignalFunc([]Entry(nil), nil),
+			rowsSig:        ui.NewSignalFunc([]Entry(nil), sameEntries),
+			rawSig:         sigOf(rawShown{}),
 			loadingSig:     sigOf(false),
 			flatSig:        sigOf(false),
 			deletedModeSig: sigOf(false),
@@ -521,6 +579,7 @@ func newApp(svc *core.Service, opts options) *app {
 			sortBy:         slices.Clone(initSort),
 			sortBySig:      ui.NewSignalFunc(initSort, slices.Equal),
 			tableLayoutSig: ui.NewSignalFunc(tableLayoutFromSettings(st.TableColumns), ui.TableLayout.Equal),
+			sizes:          ui.NewStore(folderSizes{}),
 		},
 		appSelection: appSelection{
 			selSet:   ui.NewSet[string](),
@@ -530,21 +589,20 @@ func newApp(svc *core.Service, opts options) *app {
 		},
 		appPanes: appPanes{
 			themeSig:         sigOf(themeMode),
-			inspectorOpen:    true,
 			inspectorOpenSig: sigOf(true),
 			inspTabSig:       sigOf(0),
-			inspW:            320,
 			inspWSig:         sigOf[float32](320),
 			sidebarW:         248,
 			sidebarWSig:      sigOf[float32](248),
 			transfersOpen:    true,
 			transfersOpenSig: sigOf(true),
 			transTabSig:      sigOf(0),
-			transH:           168,
 			transHSig:        sigOf[float32](168),
 			layMem:           newLayoutState(),
 		},
 		appTasks: appTasks{
+			taskList:     ui.NewStore([]Task(nil)),
+			trShown:      sigOf(trCounts{}),
 			taskIdx:      map[string]int{},
 			watches:      map[string]*watch{},
 			retryWatches: map[string]*watch{},
@@ -561,15 +619,20 @@ func newApp(svc *core.Service, opts options) *app {
 	for i, c := range a.commands {
 		a.commandIndex[c.ID] = i
 	}
+	for i := range a.trLists {
+		a.trLists[i] = ui.NewSignalFunc([]trRow(nil), slices.Equal)
+	}
+	a.menuSig = sigOf(menuShown{})
+	a.watchSelection() // before the command state reads it
+	a.watchCommands()
 	a.tray.on = !st.HideTrayIcon
 	a.tray.quitIdle = st.QuitWhenIdle
 	a.unsub = svc.Subscribe(a.onEvent)
 	a.setTasks(svc.Tasks())
-	a.accounts = svc.Accounts()
+	a.setAccounts(svc.Accounts())
 	if len(a.accounts) > 0 {
-		a.accountID = a.accounts[0].ID
+		a.setAccountID(a.accounts[0].ID)
 	}
-	a.notifyNav()
 	if opts.tool != "" {
 		a.openTool(opts.tool)
 	}
@@ -578,10 +641,16 @@ func newApp(svc *core.Service, opts options) *app {
 	return a
 }
 
-// close stops background work and the task subscription.
+// close stops background work, the task subscription and the timers that
+// would bring work to the UI thread later.
 func (a *app) close() {
 	a.unsub()
 	a.stop()
+	a.stopInbox()
+	if a.rebuildTimer != nil {
+		a.rebuildTimer.Stop()
+		a.rebuildTimer = nil
+	}
 	a.queue.close()
 	// What was queued is dropped with its counts: nothing waits for it any more.
 	a.busyOps.Store(0)
@@ -599,8 +668,8 @@ func (a *app) runInUI(fn func()) {
 }
 
 // drain runs the callbacks that background work queued, those they queue
-// included, and synchronizes derived state, taskbar progress, tray status,
-// native menus, and output.
+// included, and synchronizes derived state, taskbar progress, tray status
+// and output. The native menu follows the command state by itself (watchCommands).
 func (a *app) drain() {
 	for fns := a.queue.take(); len(fns) > 0; fns = a.queue.take() {
 		for i, fn := range fns {
@@ -608,19 +677,14 @@ func (a *app) drain() {
 			fn()
 		}
 	}
-	a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
+	a.listShowsProgress.Store(a.transfersOpen && a.transTabSig.Peek() == 0)
 	a.autoTransfers()
 	a.transfersOpenSig.Set(a.transfersOpen)
 	if a.rowsDue() {
-		prevGen := a.rowsGen
-		a.rebuildRows()
-		if a.rowsGen != prevGen {
-			a.notifyListing()
-		}
+		a.rebuildRows() // publishes the rows once, and only when they changed (setRows)
 	}
 	a.syncProgress()
 	a.syncTray()
-	a.syncMenu()
 	a.flushOutput()
 }
 
@@ -641,7 +705,6 @@ func (a *app) notifyNav() {
 	a.scopeSig.Set(a.scope)
 	a.collapseToolsSig.Set(a.collapseTools)
 	bumpRev(a.navRev)
-	a.notifyCmd()
 }
 
 func (a *app) notifyListing() {
@@ -652,32 +715,16 @@ func (a *app) notifyListing() {
 	a.flatSig.Set(a.objOps.flat)
 	a.deletedModeSig.Set(a.mg.del.on)
 	bumpRev(a.listingRev)
-	a.notifyCmd()
-}
-
-func (a *app) notifySize() {
-	bumpRev(a.sizeRev)
-	bumpRev(a.listingRev)
 }
 
 func (a *app) notifyHead() {
 	bumpRev(a.headRev)
 }
 
-func (a *app) notifyTasks() {
-	bumpRev(a.tasksRev)
-	a.notifyCmd()
-}
-
-func (a *app) notifyOps() {
-	a.opsOpenSig.Set(a.opsOpen)
-	bumpRev(a.opsRev)
-}
-
-func (a *app) notifyMenu() {
-	a.popupOpenSig.Set(a.popup.open)
-	bumpRev(a.menuRev)
-}
+// notifyOps hands took and ops to the views. A's code calls publishOps; the
+// bridge stays for the tests of other tracks that set took themselves, until
+// Wave 3.
+func (a *app) notifyOps() { a.publishOps() }
 
 func (a *app) notifyDlg() {
 	a.delOpenSig.Set(a.del.open)
@@ -685,9 +732,6 @@ func (a *app) notifyDlg() {
 	a.aliasOpenSig.Set(a.alias.open)
 	a.afOpenSig.Set(a.af.open)
 	a.confirmOpenSig.Set(a.confirm.open)
-	a.palOpenSig.Set(a.pal.open)
-	a.aboutOpenSig.Set(a.about.open)
-	a.keysOpenSig.Set(a.keys.open)
 	a.syncDiscOpenSig.Set(a.tl.sync.dsc.open)
 	bumpRev(a.dlgRev)
 }
@@ -699,28 +743,84 @@ func (a *app) notifyTool() {
 	a.toolSig.Set(a.tool)
 	a.navSelSig.Set(a.navSel)
 	bumpRev(a.toolRev)
-	a.notifyCmd()
 }
 
-func (a *app) notifyCmd() {
-	bumpRev(a.cmdRev)
-	a.syncMenu()
+// ---- where the user is and the open folder: one setter per field -------------------------
+//
+// Each setter writes the plain twin that other files still read, then the
+// signal the views follow, so that what runs on the Set sees both agree.
+// notifyNav, notifyListing and notifyTool stay for the files that write the
+// twins themselves; the twins and those bridges go in Wave 3. navMoved and
+// listingMoved wake the views that still follow navRev and listingRev, once
+// per change of where the user is or of the listing.
+
+func (a *app) setAccounts(v []Account) { a.accounts = v; put(a.accountsSig, v) }
+func (a *app) setAccountID(id string)  { a.accountID = id; put(a.accountIDSig, id) }
+func (a *app) setBuckets(v []Bucket)   { a.buckets = v; put(a.bucketsSig, v) }
+func (a *app) setBucketsLoad(on bool)  { a.bucketsLoad = on; put(a.bucketsLoadSig, on) }
+func (a *app) setBucketsErr(s string)  { a.bucketsErr = s; put(a.bucketsErrSig, s) }
+func (a *app) setNavSel(id string)     { a.navSel = id; put(a.navSelSig, id) }
+func (a *app) setScope(sc Scope)       { a.scope = sc; put(a.scopeSig, sc) }
+func (a *app) setSearch(q string)      { a.search = q; put(a.searchSig, q) }
+func (a *app) setLoading(on bool)      { a.loading = on; put(a.loadingSig, on) }
+func (a *app) setListErr(s string)     { a.listErr = s; put(a.listErrSig, s) }
+func (a *app) setFilter(f pathFilter)  { a.filter = f; put(a.filterSig, f) }
+
+// isNavSel reports whether id ("b:<bucket>", "t:<tool>") is the sidebar's
+// current row, following that answer alone while the view is mounted.
+func (a *app) isNavSel(id string) bool {
+	if a.navIs != nil {
+		return a.navIs.Is(id)
+	}
+	return a.navSelSig.Get() == id
 }
+
+// put sets sig to v; the apps tests build bare have no signals.
+func put[T any](sig *ui.Signal[T], v T) {
+	if sig != nil {
+		sig.Set(v)
+	}
+}
+
+// setTool shows the tool id ("" for the object browser) and has the tool
+// views follow it (toolSync).
+func (a *app) setTool(id string) {
+	a.tool = id
+	// The tool makes its state before its view, which follows toolSig, mounts.
+	if a.tl.active != id {
+		a.toolSync()
+	}
+	put(a.toolSig, id)
+}
+
+// setRows installs rows and their index as what the table shows. Rows that
+// match the shown ones field for field keep the shown slice, its index and
+// rowsGen: the table, the memos over the rows and the kept row texts see no
+// change, and nothing is published.
+func (a *app) setRows(rows []Entry, byKey map[string]int) {
+	if a.byKey != nil && sameEntries(rows, a.rows) {
+		return
+	}
+	a.rows, a.byKey = rows, byKey
+	a.rowsGen++
+	if a.rowsSig != nil {
+		a.rowsSig.Set(rows)
+		a.listingMoved()
+	}
+}
+
+func (a *app) navMoved()     { bumpRev(a.navRev) }
+func (a *app) listingMoved() { bumpRev(a.listingRev) }
 
 // Pane, tab, and theme setters keep struct fields and reactive signals in sync.
-func (a *app) setInspectorOpen(on bool) {
-	a.inspectorOpen = on
-	a.inspectorOpenSig.Set(on)
-	a.notifyCmd()
-}
+func (a *app) setInspectorOpen(on bool) { a.inspectorOpenSig.Set(on) }
 
-func (a *app) toggleInspector() { a.setInspectorOpen(!a.inspectorOpen) }
+func (a *app) toggleInspector() { a.setInspectorOpen(!a.inspectorOpenSig.Peek()) }
 
 func (a *app) setTransfersOpen(on bool) {
 	a.transfersOpen = on
 	a.transfersOpenSig.Set(on)
-	a.listShowsProgress.Store(on && a.transTab == 0)
-	a.notifyCmd()
+	a.listShowsProgress.Store(on && a.transTabSig.Peek() == 0)
 }
 
 func (a *app) toggleTransfers() { a.setTransfersOpen(!a.transfersOpen) }
@@ -731,7 +831,6 @@ func (a *app) setInspTab(tab int) {
 }
 
 func (a *app) setTransTab(tab int) {
-	a.transTab = tab
 	a.transTabSig.Set(tab)
 	a.listShowsProgress.Store(a.transfersOpen && tab == 0)
 }
@@ -758,10 +857,10 @@ func (a *app) setConfirmOpen(on bool) {
 	a.confirmOpenSig.Set(on)
 	bumpRev(a.dlgRev)
 }
-func (a *app) setPalOpen(on bool)   { a.pal.open = on; a.palOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setAboutOpen(on bool) { a.about.open = on; a.aboutOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setKeysOpen(on bool)  { a.keys.open = on; a.keysOpenSig.Set(on); bumpRev(a.dlgRev) }
-func (a *app) setOpsOpen(on bool)   { a.opsOpen = on; a.opsOpenSig.Set(on); bumpRev(a.opsRev) }
+func (a *app) setPalOpen(on bool)   { a.palOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setAboutOpen(on bool) { a.aboutOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setKeysOpen(on bool)  { a.keysOpenSig.Set(on); bumpRev(a.dlgRev) }
+func (a *app) setOpsOpen(on bool)   { a.opsOpenSig.Set(on) }
 
 // layout returns the reactive layoutMetrics when mounted, or the last snapshot.
 func (a *app) layout() layoutMetrics {
@@ -866,7 +965,5 @@ func (a *app) modalOpen() bool {
 		a.confirm.open || a.confirmOpenSig.Peek() ||
 		a.tl.sync.dsc.open || a.syncDiscOpenSig.Peek() ||
 		a.mgModalOpen() || a.objOpsModalOpen() || a.vu.modal() ||
-		a.pal.open || a.palOpenSig.Peek() ||
-		a.about.open || a.aboutOpenSig.Peek() ||
-		a.keys.open || a.keysOpenSig.Peek()
+		a.palOpenSig.Peek() || a.aboutOpenSig.Peek() || a.keysOpenSig.Peek()
 }

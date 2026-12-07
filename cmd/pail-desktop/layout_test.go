@@ -323,8 +323,8 @@ func TestPanelsAreNotNarrowedAtTheMinimumWindow(t *testing.T) {
 	for _, sz := range auditSizes {
 		h.resize(sz.w, sz.h)
 	}
-	if h.a.sidebarW != 248 || h.a.inspW != 320 {
-		t.Errorf("panel widths %v / %v after shrinking to 960, want 248 / 320", h.a.sidebarW, h.a.inspW)
+	if h.a.sidebarW != 248 || h.a.inspWSig.Peek() != 320 {
+		t.Errorf("panel widths %v / %v after shrinking to 960, want 248 / 320", h.a.sidebarW, h.a.inspWSig.Peek())
 	}
 	// Every command stays reachable: icon only, but on screen.
 	h.expectOnScreen("en", auditSizes[1], "Refresh", "More")
@@ -398,8 +398,8 @@ func TestSplitDividersAvoidTheAccent(t *testing.T) {
 	k := tokensFor(false)
 	dividers := map[string]ui.Point{
 		"sidebar":   {X: h.a.sidebarW + 0.5, Y: 400},
-		"inspector": {X: float32(testW) - h.a.inspW - 0.5, Y: 400},
-		"transfers": {X: 700, Y: float32(testH-statusBarH) - h.a.transH - 0.5},
+		"inspector": {X: float32(testW) - h.a.inspWSig.Peek() - 0.5, Y: 400},
+		"transfers": {X: 700, Y: float32(testH-statusBarH) - h.a.transHSig.Peek() - 0.5},
 	}
 	for name, p := range dividers {
 		h.tt.MoveTo(p)

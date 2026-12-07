@@ -6,7 +6,6 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -38,9 +37,7 @@ func (a *app) toggleFlat() {
 	a.selSet.Clear()
 	a.cursor = -1
 	a.resetHead()
-	if a.flatSig != nil {
-		a.flatSig.Set(a.objOps.flat)
-	}
+	put(a.flatSig, a.objOps.flat)
 	a.reload()
 }
 
@@ -48,19 +45,21 @@ func (a *app) toggleFlat() {
 func (a *app) flatToggle() {
 	type key struct {
 		on, del, compact bool
-		lang             string
 	}
 	ui.DynamicOn(func() key {
 		return key{
 			on:      a.flatSig.Get(),
 			del:     a.deletedModeSig.Get(),
 			compact: a.layout().compact,
-			lang:    i18n.Locale(),
 		}
 	}, func(k key) {
-		tip := locales.FlatListTip()
+		// ghostToggle shows the messages as they are said, which MyGo says again
+		// as the language changes: only the tooltip shown is said.
+		var tip string
 		if k.del {
 			tip = locales.FlatListUnavailable()
+		} else {
+			tip = locales.FlatListTip()
 		}
 		ghostToggle(icons.Get("layers"), locales.FlatListLabel(), tip, k.on, k.del, k.compact).OnClick(func() {
 			a.toggleFlat()

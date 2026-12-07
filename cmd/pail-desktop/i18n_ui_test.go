@@ -108,20 +108,23 @@ func TestHelpIconsShowTheirTipOnHoverAndOnKeyboardFocus(t *testing.T) {
 }
 
 // A language change says the texts again where they show: MyGo reruns the
-// bindings, memos and effects that said a message, and the bodies keyed on
-// the language (inLanguage) are made anew; the window's view is not. The
-// budget is the nodes those make on the main view (547 when the app counted
-// its own language revision); it guards against a change that makes the
-// whole view anew.
+// bindings, memos and effects that said a message. A view's body that read the
+// language itself (a message changed or kept before it showed, or inLanguage)
+// makes the whole view anew instead, 548 nodes on the main view. The budget is
+// what the switch makes now: 31 nodes, 29 of them the inspector's, whose body
+// is keyed on the language (inspector.go).
 func TestLanguageSwitchRebuildsOnlyWhatSaysTheLanguage(t *testing.T) {
+	const budget = 31
 	h := newHarness(t, "light")
 	h.tt.Frame()
 	before := h.tt.Stats()
 	h.a.setLanguage("zh-Hans")
 	h.settle()
 	after := h.tt.Stats()
-	if made := after.Made - before.Made; made > 560 {
-		t.Fatalf("switching the language made %d nodes, want <= 560", made)
+	made := after.Made - before.Made
+	t.Logf("switching the language made %d nodes (budget %d)", made, budget)
+	if made > budget {
+		t.Fatalf("switching the language made %d nodes, want <= %d", made, budget)
 	}
 	h.mustHave("上传")
 }

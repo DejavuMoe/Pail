@@ -202,16 +202,12 @@ func (a *app) refreshVault(then func()) {
 			}
 			if gen > v.applied {
 				v.applied = gen
-				before := st.Peek()
 				v.state = state
 				last := v.lastReset
 				st.Update(func(vs *vaultState) {
 					vs.backend, vs.state, vs.lastReset = backend, state, last
 				})
 				a.syncVaultTicker()
-				if before.backend != backend || before.state != state {
-					a.notifyCmd() // "Lock vault" is enabled by the lock state
-				}
 			}
 			if then != nil {
 				then()
