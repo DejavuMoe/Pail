@@ -1,10 +1,12 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -45,11 +47,11 @@ type kvOpts struct {
 	keyHint  string
 	addLabel string
 	errAt    func(i int) string // a message under item i, "" for none
+	rev      *ui.Signal[uint64] // optional external refresh signal
+	onChange func()             // optional callback invoked whenever items change
 }
 
-// editRow draws one label over value row. The label line carries the row's
-// action icons; the value is click-to-edit. It returns the new text when an
-// edit was committed.
+// editSpec describes one label-over-value row in editRow.
 type editSpec struct {
 	key         string // element key and edit id
 	label       string
@@ -64,6 +66,7 @@ type editSpec struct {
 	draft       string // the text an edit starts from
 	err         string
 	actions     []rowAction
+	onCommit    func(string) // called when an inline edit is committed
 }
 
 type rowAction struct {
@@ -71,151 +74,213 @@ type rowAction struct {
 	run         func()
 }
 
-func editRow(c *ui.Context, e *inlineEdit, s editSpec) (string, bool) {
-	k := tk(c)
-	var out string
-	var committed bool
-	ui.Column(c.Key(s.key)).Gap(1).Children(func() {
-		editing := e.on(s.key)
-		ui.Row(c).Height(24).Gap(2).AlignItems(ui.Center).Children(func() {
+// editRow draws one label-over-value row. The label line carries the row's
+// action icons; the value is click-to-edit and calls spec.onCommit on commit.
+func editRow(e *inlineEdit, spec editSpec) {
+	editing := func() bool { return e.on(spec.key) }
+	ui.Column().Key(spec.key).Style(s.Gap(1)).Children(func() {
+		ui.Row().Style(s.Height(24), s.Gap(2), s.Align(s.Center)).Children(func() {
 			// The label and its "?" share one growing box. The label itself must
 			// not Grow: that also sets a 0 basis, which freezes a single-line text
 			// (whose min-content is 0) at no width, leaving only an ellipsis.
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Grow(1).MinWidth(0).Children(func() {
-				l := tipIfCut(ui.Text(c, s.label).FontSize(sizeSecondary).TextColor(k.TextMuted).SingleLine().Shrink(1).MinWidth(0), s.label)
-				if s.labelMono {
+			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
+				l := tipIfCut(ui.Text(spec.label).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)), spec.label)
+				if spec.labelMono {
 					mono(l)
 				}
-				if s.strike {
-					l.Strikethrough()
+				if spec.strike {
+					l.Style(s.Strikethrough(true))
 				}
-				if s.help != "" {
-					helpIcon(c, s.help)
+				if spec.help != "" {
+					helpIcon(spec.help)
 				}
 			})
-			if editing {
+			ui.Show(func() bool { return !editing() }, func() {
+				if spec.editable {
+					iconButton(iconOf("pencil"), locales.KveditEdit(spec.label)).OnClick(func() {
+						e.start(spec.key, spec.draft)
+					})
+				}
+				for _, act := range spec.actions {
+					run := act.run
+					iconButton(iconOf(act.icon), act.label).OnClick(func() {
+						run()
+					})
+				}
+			})
+		})
+		ui.Show(editing, func() {
+			inlineInput(e, spec.label, spec.placeholder, inputOpts{mono: spec.mono, invalid: spec.err != ""}, func(draft string, keep bool) {
+				e.stop()
+				if keep && spec.onCommit != nil {
+					spec.onCommit(draft)
+				}
+			})
+		}, func() {
+			text, subtle := spec.value, false
+			if text == "" {
+				text, subtle = spec.placeholder, true
+			}
+			if spec.changed {
+				subtle = false
+			}
+			b := valueButton(spec.key+":v", text, subtle, spec.mono, spec.editable, locales.KveditEdit(spec.label))
+			b.OnClick(func() {
+				e.start(spec.key, spec.draft)
+			})
+		})
+		if spec.err != "" {
+			ui.Text(spec.err).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Danger))
+		}
+	})
+}
+
+// kvList draws the rows of items and the "Add" button, and applies edits
+// reactively via callbacks.
+func kvList(e *inlineEdit, items *[]kvItem, o kvOpts) {
+	rev := ui.NewSignalFunc(uint64(0), nil)
+	bump := func() {
+		rev.Notify()
+		if o.onChange != nil {
+			o.onChange()
+		}
+	}
+	ui.Column().Key(o.prefix + "list").Style(s.Gap(8)).Children(func() {
+		ui.Dynamic(func() {
+			_ = rev.Get()
+			if o.rev != nil {
+				_ = o.rev.Get()
+			}
+			list := *items
+			if len(list) == 0 {
+				mutedText(locales.CommonNone())
 				return
 			}
-			if s.editable {
-				if iconButton(c, iconOf("pencil"), locales.KveditEdit(s.label)).Clicked() {
-					e.start(s.key, s.draft)
+			for i := range list {
+				idx := i
+				it := list[idx]
+				id := o.prefix + strconv.Itoa(idx)
+				errText := ""
+				if o.errAt != nil {
+					errText = o.errAt(idx)
 				}
-			}
-			for _, act := range s.actions {
-				if iconButton(c, iconOf(act.icon), act.label).Clicked() {
-					act.run()
+				switch {
+				case it.isNew && it.key == "" && o.editable:
+					// A new pair: the key is typed first, then its value.
+					ui.Column().Key(id).Style(s.Gap(1)).Children(func() {
+						ui.Text(locales.KveditNew(o.keyHint)).Style(
+							s.FontSize(sizeSecondary),
+							fgTok(func(k tokens) s.Color { return k.TextSubtle }),
+							s.Height(24),
+						)
+						inlineInput(e, o.keyHint, o.keyHint, inputOpts{mono: true}, func(draft string, keep bool) {
+							e.stop()
+							key := strings.TrimSpace(draft)
+							if keep && key != "" && idx < len(*items) {
+								(*items)[idx].key = key
+								e.start(id, "")
+							} else if idx < len(*items) {
+								*items = slices.Delete(*items, idx, idx+1)
+							}
+							bump()
+						})
+					})
+				case it.removed:
+					editRow(e, editSpec{
+						key:       id,
+						label:     it.key,
+						labelMono: true,
+						strike:    true,
+						value:     locales.KveditRemoved(),
+						actions: []rowAction{{
+							icon:  "undo-2",
+							label: locales.KveditKeep(it.key),
+							run: func() {
+								if idx < len(*items) {
+									(*items)[idx].removed = false
+									bump()
+								}
+							},
+						}},
+					})
+				default:
+					placeholder := locales.KveditEmpty()
+					val := it.val
+					if it.mixed && !it.touched {
+						placeholder, val = locales.KveditMixed(), ""
+					}
+					draft := it.val
+					if it.mixed && !it.touched {
+						draft = ""
+					}
+					var acts []rowAction
+					if o.editable {
+						acts = []rowAction{{
+							icon:  "x",
+							label: locales.KveditRemove(it.key),
+							run: func() {
+								if idx >= len(*items) {
+									return
+								}
+								if (*items)[idx].isNew {
+									*items = slices.Delete(*items, idx, idx+1)
+								} else {
+									(*items)[idx].removed = true
+								}
+								bump()
+							},
+						}}
+					}
+					editRow(e, editSpec{
+						key:         id,
+						label:       it.key,
+						labelMono:   true,
+						value:       val,
+						placeholder: placeholder,
+						changed:     it.touched || it.isNew,
+						editable:    o.editable,
+						mono:        false,
+						draft:       draft,
+						err:         errText,
+						actions:     acts,
+						onCommit: func(nv string) {
+							if idx >= len(*items) {
+								return
+							}
+							cur := &(*items)[idx]
+							nv = strings.TrimSpace(nv)
+							switch {
+							case cur.isNew:
+								cur.val, cur.touched = nv, true
+							case cur.mixed && !cur.touched && nv == "":
+								// An empty answer for a value the objects disagree on keeps it.
+							case !cur.mixed && nv == cur.baseVal:
+								cur.val, cur.touched = cur.baseVal, false
+							default:
+								cur.val, cur.touched = nv, true
+							}
+							bump()
+						},
+					})
 				}
 			}
 		})
-		if editing {
-			done, keep := inlineInput(c, e, s.label, s.placeholder, inputOpts{mono: s.mono, invalid: s.err != ""})
-			if done {
-				e.stop()
-				if keep {
-					out, committed = e.draft, true
-				}
-			}
-		} else {
-			text, subtle := s.value, false
-			if text == "" {
-				text, subtle = s.placeholder, true
-			}
-			if s.changed {
-				subtle = false
-			}
-			b := valueButton(c, s.key+":v", text, subtle, s.mono, s.editable, locales.KveditEdit(s.label))
-			if b.Clicked() {
-				e.start(s.key, s.draft)
-			}
-		}
-		if s.err != "" {
-			ui.Text(c, s.err).FontSize(sizeSecondary).TextColor(k.Danger)
-		}
-	})
-	return out, committed
-}
-
-// kvList draws the rows of items and the "Add" button, and applies edits.
-func kvList(c *ui.Context, e *inlineEdit, items *[]kvItem, o kvOpts) {
-	k := tk(c)
-	ui.Column(c.Key(o.prefix + "list")).Gap(8).Children(func() {
-		if len(*items) == 0 {
-			mutedText(c, locales.CommonNone())
-		}
-		for i := 0; i < len(*items); i++ {
-			it := &(*items)[i]
-			id := o.prefix + strconv.Itoa(i)
-			errText := ""
-			if o.errAt != nil {
-				errText = o.errAt(i)
-			}
-			switch {
-			case it.isNew && it.key == "" && o.editable:
-				// A new pair: the key is typed first, then its value.
-				kid := id + "k"
-				if !e.on(kid) {
-					e.start(kid, "")
-				}
-				ui.Column(c.Key(id)).Gap(1).Children(func() {
-					ui.Text(c, locales.KveditNew(o.keyHint)).FontSize(sizeSecondary).TextColor(k.TextSubtle).Height(24)
-					done, keep := inlineInput(c, e, o.keyHint, o.keyHint, inputOpts{mono: true})
-					if done {
-						e.stop()
-						key := strings.TrimSpace(e.draft)
-						if keep && key != "" {
-							it.key = key
-							e.start(id, "")
-						} else {
-							*items = append((*items)[:i], (*items)[i+1:]...)
-							i--
-						}
-					}
-				})
-			case it.removed:
-				editRow(c, e, editSpec{key: id, label: it.key, labelMono: true, strike: true, value: locales.KveditRemoved(), changed: false,
-					actions: []rowAction{{"undo-2", locales.KveditKeep(it.key), func() { it.removed = false }}}})
-			default:
-				placeholder := locales.KveditEmpty()
-				val := it.val
-				if it.mixed && !it.touched {
-					placeholder, val = locales.KveditMixed(), ""
-				}
-				draft := it.val
-				if it.mixed && !it.touched {
-					draft = ""
-				}
-				acts := []rowAction{{"x", locales.KveditRemove(it.key), func() {
-					if it.isNew {
-						*items = append((*items)[:i], (*items)[i+1:]...)
-						return
-					}
-					it.removed = true
-				}}}
-				if !o.editable {
-					acts = nil
-				}
-				nv, ok := editRow(c, e, editSpec{key: id, label: it.key, labelMono: true, value: val, placeholder: placeholder,
-					changed: it.touched || it.isNew, editable: o.editable, mono: false, draft: draft, err: errText, actions: acts})
-				if ok {
-					nv = strings.TrimSpace(nv)
-					switch {
-					case it.isNew:
-						it.val, it.touched = nv, true
-					case it.mixed && !it.touched && nv == "":
-						// An empty answer for a value the objects disagree on keeps it.
-					case !it.mixed && nv == it.baseVal:
-						it.val, it.touched = it.baseVal, false
-					default:
-						it.val, it.touched = nv, true
-					}
-				}
-			}
-		}
 		if o.editable {
-			add := ghostButton(c, iconOf("plus"), o.addLabel, o.addLabel, o.maxItems > 0 && len(*items) >= o.maxItems).AlignSelf(ui.Start)
-			if add.Clicked() {
+			add := ghostButton(iconOf("plus"), o.addLabel, o.addLabel, false).
+				Disabled(func() bool {
+					_ = rev.Get()
+					if o.rev != nil {
+						_ = o.rev.Get()
+					}
+					return o.maxItems > 0 && len(*items) >= o.maxItems
+				}).
+				Style(s.AlignSelf(s.Start))
+			add.OnClick(func() {
+				idx := len(*items)
 				*items = append(*items, kvItem{isNew: true})
-			}
+				e.start(o.prefix+strconv.Itoa(idx)+"k", "")
+				bump()
+			})
 		}
 	})
 }

@@ -1,9 +1,8 @@
 package main
 
 import (
-	"sync"
-
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -17,36 +16,43 @@ const (
 )
 
 // switchControl is a 36x20 switch: ControlOff track while off, Accent while
-// on, a white knob at the side of its state. *on changes in the frame of the
+// on, a white knob at the side of its state. on changes in the frame of the
 // click; the knob slides to its side and the Accent fades over the track
-// (slideTo, fadeTo), both in frames that only paint.
-func switchControl(c *ui.Context, on *bool, label string) ui.Element {
-	k := tk(c)
-	sw := ui.SwitchBase(c, on).Label(label).Size(switchW, switchH).Radius(switchH / 2).FocusRing(false)
+// (slideTo, fadeTo), both at paint time with zero layout work.
+func switchControl(on *ui.Signal[bool], label string) ui.Element {
 	const in = 2 // between the track's edge and the knob
 	const d = switchH - 2*in
-	side := float32(0)
-	if *on {
-		side = switchW - switchH
-	}
-	hovered := sw.Hovered()
-	sw.Background(k.ControlOff).Children(func() {
+	sw := ui.SwitchBase(on).Label(label).FocusRing(false).Group().Style(
+		s.Width(switchW), s.Height(switchH), s.Radius(switchH/2),
+		bgTok(func(k tokens) s.Color { return k.ControlOff }),
+	)
+	sw.Children(func() {
 		full := func() ui.Element {
-			return ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(switchH / 2)
+			return ui.Box().PassThrough(true).Style(
+				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				s.Radius(switchH/2),
+			)
 		}
-		fadeTo(full().Background(k.Accent), *on)
-		if hovered {
-			full().Border(1, k.BorderStrong.Alpha(0.5))
-		}
-		slideTo(ui.Box(c).Absolute().Left(in).Top(in).Size(d, d).Radius(d/2).Background(k.Knob).Shadow(0, 1, 3, 0, k.KnobShadow), side)
+		fadeTo(full().Style(s.Background(s.Palette.Accent)), on.Get)
+		full().Style(
+			s.GroupHover(s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong.Alpha(0.5))),
+		)
+		knob := ui.Box().PassThrough(true).Style(
+			s.Position(s.Absolute), s.Left(in), s.Top(in),
+			s.Width(d), s.Height(d), s.Radius(d/2),
+			s.Background(ldKnob),
+			s.Shadow(s.BoxShadow{X: 0, Y: 1, Blur: 3, Spread: 0, Color: ldKnobShadow}),
+		)
+		slideTo(knob, func() float32 {
+			if on.Get() {
+				return switchW - switchH
+			}
+			return 0
+		})
 	})
-	// Read before drawing: a frame that only paints (an overlay fading in,
-	// motion.go) draws again without building, when an Element handle no longer
-	// holds.
-	focused := sw.FocusVisible()
 	sw.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		if focused {
-			p.FocusRing(r, [4]float32{switchH / 2, switchH / 2, switchH / 2, switchH / 2})
+		if sw.FocusVisible() {
+			p.FocusRing(r, switchH/2)
 		}
 	})
 	return sw
@@ -61,106 +67,67 @@ const (
 	checkMixed // some of what it stands for: the select-all header
 )
 
-// checkBox is the 16px box of a check box in state st: a 1.5px BorderStrong
-// outline on Surface while off (TextMuted under the pointer), an Accent fill
-// with an AccentText check mark, or a dash while mixed, otherwise. ring draws
-// the focus ring around it.
-func checkBox(c *ui.Context, st checkState, hover, ring bool) ui.Element {
-	k := tk(c)
-	box := ui.Box(c).Size(checkSize, checkSize).Radius(RadiusSmall).Shrink(0)
-	if st != checkOff {
-		box.Background(k.Accent).Border(1.5, k.Accent)
-	} else {
-		box.Background(k.Surface).Border(1.5, k.BorderStrong)
-		if hover {
-			box.Border(1.5, k.TextMuted)
-		}
+// checkBox is the 16px box of a check box driven by reactive state: a 1.5px
+// BorderStrong outline on Surface while off (TextMuted under the pointer when
+// its parent has .Group()), an Accent fill with an AccentText check mark or
+// dash while on/mixed. If ring is a valid focusable element, draws its focus
+// ring around the box when ring.FocusVisible() is true.
+func checkBox(state func() checkState, ring ui.Element) ui.Element {
+	box := ui.Box().Checked(func() bool { return state() != checkOff }).Style(
+		s.Width(checkSize), s.Height(checkSize), s.Radius(RadiusSmall), s.NoShrink(true),
+		s.BorderWidth(1.5), s.Background(s.Palette.Surface), s.BorderColor(s.Palette.BorderStrong),
+		s.GroupHover(s.BorderColor(s.Palette.TextMuted)),
+		s.Checked(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent)),
+	)
+	ui.Watch(state, func(_, _ checkState) { box.Repaint() })
+	if ring.Valid() {
+		ring.OnFocus(func(bool) { box.Repaint() })
 	}
-	if paint := checkPainter(checkPaint{st: st, ring: ring, mark: k.AccentText}); paint != nil {
-		box.DrawOver(paint)
-	}
-	return box
-}
-
-// checkPaint is what checkBox draws over its box: the mark of its state, in
-// mark, and the focus ring.
-type checkPaint struct {
-	st   checkState
-	ring bool
-	mark ui.Color
-}
-
-// checkPainters are the painters of checkBox, one for each checkPaint: a
-// table's rows of boxes share a few, where a closure for each box was made
-// every frame. A mutex guards them: the tests draw windows in parallel.
-var checkPainters struct {
-	sync.Mutex
-	m map[checkPaint]func(*ui.Painter, ui.Rect)
-}
-
-// checkPainter returns the painter of cp, nil when there is nothing to draw
-// (an unchecked box without the ring).
-func checkPainter(cp checkPaint) func(*ui.Painter, ui.Rect) {
-	if cp.st == checkOff && !cp.ring {
-		return nil
-	}
-	checkPainters.Lock()
-	defer checkPainters.Unlock()
-	if f, ok := checkPainters.m[cp]; ok {
-		return f
-	}
-	f := func(p *ui.Painter, r ui.Rect) {
-		if cp.st != checkOff {
+	box.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		st := ui.Untrack(state)
+		if st != checkOff {
 			at := func(fx, fy float32) (float32, float32) { return r.X + r.W*fx, r.Y + r.H*fy }
 			var path ui.Path
-			if cp.st == checkMixed {
+			if st == checkMixed {
 				path.MoveTo(at(0.27, 0.5)).LineTo(at(0.73, 0.5))
 			} else {
 				path.MoveTo(at(0.24, 0.52)).LineTo(at(0.43, 0.71)).LineTo(at(0.77, 0.31))
 			}
-			p.StrokePath(&path, 1.75, cp.mark)
+			p.StrokePath(&path, 1.75, p.Theme().AccentText)
 		}
-		if cp.ring {
-			p.FocusRing(r, [4]float32{4, 4, 4, 4})
+		if ring.Valid() && ring.FocusVisible() {
+			p.FocusRing(r, RadiusSmall)
 		}
-	}
-	if checkPainters.m == nil {
-		checkPainters.m = map[checkPaint]func(*ui.Painter, ui.Rect){}
-	}
-	checkPainters.m[cp] = f
-	return f
+	})
+	return box
 }
 
 // checkboxControl is a 16px check box with a label (checkBox).
-func checkboxControl(c *ui.Context, checked *bool, label string) ui.Element {
-	k := tk(c)
-	row := ui.CheckboxBase(c, checked).Label(label).Gap(8).AlignItems(ui.Center).FocusRing(false)
-	st := checkOff
-	if *checked {
-		st = checkOn
-	}
+func checkboxControl(checked *ui.Signal[bool], label string) ui.Element {
+	row := ui.CheckboxBase(checked).Label(label).FocusRing(false).Group().Style(s.Gap(8), s.Align(s.Center))
 	row.Children(func() {
-		checkBox(c, st, row.Hovered(), row.FocusVisible())
-		ui.Text(c, label).FontSize(sizeBody).TextColor(k.Text)
+		checkBox(func() checkState {
+			if checked.Get() {
+				return checkOn
+			}
+			return checkOff
+		}, row)
+		ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text))
 	})
 	return row
 }
 
 // buttonRow is the right-aligned row of dialog buttons.
-func buttonRow(c *ui.Context, children func()) ui.Element {
-	return ui.Row(c).Gap(8).Justify(ui.End).AlignItems(ui.Center).Children(children)
+func buttonRow(children func()) ui.Element {
+	return ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Align(s.Center)).Children(children)
 }
 
 // confirmButtons is the usual dialog footer: Cancel, then one solid button,
 // primaryButton or dangerButton, labelled action and disabled while off.
 // Cancel runs cancel; the solid button runs submit.
-func confirmButtons(c *ui.Context, solid func(*ui.Context, string, bool) ui.Element, action string, off bool, cancel, submit func()) {
-	buttonRow(c, func() {
-		if secondaryButton(c, locales.CommonCancel(), false).Clicked() {
-			cancel()
-		}
-		if solid(c, action, off).Clicked() {
-			submit()
-		}
+func confirmButtons[D ui.BoolValue](solid func(string, bool) ui.Element, action string, off D, cancel, submit func()) {
+	buttonRow(func() {
+		secondaryButton(locales.CommonCancel(), false).OnClick(cancel)
+		solid(action, false).Disabled(off).OnClick(submit)
 	})
 }

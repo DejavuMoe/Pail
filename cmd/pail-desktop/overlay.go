@@ -2,14 +2,15 @@ package main
 
 import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Overlays: everything that floats above the
 // window shares one surface style (overlayPanel) and, when it lists choices,
 // one row (listRow). The dialogs, the command palette, the select popup, the
-// toasts and the in-window menus (ctxmenu.go) all go through here, so a radius, a
-// shadow or a highlight is decided in one place.
+// toasts and the in-window menus (ctxmenu.go) all go through here, so a radius,
+// a shadow or a highlight is decided in one place.
 
 // overlayKind is the kind of surface overlayPanel draws.
 type overlayKind int
@@ -39,31 +40,40 @@ const (
 //
 // A toast (overlayTip) is filled with Inverse in both themes, which already
 // stands out from the window, so it gets no outline in the dark theme.
-func overlayPanel(c *ui.Context, panel ui.Element, kind overlayKind) ui.Element {
-	k := tk(c)
-	var (
-		radius float32
-		shadow ui.Color
-		y, blr float32
-	)
-	switch kind {
-	case overlayDialog:
-		radius, shadow, y, blr = RadiusDialog, k.ShadowDialog, shadowDialogY, shadowDialogBlur
-	default:
-		radius, shadow, y, blr = RadiusPopover, k.ShadowPopover, shadowPopoverY, shadowPopoverBlur
+func overlayPanel(panel ui.Element, kind overlayKind) ui.Element {
+	radius := float32(RadiusPopover)
+	y, blr := float32(shadowPopoverY), float32(shadowPopoverBlur)
+	if kind == overlayDialog {
+		radius, y, blr = RadiusDialog, shadowDialogY, shadowDialogBlur
 	}
-	panel.Radius(radius)
+	base := []s.Attr{s.Radius(radius)}
 	if kind == overlayTip {
-		panel.Background(k.Inverse).TextColor(k.InverseText)
+		base = append(base, s.Background(s.Palette.Inverse), s.TextColor(s.Palette.InverseText))
 	} else {
-		panel.Background(k.Surface)
+		base = append(base, s.Background(s.Palette.Surface))
 	}
-	switch {
-	case shadow.A > 0:
-		panel.Shadow(0, y, blr, 0, shadow)
-	case kind != overlayTip:
-		panel.Border(1, k.BorderStrong)
-	}
+	readTok := tokensReader()
+	panel.Style(base...).Style(s.Dynamic(func() s.Attr {
+		k := readTok()
+		sh := k.ShadowPopover
+		if kind == overlayDialog {
+			sh = k.ShadowDialog
+		}
+		if sh.A > 0 {
+			return s.Of(
+				s.Shadow(s.BoxShadow{X: 0, Y: y, Blur: blr, Spread: 0, Color: sh}),
+				s.BorderWidth(0),
+			)
+		}
+		if kind != overlayTip {
+			return s.Of(
+				s.Shadow(s.BoxShadow{}),
+				s.BorderWidth(1),
+				s.BorderColor(s.Palette.BorderStrong),
+			)
+		}
+		return s.Of(s.Shadow(s.BoxShadow{}), s.BorderWidth(0))
+	}))
 	return panel
 }
 
@@ -78,60 +88,83 @@ type rowSpec struct {
 	Secondary string  // 12px TextMuted after the label (a group, a region)
 	Shortcut  string  // "Ctrl+Shift+P" or "⌘⇧P": 12px text, TextSubtle (TextMuted on the cursor row)
 	Checked   bool    // the current value: an Accent check
-	Disabled  bool    // opacity 0.4, no hover, not clickable
+	CheckedFn func() bool
+	Disabled  bool // opacity 0.4, no hover, not clickable
 	// Highlighted is the cursor: the row the keyboard is on or the pointer is
 	// over, one look for both (ActiveFill, a step deeper than a hover, so the
 	// keyboard's cursor is easy to find), as native menus do. It is not the
 	// current value (Checked) and does not use Selection.
-	Highlighted bool
-	Submenu     bool // a trailing chevron: activating the row opens a submenu
-	Danger      bool // a destructive action: icon and label in Danger
+	Highlighted    bool
+	HighlightedFn  func() bool
+	FocusHighlight bool // highlight while row has Focused state (e.g. SelectBase.Item)
+	Submenu        bool // a trailing chevron: activating the row opens a submenu
+	Danger         bool // a destructive action: icon and label in Danger
 }
 
 // listRow styles row as a list row and fills it. row is an element the caller
 // made, with its own key and behaviour: a ui.ButtonBase for a command or menu
 // item, or sel.Item(value) for a select option. The row is 28px high with 8px
-// side padding, radius RadiusRow (concentric with a popover), and from left to right shows the icon, the label,
-// the secondary text, the shortcut, the check and the submenu chevron.
-func listRow(c *ui.Context, row ui.Element, s rowSpec) ui.Element {
-	k := tk(c)
-	row.Height(listRowH).Padding(0, 8).Gap(8).Radius(RadiusRow).AlignItems(ui.Center).Shrink(0).Disabled(s.Disabled)
-	switch {
-	case s.Disabled:
-		row.Opacity(0.4)
-	case s.Highlighted:
-		row.Background(k.ActiveFill)
+// side padding, radius RadiusRow (concentric with a popover), and from left to
+// right shows the icon, the label, the secondary text, the shortcut, the check
+// and the submenu chevron.
+func listRow(row ui.Element, spec rowSpec) ui.Element {
+	attrs := []s.Attr{
+		s.Height(listRowH), s.Padding(0, 8), s.Gap(8), s.Radius(RadiusRow),
+		s.Align(s.Center), s.NoShrink(true),
+		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
 	}
-	if s.Shortcut != "" {
-		row.Description(s.Shortcut)
+	switch {
+	case spec.FocusHighlight:
+		attrs = append(attrs, s.Focused(s.Background(ldActiveFill)))
+	case spec.HighlightedFn != nil:
+		attrs = append(attrs, s.When(spec.HighlightedFn, s.Background(ldActiveFill)))
+	case spec.Highlighted:
+		attrs = append(attrs, s.Background(ldActiveFill))
+	}
+	row.Style(attrs...)
+	if spec.Disabled {
+		row.Disabled(true)
+	}
+	if spec.Shortcut != "" {
+		row.Description(spec.Shortcut)
 	}
 	return row.Children(func() {
-		icon, ink := k.TextMuted, k.Text
-		if s.Danger {
-			icon, ink = k.Danger, k.Danger
+		iconCol, ink := s.Palette.TextMuted, s.Palette.Text
+		if spec.Danger {
+			iconCol, ink = s.Palette.Danger, s.Palette.Danger
 		}
 		switch {
-		case s.Icon != nil:
-			ui.Icon(c, s.Icon).FontSize(14).TextColor(icon).Shrink(0)
-		case s.IconSlot:
-			ui.Box(c).Size(14, 14).Shrink(0)
+		case spec.Icon != nil:
+			ui.Icon(spec.Icon).Style(s.FontSize(14), s.TextColor(iconCol), s.NoShrink(true))
+		case spec.IconSlot:
+			ui.Box().Style(s.Width(14), s.Height(14), s.NoShrink(true))
 		}
-		ui.Text(c, s.Label).FontSize(sizeBody).TextColor(ink).SingleLine().Grow(1).MinWidth(0)
-		if s.Secondary != "" {
-			mutedText(c, s.Secondary).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(spec.Label).Style(s.FontSize(sizeBody), s.TextColor(ink), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
+		if spec.Secondary != "" {
+			mutedText(spec.Secondary).Style(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		}
-		if s.Shortcut != "" {
-			ink := k.TextSubtle
-			if s.Highlighted {
-				ink = k.TextMuted // TextSubtle on ActiveFill falls under its 3.5:1 floor
+		if spec.Shortcut != "" {
+			scAttrs := []s.Attr{s.FontSize(sizeSecondary), s.SingleLine(true), s.NoShrink(true), s.FontFeatures("tnum")}
+			switch {
+			case spec.HighlightedFn != nil:
+				// TextSubtle on ActiveFill falls under its 3.5:1 floor, so the cursor row uses TextMuted.
+				scAttrs = append(scAttrs, s.TextColor(ldTextSubtle), s.When(spec.HighlightedFn, s.TextColor(s.Palette.TextMuted)))
+			case spec.Highlighted:
+				scAttrs = append(scAttrs, s.TextColor(s.Palette.TextMuted))
+			default:
+				scAttrs = append(scAttrs, s.TextColor(ldTextSubtle))
 			}
-			ui.Text(c, s.Shortcut).FontSize(sizeSecondary).TextColor(ink).SingleLine().Shrink(0).FontFeatures("tnum")
+			ui.Text(spec.Shortcut).Style(scAttrs...)
 		}
-		if s.Checked {
-			ui.Icon(c, icons.Get("check")).FontSize(14).TextColor(k.Accent).Shrink(0)
+		if spec.CheckedFn != nil {
+			ui.Show(spec.CheckedFn, func() {
+				ui.Icon(icons.Get("check")).Style(s.FontSize(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
+			})
+		} else if spec.Checked {
+			ui.Icon(icons.Get("check")).Style(s.FontSize(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 		}
-		if s.Submenu {
-			ui.Icon(c, icons.Get("chevron-right")).FontSize(14).TextColor(k.TextMuted).Shrink(0)
+		if spec.Submenu {
+			ui.Icon(icons.Get("chevron-right")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted), s.NoShrink(true))
 		}
 	})
 }
@@ -139,56 +172,70 @@ func listRow(c *ui.Context, row ui.Element, s rowSpec) ui.Element {
 // keycap is a key to press, drawn as a key (the Esc of the command palette's
 // search box): 12px TextSubtle in a 20px-high box with a 1px outline and
 // radius 4. Shortcuts in menus are plain text (listRow).
-func keycap(c *ui.Context, label string) ui.Element {
-	k := tk(c)
-	return ui.Row(c).Height(20).MinWidth(20).Padding(0, 4).Radius(RadiusKeycap).Border(1, k.Border).Center().Shrink(0).Children(func() {
-		ui.Text(c, label).FontSize(sizeSecondary).TextColor(k.TextSubtle).SingleLine()
+func keycap(label string) ui.Element {
+	return ui.Row().Style(
+		s.Height(20), s.MinWidth(20), s.Padding(0, 4), s.Radius(RadiusKeycap),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(sizeSecondary), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.SingleLine(true))
 	})
 }
 
 // listSeparator is the 1px Border line between groups of rows, with 4px above
 // and below.
-func listSeparator(c *ui.Context) ui.Element {
-	return ui.Box(c).Height(1).Background(tk(c).Border).Margin(4, 0).Shrink(0)
+func listSeparator() ui.Element {
+	return ui.Box().Style(s.Height(1), s.Background(s.Palette.Border), s.Margin(4, 0), s.NoShrink(true))
 }
 
-// toastViewport builds the window's toasts in Pail's look in place of mygo's:
+// toastViewport installs Pail's custom toast viewport in place of mygo's:
 // an overlayTip chip at the bottom centre, 13px text, an optional action. It
 // keeps mygo's timing, pausing and stacking (the newest three). Call it once
-// per frame, after the dialogs, so toasts float above them.
+// in the view.
 //
 // Tooltips are not drawn here: they are mygo's own (Element.Tooltip), with its
-// delay, place, radius and shadow, in the theme's Inverse colours (applyTheme).
-func toastViewport(c *ui.Context) {
-	k := tk(c)
-	winW, _ := c.Size()
-	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
-		viewport.Bottom(statusBarH + 8).AlignItems(ui.Center).Gap(8)
-		for _, t := range toasts {
-			toast := ui.ToastBase(c, t)
-			toast.Root.Row().AlignItems(ui.Center).Gap(16).Padding(8, 16).MaxWidth(max(240, winW-48))
-			overlayPanel(c, toast.Root, overlayTip)
-			fadeIn(c, toast.Root) // where it rests; it goes at once
-			toast.Root.Children(func() {
-				if t.Description == "" {
-					ui.Text(c, t.Title).FontSize(sizeBody).TextColor(k.InverseText).Shrink(1).MinWidth(0)
-				} else {
-					ui.Column(c).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, t.Title).FontSize(sizeBody).FontWeight(600).TextColor(k.InverseText)
-						ui.Text(c, t.Description).FontSize(sizeSecondary).TextColor(k.InverseText.Alpha(0.75))
-					})
-				}
-				if t.Action == "" {
-					return
-				}
-				b := toast.ActionButton().Height(24).Padding(0, 8).Radius(RadiusControl).Center().Shrink(0).Margin(0, -8, 0, 0)
-				if b.Hovered() {
-					b.Background(k.InverseText.Alpha(0.14))
-				}
-				b.Children(func() {
-					ui.Text(c, t.Action).FontSize(sizeBody).FontWeight(600).TextColor(k.InverseText).SingleLine()
+// delay, place, radius and shadow, in the theme's Inverse colours (theme.go).
+func toastViewport() {
+	c := ui.Current()
+	winSize := c.Size()
+	readTheme := themeReader()
+	ui.ToastViewportBase(func(viewport ui.Element) {
+		viewport.Style(
+			s.Margin(s.AutoMargin, s.AutoMargin, statusBarH+8, s.AutoMargin),
+			s.Align(s.Center), s.Gap(8),
+		)
+	}, func(t ui.ToastParts) {
+		// ToastViewportBase mounts in its own top-level layer outside themedRoot's
+		// ui.Themed wrapper, and labels t.Root with t.Title. Put Pail's themed
+		// chip inside t.Root and clear t.Root's duplicate label so Find(t.Title)
+		// locates the text inside the padded chip while RoleStatus keeps its text.
+		t.Root.Label("")
+		chip := ui.Themed(readTheme).Style(
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16), s.Padding(8, 16),
+			s.MaxWidth(func() float32 { return max(240, winSize.Get().Width-48) }),
+		)
+		overlayPanel(chip, overlayTip)
+		fadeIn(chip) // where it rests; it goes at once
+		chip.Children(func() {
+			if t.Description == "" {
+				ui.Text(t.Title).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.InverseText), s.Shrink(1), s.MinWidth(0))
+			} else {
+				ui.Column().Style(s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Text(t.Title).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.InverseText))
+					ui.Text(t.Description).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.InverseText.Alpha(0.75)))
 				})
+			}
+			if t.Action == "" {
+				return
+			}
+			t.ActionButton().Style(
+				s.Height(24), s.Padding(0, 8), s.Radius(RadiusControl),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Margin(0, -8, 0, 0),
+				s.Hover(s.Background(s.Palette.InverseText.Alpha(0.14))),
+			).Children(func() {
+				ui.Text(t.Action).Style(s.FontSize(sizeBody), s.FontWeight(600), s.TextColor(s.Palette.InverseText), s.SingleLine(true))
 			})
-		}
+		})
 	})
 }
