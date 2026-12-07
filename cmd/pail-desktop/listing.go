@@ -8,6 +8,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/ui"
 )
@@ -39,13 +40,16 @@ func (a *app) listScope() {
 	// What the list of recent operations says of this listing, however it ends;
 	// each ending takes its own copy.
 	base := opEntry{what: tookList, ran: true, account: scope.AccountID, accountName: acct.Name, where: scopeText(scope)}
-	a.loading, a.listErr = true, ""
-	if a.rowsSig != nil {
-		a.notifyListing()
-	}
+	a.setLoading(true)
+	a.setListErr("")
 	go func() {
+		defer cancel() // the listing ended, failed or was left: its context goes
 		token := ""
+		seen := map[string]bool{} // the page tokens asked with
 		for first := true; ; first = false {
+			if token != "" {
+				seen[token] = true
+			}
 			page, err := a.svc.List(ctx, scope, core.ListOptions{Token: token, Flat: flat})
 			if ctx.Err() != nil {
 				// Left before it ended: another folder was opened, or the account changed.
@@ -65,24 +69,26 @@ func (a *app) listScope() {
 			if err == nil {
 				lower = foldNames(page.Entries)
 			}
+			// A server that hands back a page token it gave before would have
+			// the listing go round forever, showing the same pages again: the
+			// page is kept and the listing stops there, saying so.
+			stalled := err == nil && page.NextToken != "" && seen[page.NextToken]
 			isFirst, took := first, time.Since(began)
 			a.post(func() {
 				if gen != a.listGen {
 					return
 				}
 				if err != nil {
-					a.listErr, a.loading = a.noteErr(err, "list", func() {
+					a.setListErr(a.noteErr(err, "list", func() {
 						if gen == a.listGen {
 							a.reload()
 						}
-					}), false
+					}))
+					a.setLoading(false)
 					if !quiet {
 						failed := base
 						failed.state, failed.d, failed.err = opFailed, took, a.listErr
 						a.noteOp(failed)
-					}
-					if a.rowsSig != nil {
-						a.notifyListing()
 					}
 					return
 				}
@@ -93,8 +99,17 @@ func (a *app) listScope() {
 				}
 				a.rawGen++
 				a.rowsDirty = true
+				if stalled {
+					a.setListErr(locales.ObjectsListStalled())
+					a.setLoading(false)
+					if !quiet {
+						failed := base
+						failed.state, failed.d, failed.n, failed.err = opFailed, took, len(a.raw), a.listErr
+						a.noteOp(failed)
+					}
+					return
+				}
 				if page.NextToken == "" {
-					a.loading = false
 					a.rawSettled = true // the rows rebuilt next take raw over (shareRaw)
 					if !quiet {
 						done := base
@@ -103,9 +118,12 @@ func (a *app) listScope() {
 					}
 					a.pruneSelection()
 					a.applySelectAfter()
+					// After the rows: the table goes from the old rows to the new
+					// ones, never through an empty, loaded folder.
+					a.setLoading(false)
 				}
 			})
-			if err != nil || page.NextToken == "" {
+			if err != nil || stalled || page.NextToken == "" {
 				return
 			}
 			token = page.NextToken
@@ -170,7 +188,7 @@ const rebuildEvery = 250 * time.Millisecond
 // listing wait for the next rebuildEvery, and a timer brings that turn about
 // when no other event does.
 func (a *app) rowsDue() bool {
-	sortChanged := a.sort != a.sortSeen || !slices.Equal(a.activeSort(), a.vc.sortBySeen)
+	sortChanged := a.sort != a.sortSeen || !slices.Equal(a.activeSort(), a.sortBySeen)
 	if !a.rowsDirty && !a.sizeDirty && !sortChanged {
 		return false
 	}
@@ -187,35 +205,57 @@ func (a *app) rowsDue() bool {
 	}
 	if !a.rebuildWake {
 		a.rebuildWake = true
-		time.AfterFunc(wait, func() { a.post(func() { a.rebuildWake = false }) })
+		ctx := a.ctx
+		a.rebuildTimer = time.AfterFunc(wait, func() {
+			if ctx != nil && ctx.Err() != nil {
+				return // the app stopped as the timer fired
+			}
+			a.post(func() { a.rebuildWake, a.rebuildTimer = false, nil })
+		})
 	}
 	return false
+}
+
+// rawShown is which listing the rows were last rebuilt from: its generation
+// (rawGen) and how many entries it holds.
+type rawShown struct {
+	gen uint64
+	n   int
 }
 
 // sortedCache is the whole listing in sort order with its names in lower case:
 // a filter keystroke only picks from it, and a sort, a listing or a folder
 // size that arrives is what makes it again.
 type sortedCache struct {
-	ok      bool
-	rawGen  uint64
-	rawN    int
-	sortBy  []ui.SortOrder
-	sizeGen uint64
-	all     []Entry
-	lower   []string
-	pos     []int32        // the listing's order of all, made when raw is to share it (shareRaw)
-	byKey   map[string]int // built when the unfiltered listing is first shown
+	ok     bool
+	rawGen uint64
+	rawN   int
+	sortBy []ui.SortOrder
+	sizes  uint64 // the folder sizes' version it sorted by (folderSizes.ver), while sorted by size
+	all    []Entry
+	lower  []string
+	pos    []int32        // the listing's order of all, made when raw is to share it (shareRaw)
+	byKey  map[string]int // built when the unfiltered listing is first shown
 }
 
 // rebuildRows filters and sorts raw into rows: folders always first.
 func (a *app) rebuildRows() {
-	a.selSum.ok = false // which chosen rows show depends on the rows
 	order := a.activeSort()
-	sc := &a.vc.srt
-	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && slices.Equal(sc.sortBy, order) && sc.sizeGen == a.sizeGen) {
+	sc := &a.srt
+	var sizes uint64
+	if a.sizes != nil && a.sortedBySize() {
+		sizes = a.sizes.Peek().ver
+	}
+	if !(sc.ok && sc.rawGen == a.rawGen && sc.rawN == len(a.raw) && slices.Equal(sc.sortBy, order) && sc.sizes == sizes) {
 		a.vc.builds.sorted++
 		all, lower, pos := a.sortEntries(order)
-		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizeGen: a.sizeGen, all: all, lower: lower, pos: pos}
+		var byKey map[string]int
+		// A listing that came back as it was keeps the entries shown, and raw
+		// takes them over (shareRaw) rather than a second array of the same.
+		if a.byKey != nil && sameEntries(all, a.rows) {
+			all, byKey = a.rows, a.byKey
+		}
+		*sc = sortedCache{ok: true, rawGen: a.rawGen, rawN: len(a.raw), sortBy: slices.Clone(order), sizes: sizes, all: all, lower: lower, pos: pos, byKey: byKey}
 	}
 	a.shareRaw()
 	q := strings.ToLower(strings.TrimSpace(a.search))
@@ -234,16 +274,14 @@ func (a *app) rebuildRows() {
 		}
 		byKey = indexRows(rows)
 	}
-	// The cached entries and index are read-only once installed.
-	a.rows, a.byKey = rows, byKey
-	a.rowsGen++
 	a.rowsDirty, a.sizeDirty = false, false
 	a.sortSeen = a.sort
-	a.vc.sortBySeen = slices.Clone(order)
+	a.sortBySeen = slices.Clone(order)
 	a.rebuiltAt = time.Now()
-	if a.rowsSig != nil {
-		a.notifyListing()
-	}
+	put(a.rawSig, rawShown{gen: a.rawGen, n: len(a.raw)})
+	put(a.searchSig, a.search) // the filter the rows went through, also when a.search was written directly
+	// The cached entries and index are read-only once installed.
+	a.setRows(rows, byKey)
 }
 
 // sortEntries orders indices according to sortBy priority so entries move once.
@@ -427,7 +465,7 @@ func (a *app) rawIndex() (lower []string, pos []int32) {
 // order from then on, and rawPos says where each entry came in the listing.
 // The cache stays valid: the same entries, as many.
 func (a *app) shareRaw() {
-	sc := &a.vc.srt
+	sc := &a.srt
 	n := len(a.raw)
 	if !a.rawSettled || n == 0 || len(sc.all) != n || len(sc.pos) != n || len(sc.lower) != n || &sc.all[0] == &a.raw[0] {
 		return

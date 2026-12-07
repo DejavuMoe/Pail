@@ -302,7 +302,7 @@ func TestDensitySnapshots(t *testing.T) {
 		h.snapAudit(sz, "density-3-multi-selection")
 		h.a.clearSelection()
 		h.a.mg.clip = clipData{}
-		h.a.notifyCmd()
+		h.a.notifyListing() // as the clipboard announces a change
 		h.a.setTasks([]Task{
 			{ID: "t1", Kind: core.KindUpload, Title: "Upload report.pdf", Detail: "-> s3://acme-assets/", Status: core.StatusRunning, BytesTotal: 200 << 20, BytesDone: 80 << 20, Speed: 20 << 20, Created: time.Now(), Started: time.Now()},
 			{ID: "t2", Kind: core.KindDownload, Title: "Download backup.tar.gz", Status: core.StatusSucceeded, BytesTotal: 4 << 10, BytesDone: 4 << 10, Created: time.Now(), Finished: time.Now()},
@@ -448,7 +448,7 @@ func TestToolbarShowsSelectionButtonsOnlyWithASelection(t *testing.T) {
 	}
 	h.snap("toolbar-paste-only-light")
 	h.a.mg.clip = clipData{}
-	h.a.notifyCmd()
+	h.a.notifyListing() // as the clipboard announces a change
 	h.settle()
 	if hasToolbarButton(h, "paste") {
 		t.Error("Paste stays after the clipboard emptied")

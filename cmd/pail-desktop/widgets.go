@@ -71,26 +71,47 @@ func loadingLine[V ui.StringValue](v V) {
 	})
 }
 
+// busySpinner is a spinner of size that stays made while there is nothing to
+// wait for: busy unfolds it (Collapse) rather than making it, so that a busy
+// mark coming and going makes no node, and folded it paints nothing, so it
+// asks for no frame. inset is the room it keeps on either side while shown.
+func busySpinner(busy func() bool, size, inset float32) {
+	ui.Box().Style(s.Collapse(func() bool { return !busy() })).Children(func() {
+		ui.Spinner().Style(s.Width(size), s.Height(size), s.Margin(0, inset, 0, inset))
+	})
+}
+
 // mono switches an element to the monospace family (keys, ETags, version ids).
 func mono(e ui.Element) ui.Element { return e.Style(s.Font("monospace")) }
 
+// noText reports whether v is the empty string: a function or a signal says
+// something, as far as a builder can tell before it runs.
+func noText[V ui.StringValue](v V) bool {
+	s, ok := any(v).(string)
+	return ok && s == ""
+}
+
+// The buttons below take their label and tooltip as a string, or as a function
+// or signal of one (locales.X, a func() string): those are bindings, which
+// follow the language in place.
+
 // iconButton is a 24x24 borderless icon button with hover and pressed
 // states, for places outside a ui.Toolbar (rows, headers).
-func iconButton(icon *ui.SVG, label string) ui.Element {
+func iconButton[L ui.StringValue](icon *ui.SVG, label L) ui.Element {
 	return iconButtonOff(icon, label, false)
 }
 
 // iconButtonTip is iconButton whose tooltip says more than its name.
-func iconButtonTip(icon *ui.SVG, label, tip string) ui.Element {
+func iconButtonTip[L, T ui.StringValue](icon *ui.SVG, label L, tip T) ui.Element {
 	return iconButtonFull(icon, label, tip, false)
 }
 
 // iconButtonOff is iconButton that can be disabled: 0.4 opacity and no hover.
-func iconButtonOff(icon *ui.SVG, label string, disabled bool) ui.Element {
+func iconButtonOff[L ui.StringValue](icon *ui.SVG, label L, disabled bool) ui.Element {
 	return iconButtonFull(icon, label, label, disabled)
 }
 
-func iconButtonFull(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+func iconButtonFull[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled bool) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
 		s.Width(24), s.Height(24), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -138,9 +159,9 @@ func headerAction(icon *ui.SVG, label string) ui.Element {
 // ghostButton is the toolbar-style button: no fill, no border, 28px high,
 // a muted 14px icon and a 13px label. icon or label may be empty; a label-
 // less button is square. Hover and pressed use the neutral surfaces.
-func ghostButton(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
+func ghostButton[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled bool) ui.Element {
 	sizeAttr := s.Padding(0, 8)
-	if label == "" {
+	if noText(label) {
 		sizeAttr = s.Width(controlH)
 	}
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
@@ -157,7 +178,7 @@ func ghostButton(icon *ui.SVG, label, tip string, disabled bool) ui.Element {
 		if icon != nil {
 			ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 		}
-		if label != "" {
+		if !noText(label) {
 			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true))
 		}
 	})
@@ -187,7 +208,7 @@ func linkButton(icon *ui.SVG, label, tip string, quiet bool) ui.Element {
 
 // toggleIconButton is an icon-only panel toggle: ActiveFill, 1px BorderStrong
 // outline (second cue), and a Text icon while on; a muted icon otherwise.
-func toggleIconButton[B s.BoolValue](icon *ui.SVG, label, tip string, on B) ui.Element {
+func toggleIconButton[L, T ui.StringValue, B s.BoolValue](icon *ui.SVG, label L, tip T, on B) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Checked(on).Style(
 		s.Width(controlH), s.Height(controlH), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -281,13 +302,13 @@ func well(el ui.Element) ui.Element {
 // searchBox is a 28px text field: Surface fill, BorderStrong outline (Focus
 // when the text has the keyboard), a leading icon and an inline clear
 // button. If ref is non-nil it captures the input element.
-func searchBox(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+func searchBox[L, P ui.StringValue](value *ui.Signal[string], ref *ui.Element, label L, placeholder P, width float32, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
 	return searchBoxFit(value, ref, label, placeholder, width, false, icon, clearIcon)
 }
 
 // searchBoxFit is searchBox that can keep its width: with fixed, the box does
 // not give way to its neighbours (the filter someone just asked for).
-func searchBoxFit(value *ui.Signal[string], ref *ui.Element, label, placeholder string, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
+func searchBoxFit[L, P ui.StringValue](value *ui.Signal[string], ref *ui.Element, label L, placeholder P, width float32, fixed bool, icon *ui.SVG, clearIcon *ui.SVG) *ui.TextInputElement {
 	row := ui.Row().Style(
 		s.Height(controlH), s.Padding(0, 4, 0, 8), s.Gap(6), s.Radius(RadiusControl), s.Align(s.Center),
 		s.Background(s.Palette.Surface),
@@ -310,7 +331,7 @@ func searchBoxFit(value *ui.Signal[string], ref *ui.Element, label, placeholder 
 		}
 		in.Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
 		ui.Show(func() bool { return value.Get() != "" }, func() {
-			iconButton(clearIcon, locales.ThemeClear()).Style(s.Width(20), s.Height(20)).OnClick(func() {
+			iconButton(clearIcon, locales.ThemeClear).Style(s.Width(20), s.Height(20)).OnClick(func() {
 				value.Set("")
 				in.SetChanged()
 			})

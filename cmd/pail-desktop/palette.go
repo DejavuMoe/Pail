@@ -25,7 +25,6 @@ const (
 )
 
 type paletteState struct {
-	open   bool
 	query  string
 	cur    int // the row Enter runs: the keyboard's, or the pointer's once it moved
 	scroll *ui.ScrollState
@@ -71,7 +70,6 @@ var paletteChoices = []string{"theme", "lang"}
 
 func (a *app) openPalette() {
 	p := &a.pal
-	p.open = true
 	p.query = ""
 	p.scope = ""
 	p.cur = 0
@@ -218,6 +216,18 @@ func (a *app) paletteEntries() []palEntry {
 	}
 	slices.SortStableFunc(out, func(x, y palEntry) int { return rank(x.group) - rank(y.group) })
 	return out
+}
+
+// samePalEntries is the equality of the palette's list: the same rows, saying
+// the same. run is left out: a row that says the same runs the same command
+// or opens the same bucket, through a closure made anew each time.
+func samePalEntries(x, y []palEntry) bool {
+	return slices.EqualFunc(x, y, func(p, q palEntry) bool {
+		p.run, q.run = nil, nil
+		return p.label == q.label && p.english == q.english && p.group == q.group && p.heading == q.heading &&
+			p.hay == q.hay && p.shortcut == q.shortcut && p.icon == q.icon && p.enabled == q.enabled &&
+			p.current == q.current && p.choice == q.choice && p.picker == q.picker && p.detail == q.detail && p.name == q.name
+	})
 }
 
 // searchText joins the words a query is matched against.
@@ -376,14 +386,17 @@ func (a *app) paletteDialog() {
 		p.hoverIdx = -1
 
 		entriesMemo := ui.NewMemoFunc(func() []palEntry {
-			a.cmdRev.Get()
-			a.navRev.Get()
-			a.listingRev.Get()
+			a.cmdMemo.Get()
+			a.bucketsSig.Get() // the buckets, their aliases and the open one
+			a.accountsSig.Get()
+			a.accountIDSig.Get()
+			a.scopeSig.Get()
+			a.toolSig.Get()
 			a.themeSig.Get()
 			q := querySig.Get()
 			sc := scopeSig.Get()
 			return filterPalette(paletteScoped(a.paletteEntries(), sc, q), q)
-		}, nil)
+		}, samePalEntries)
 
 		var rowEls []ui.Element
 		var inputEl *ui.TextInputElement
@@ -526,9 +539,7 @@ func (a *app) paletteDialog() {
 					}
 					return false
 				})
-			inLanguage(func() {
-				keycap(locales.PaletteEsc())
-			})
+			keycap(locales.PaletteEsc)
 		})
 		hairline().Style(style.NoShrink(true))
 

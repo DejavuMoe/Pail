@@ -23,6 +23,29 @@ type harness struct {
 	a   *app
 	tt  *ui.Tester
 	env *demoEnv
+	// mounted shows the app's view; unmount takes it down.
+	mounted *ui.Signal[bool]
+}
+
+// unmount takes the app's view down, as the window going to the tray does,
+// and draws the frame that disposes its owners. The app keeps running.
+func (h *harness) unmount() {
+	h.t.Helper()
+	if h.mounted == nil || !h.mounted.Peek() {
+		return
+	}
+	h.mounted.Set(false)
+	h.tt.Frame()
+	if h.a.uiCtx != nil || h.a.uiCtxAtomic.Load() != nil {
+		h.t.Errorf("the view was taken down and the app still holds its UI context")
+	}
+}
+
+// remount shows the app's view again after unmount.
+func (h *harness) remount() {
+	h.t.Helper()
+	h.mounted.Set(true)
+	h.tt.Frame()
 }
 
 // newRawHarness builds the app over a demo environment without opening a
@@ -46,6 +69,13 @@ func attach(t *testing.T, env *demoEnv, theme string) *harness {
 // or playing (false: motion_test.go, which moves the tester's clock itself).
 func attachMotion(t *testing.T, env *demoEnv, theme string, still bool) *harness {
 	t.Helper()
+	return attachWith(t, env, theme, still, nil)
+}
+
+// attachWith is attachMotion with probe, when not nil, mounted beside the app's
+// view under the same Show: a test's own component that goes as the view does.
+func attachWith(t *testing.T, env *demoEnv, theme string, still bool, probe func(a *app)) *harness {
+	t.Helper()
 	ui.TakeTurn(t)
 	a := newApp(env.Svc, options{theme: theme, width: testW, height: testH, demo: true, still: still})
 	t.Cleanup(a.close)
@@ -61,12 +91,32 @@ func attachMotion(t *testing.T, env *demoEnv, theme string, still bool) *harness
 		}
 	}
 	a.localAWS = nil
-	h = &harness{t: t, a: a, env: env, tt: ui.NewTester(a.view, testW, testH)}
+	// The app's view is mounted under a Show the test owns, so that the
+	// cleanup can take it down as a window going to the tray does: MyGo's
+	// Tester has no Close, and a view left mounted would keep its owners,
+	// its async reads and the app's UI context past the test.
+	mounted := ui.NewSignal(true)
+	h = &harness{t: t, a: a, env: env, mounted: mounted, tt: ui.NewTester(func() {
+		ui.Show(mounted, func() {
+			a.view()
+			if probe != nil {
+				probe(a)
+			}
+		})
+	}, testW, testH)}
 	// MyGo tells the graph of a language change only when the language
 	// differs from the one it last told of, which is the process's: a test
 	// before this one may have left it at another. Each harness starts by
 	// telling it English, so its own switches are heard.
 	h.tt.SetLocale(testLocale.Load().(string))
+	// Cleanups run last first: the reactivity check, then the unmount (with
+	// the same check after it), then a.close, the fixture and the turn.
+	t.Cleanup(func() {
+		h.unmount()
+		if !t.Failed() {
+			h.checkReactivity()
+		}
+	})
 	t.Cleanup(func() {
 		if !t.Failed() {
 			h.checkReactivity()

@@ -29,6 +29,9 @@ func (a *app) view() {
 		a.layMemo = nil
 		a.bodyHMemo = nil
 	})
+	// The view's selectors go with it: a window brought back makes new ones.
+	a.navIs = ui.NewSelector[string](a.navSelSig)
+	ui.OnCleanup(func() { a.navIs = nil })
 	if a.opts.still {
 		c.DisableAnimations()
 	}
@@ -62,7 +65,6 @@ func (a *app) view() {
 			return
 		}
 		a.rebuildRows()
-		a.notifyListing()
 	}, slices.Equal)
 
 	// Persist object table column order and widths when the user changes them.
@@ -92,61 +94,43 @@ func (a *app) view() {
 		})
 	}, ui.TableLayout.Equal)
 
-	// Load object details whenever the scope, single selection, inspector
-	// visibility/tab, or listing changes.
+	// Load object details whenever the scope, the one listed row chosen, or the
+	// inspector's visibility or tab changes.
 	type headKey struct {
 		scope   Scope
 		sole    string
 		inspOn  bool
 		inspTab int
-		listRev uint64
 	}
 	ui.Watch(func() headKey {
-		sole := ""
-		if a.selSet.Len() == 1 {
-			if ks := a.selSet.Keys(); len(ks) == 1 {
-				sole = ks[0]
-			}
-		}
+		sole, _ := a.soleSelected() // follows the choice and the rows
 		return headKey{
 			scope:   a.scopeSig.Get(),
 			sole:    sole,
 			inspOn:  a.inspectorOpenSig.Get(),
 			inspTab: a.inspTabSig.Get(),
-			listRev: a.listingRev.Get(),
 		}
 	}, func(_, _ headKey) {
 		a.ensureHead()
 	})
 
-	// Follow transfer updates to auto-open/collapse the panel and sync OS chrome.
-	ui.Watch(a.tasksRev.Get, func(_, _ uint64) {
+	// The panel opens as tasks come and collapses as the last goes (autoTransfers).
+	taskCount := a.taskList.Select(func(ts *[]Task) int { return len(*ts) })
+	ui.Watch(taskCount.Get, func(_, _ int) {
 		a.autoTransfers()
 		a.transfersOpenSig.Set(a.transfersOpen)
-		a.listShowsProgress.Store(a.transfersOpen && a.transTab == 0)
-		a.syncProgress()
-		a.syncTray()
-		a.syncMenu()
+		a.listShowsProgress.Store(a.transfersOpen && a.transTabSig.Peek() == 0)
 	})
 
-	// Mirror signal-driven split/tab/pane changes back to plain fields.
-	ui.Watch(a.transfersOpenSig.Get, func(on, _ bool) {
-		a.transfersOpen = on
-		a.listShowsProgress.Store(on && a.transTab == 0)
-		a.autoTransfers()
-		if a.transfersOpen != on {
-			a.transfersOpenSig.Set(a.transfersOpen)
-		}
-	})
+	// The transfer tabs write transTabSig: the event callback learns from it
+	// whether the list shows byte progress.
 	ui.Watch(a.transTabSig.Get, func(tab, _ int) {
-		a.transTab = tab
 		a.listShowsProgress.Store(a.transfersOpen && tab == 0)
 	})
+	// The twins other files read of what a control writes itself (the
+	// inspector's tabs, the sidebar's divider), until Wave 3.
 	ui.Watch(a.inspTabSig.Get, func(tab, _ int) { a.inspTab = tab })
-	ui.Watch(a.inspectorOpenSig.Get, func(on, _ bool) { a.inspectorOpen = on })
 	ui.Watch(a.sidebarWSig.Get, func(w, _ float32) { a.sidebarW = w })
-	ui.Watch(a.inspWSig.Get, func(w, _ float32) { a.inspW = w })
-	ui.Watch(a.transHSig.Get, func(h, _ float32) { a.transH = h })
 	ui.Watch(a.themeSig.Get, func(_, _ string) { a.syncTheme() })
 
 	// Mirror ui.DialogBase Escape / backdrop closes back into dialog state.
@@ -160,14 +144,12 @@ func (a *app) view() {
 			a.closeNewFolder()
 		}
 	})
+	// A dialog closed by Escape or its backdrop writes its signal; the twins
+	// of the dialogs other files own, and confirm.open that their tests read,
+	// follow it until Wave 3.
 	ui.Watch(a.aliasOpenSig.Get, func(on, _ bool) { a.alias.open = on })
 	ui.Watch(a.afOpenSig.Get, func(on, _ bool) { a.af.open = on })
 	ui.Watch(a.confirmOpenSig.Get, func(on, _ bool) { a.confirm.open = on })
-	ui.Watch(a.palOpenSig.Get, func(on, _ bool) { a.pal.open = on })
-	ui.Watch(a.aboutOpenSig.Get, func(on, _ bool) { a.about.open = on })
-	ui.Watch(a.keysOpenSig.Get, func(on, _ bool) { a.keys.open = on })
-	ui.Watch(a.opsOpenSig.Get, func(on, _ bool) { a.opsOpen = on })
-	ui.Watch(a.popupOpenSig.Get, func(on, _ bool) { a.popup.open = on })
 	ui.Watch(a.syncDiscOpenSig.Get, func(on, _ bool) { a.tl.sync.dsc.open = on })
 
 	// Register global in-window keyboard shortcuts once for the window's life.
@@ -190,7 +172,7 @@ func (a *app) view() {
 	})
 	a.bodyHMemo = ui.NewMemo(func() float32 {
 		winH := c.Size().Get().Height
-		h := winH - statusBarH - a.transfersExtentReactive()
+		h := winH - statusBarH - a.transfersExtent(taskCount.Get() > 0)
 		a.bodyH = h
 		return h
 	})
@@ -204,10 +186,7 @@ func (a *app) view() {
 		a.accountIDSig.Get()
 		return a.hasAccount()
 	})
-	hasTasksMemo := ui.NewMemo(func() bool {
-		a.tasksRev.Get()
-		return len(a.tasks) > 0
-	})
+	hasTasksMemo := ui.NewMemo(func() bool { return taskCount.Get() > 0 })
 
 	themedRoot(a.themeSig, a.opts.still, func() {
 		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
@@ -227,9 +206,7 @@ func (a *app) view() {
 				})
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
-					ui.Dynamic(func() {
-						a.topBarRow(locales.ShellWindow(), nil, func() { a.moreMenu() })
-					})
+					a.topBarRow(locales.ShellWindow, nil, func() { a.moreMenu() })
 					a.welcome()
 				})
 			})
@@ -241,16 +218,15 @@ func (a *app) view() {
 	})
 }
 
-// transfersExtentReactive is the height of the transfers panel: the height the
-// user gave it (a.transHSig) while open, the collapsed bar's while closed with
-// tasks on the list, nothing while closed with none (the strip has nothing to
-// say then).
-func (a *app) transfersExtentReactive() float32 {
+// transfersExtent is the height of the transfers panel: the height the user
+// gave it (a.transHSig) while open, the collapsed bar's while closed with tasks
+// on the list, nothing while closed with none (the strip has nothing to say
+// then). Tracked: the body's height memo follows it.
+func (a *app) transfersExtent(hasTasks bool) float32 {
 	if a.transfersOpenSig.Get() {
 		return a.transHSig.Get()
 	}
-	a.tasksRev.Get()
-	if len(a.tasks) > 0 {
+	if hasTasks {
 		return collapsedBar
 	}
 	return 0
@@ -261,12 +237,11 @@ func (a *app) transfersExtentReactive() float32 {
 // a first install that was sent a setup link starts from it.
 func (a *app) welcome() {
 	ui.Column().Style(s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(4)).Children(func() {
-		ui.Dynamic(func() {
-			emptyLines("database", locales.ShellWelcomeTitle(), locales.ShellWelcomeSub())
-			ui.Row().Style(s.Gap(8), s.Margin(12, 0, 0, 0)).Children(func() {
-				primaryButton(locales.ShellAddAccount(), false).OnClick(func() { a.openAccountForm(false) })
-				secondaryButton(locales.ShellAddFromLink(), false).OnClick(a.openPasteLink)
-			})
+		emptyLines("database", locales.ShellWelcomeTitle, locales.ShellWelcomeSub)
+		ui.Row().Style(s.Gap(8), s.Margin(12, 0, 0, 0)).Children(func() {
+			// Shown as said: MyGo says them again as the language changes.
+			primaryButton(locales.ShellAddAccount(), false).OnClick(func() { a.openAccountForm(false) })
+			secondaryButton(locales.ShellAddFromLink(), false).OnClick(a.openPasteLink)
 		})
 	})
 }

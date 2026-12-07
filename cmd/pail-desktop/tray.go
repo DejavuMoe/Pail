@@ -64,10 +64,10 @@ func (a *app) closeHides() bool {
 // setQuitWhenIdle saves whether closing an idle window quits.
 func (a *app) setQuitWhenIdle(on bool) {
 	a.tray.quitIdle = on
-	a.notifyTool()
+	bumpRev(a.toolRev)
 	a.applySetting("quitIdle", func(st *core.Settings) { st.QuitWhenIdle = on }, func() {
 		a.tray.quitIdle = a.svc.Settings().QuitWhenIdle
-		a.notifyTool()
+		bumpRev(a.toolRev)
 	})
 }
 
@@ -77,13 +77,13 @@ func (a *app) setTrayShown(on bool) {
 	if a.tray.set != nil {
 		a.tray.set(on)
 	}
-	a.notifyTool()
+	bumpRev(a.toolRev)
 	a.applySetting("tray", func(st *core.Settings) { st.HideTrayIcon = !on }, func() {
 		a.tray.on = !a.svc.Settings().HideTrayIcon
 		if a.tray.set != nil {
 			a.tray.set(a.tray.on)
 		}
-		a.notifyTool()
+		bumpRev(a.toolRev)
 	})
 }
 

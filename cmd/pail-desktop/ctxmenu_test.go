@@ -123,7 +123,7 @@ func (h *harness) openTestMenu(x, y float32, items func(m *menuBuilder)) {
 		h.t.Fatal("the test menu has no items")
 	}
 	h.a.popup.point, h.a.popup.x, h.a.popup.y = true, x, y
-	h.a.notifyMenu()
+	h.a.menuChanged()
 	h.tt.Frame()
 	h.tt.Frame()
 	h.playOut()
@@ -297,7 +297,7 @@ func TestMenuSubmenuByKeyboardAndEscape(t *testing.T) {
 func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 	h := newHarness(t, "light")
 	var log []string
-	insp := h.a.inspectorOpen
+	insp := h.a.inspectorOpenSig.Peek()
 	r, ok := h.tt.Find(h.a.cmd("inspector").text())
 	if !ok {
 		t.Fatal("no Inspector toggle")
@@ -308,7 +308,7 @@ func TestMenuClickOutsideClosesWithoutPassingThrough(t *testing.T) {
 	if h.a.popup.open {
 		t.Fatal("a click outside left the menu open")
 	}
-	if h.a.inspectorOpen != insp {
+	if h.a.inspectorOpenSig.Peek() != insp {
 		t.Error("the click outside the menu went on to the Inspector toggle")
 	}
 	// A right-click outside closes it too.

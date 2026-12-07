@@ -314,7 +314,11 @@ func arrive(g *markGroup, id any, active func() bool, item ui.Element, styleFn f
 			}
 		})
 
-		mark := ui.Box().Key(markKey{}).Style(s.Position(s.Absolute)).Style(markAttrs...).PassThrough(true)
+		// PassThrough finds the hover again as it is set, which can show a
+		// tooltip: a write. Bound to active (true here), it is set in the
+		// binding's apply, not in this body, which a list's row runs as the
+		// list lays out with the pointer already over it.
+		mark := ui.Box().Key(markKey{}).Style(s.Position(s.Absolute)).Style(markAttrs...).PassThrough(active)
 		styleFn(mark)
 	})
 }

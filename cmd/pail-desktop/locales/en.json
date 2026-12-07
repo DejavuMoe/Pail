@@ -698,6 +698,7 @@
   "objectsEmptySub": "Upload files or create a folder",
   "objectsEmptyTitle": "This folder is empty",
   "objectsListFailed": "Could not list {bucket}: {detail}",
+  "objectsListStalled": "The server sent a page marker it had sent before, so the listing stopped there",
   "objectsLoading": "Loading {bucket}…",
   "objectsNoDeletedSub": "Nothing here has a delete marker",
   "objectsNoDeletedTitle": "No deleted items",

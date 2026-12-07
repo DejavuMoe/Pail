@@ -6,11 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
 )
 
 // Languages: the messages live in locales/*.json and the typed functions in
@@ -112,46 +113,90 @@ func (a *app) setLanguage(tag string) {
 	a.saveLanguage(tag)
 }
 
+// langWriter writes the language choices off the UI thread, one at a time, in
+// the order they were made. Its goroutine goes on to the next choice by
+// itself, without a turn of the UI thread between writes, so that a quit
+// (flushWrites) can wait for the last one after the UI has stopped.
+type langWriter struct {
+	mu      sync.Mutex
+	pending string        // the choice still to write
+	dirty   bool          // pending was made after the write running now began
+	idle    chan struct{} // closed when the writer has nothing left; nil while none runs
+	err     error         // the last write that failed, for the shutdown's report
+}
+
 // saveLanguage writes the choice off the UI thread, one write at a time: a
 // choice made while one is being written waits and is written after it, so the
 // last click is the one kept. A failure is told in a toast; the language stays
 // as chosen for this run.
 func (a *app) saveLanguage(tag string) {
-	a.langPending, a.langDirty = tag, true
-	if a.langBusy {
+	w := &a.langW
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.idle != nil {
+		w.pending, w.dirty = tag, true
 		return
 	}
-	a.langBusy = true
-	a.flushLanguage()
-}
-
-func (a *app) flushLanguage() {
-	tag := a.langPending
-	a.langDirty = false
-	a.bg(func() func() {
-		err := a.langSave(tag)
-		return func() {
-			a.langBusy = false
+	w.idle = make(chan struct{})
+	a.busyOps.Add(1)
+	save := a.langSave
+	go func() {
+		for {
+			err := save(tag)
+			w.mu.Lock()
 			if err != nil {
-				a.toast(locales.LanguageSaveFailed(humanError(err)))
+				w.err = err
 			}
-			if a.langDirty {
-				a.langBusy = true
-				a.flushLanguage()
+			next, more := w.pending, w.dirty
+			w.dirty = false
+			if !more {
+				close(w.idle)
+				w.idle = nil
 			}
+			w.mu.Unlock()
+			if err != nil {
+				a.post(func() { a.toast(locales.LanguageSaveFailed(humanError(err))) })
+			}
+			if !more {
+				a.post(func() { a.busyOps.Add(-1) })
+				return
+			}
+			tag = next
 		}
-	})
+	}()
 }
 
-// inLanguage makes fn's elements, and makes them anew as the language
-// changes, and only then. MyGo says again in place what a body shows as it
-// was said (ui.Text(locales.Title())) and reruns the bindings, memos and
-// effects that said a message; a body that makes something else of its
-// messages (joins or formats them, keeps them in a struct) and runs in a
-// Dynamic, a Show branch or a dialog is made anew here.
-func inLanguage(fn func()) {
-	ui.DynamicOn(i18n.Locale, func(string) { fn() })
+// flushWrites waits, at most d, for the language and settings writes the user
+// made to reach the disk: a quit must not drop a choice it accepted. It runs
+// as the app shuts down, when the UI thread turns no more, so it waits on the
+// writers themselves rather than on their follow-ups. It reports the last write
+// that failed, or that the writes did not finish in time.
+func (a *app) flushWrites(d time.Duration) error {
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	a.langW.mu.Lock()
+	idle := a.langW.idle
+	a.langW.mu.Unlock()
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-deadline.C:
+			return errWritesUnfinished
+		}
+	}
+	if tail := a.settingsTail; tail != nil {
+		select {
+		case <-tail:
+		case <-deadline.C:
+			return errWritesUnfinished
+		}
+	}
+	a.langW.mu.Lock()
+	defer a.langW.mu.Unlock()
+	return a.langW.err
 }
+
+var errWritesUnfinished = errors.New("the settings were still being written")
 
 // languageItems is the native menu's Language submenu: radio items, each
 // language named in itself, "Follow system" first.
