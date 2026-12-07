@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	core "github.com/DejavuMoe/Pail/internal/app"
 )
 
 // The work after the window has gone is bounded: mygo holds the single
@@ -41,4 +45,34 @@ func TestQuitDeadlineCoversTheShutdown(t *testing.T) {
 	if quitDeadline > 15*time.Second {
 		t.Errorf("quitDeadline %v keeps a second launch waiting too long", quitDeadline)
 	}
+}
+
+// One writer still running when the quit's time is up does not hide how the
+// other's writes ended: a language write that hangs is reported as unfinished,
+// and a settings write that had already failed is reported with it.
+func TestDrainReportsATimeoutAndAnotherWritersFailure(t *testing.T) {
+	// Not parallel: it switches the language, which tests share (testLocale).
+	h := newHarness(t, "light")
+	h.a.applySetting("conflict", func(st *core.Settings) { st.Conflict = "no-such-policy" }, nil)
+	if err := h.a.flushWrites(5 * time.Second); err == nil || !strings.Contains(err.Error(), "saving conflict") {
+		t.Fatalf("the failed settings write was not recorded: %v", err)
+	}
+	hold := make(chan struct{})
+	h.a.langSave = func(string) error { <-hold; return nil }
+	h.a.setLanguage("zh-Hans")
+
+	err := h.a.flushWrites(20 * time.Millisecond)
+	if !errors.Is(err, errLanguageUnfinished) {
+		t.Errorf("the drain reported %v, want the language write unfinished", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "saving conflict") {
+		t.Errorf("the drain reported %v, want the failed settings write too", err)
+	}
+	if errors.Is(err, errSettingsUnfinished) {
+		t.Errorf("the settings writer, which had ended, is reported unfinished: %v", err)
+	}
+	close(hold)
+	h.a.langSave = func(string) error { return nil }
+	h.a.setLanguage("")
+	h.settle()
 }

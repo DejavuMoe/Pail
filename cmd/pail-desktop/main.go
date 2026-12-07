@@ -109,6 +109,13 @@ func main() {
 	a.themeSet = mygo.Theme.SetSource
 	// The language choice ("" follows the system) is read before the first frame.
 	a.lang = loadLanguageChoice()
+	// MyGo v1.0.0-beta.2 has no setter that only shows a language:
+	// App.SetLocale applies it on the main thread and keeps it there too
+	// (saveLocale: a small file in the user data folder, or the macOS
+	// defaults), unless MYGO_LOCALE chose the language at start. That
+	// write is MyGo's; Pail's own record (langSave) is written off the UI
+	// thread. Telling the catalogs another language (i18n.SetLocaleFunc)
+	// would skip MyGo's controls, menus and redraw, so the write stays.
 	a.localeSet = mygo.App.SetLocale
 	a.langSave = saveLanguageChoice
 	// The saved (or --theme) appearance reaches the system before the window
@@ -251,18 +258,24 @@ func main() {
 		log.Print(err)
 	}
 
+	// The single instance lock is held by the process until it exits: a
+	// second launch meanwhile waits, without a word, for this one to end.
+	// So the work after the window has gone shares one deadline: past it
+	// the process exits all the same and the launch goes on.
+	end := time.Now().Add(quitDeadline)
 	// The language and settings the user chose are written before the app
 	// stops: close drops the UI work still queued, and a write in flight
 	// would be cut short by the exit.
-	if err := a.flushWrites(shutdownTimeout); err != nil {
+	if err := a.flushWrites(time.Until(end)); err != nil {
 		log.Printf("save settings: %v", err)
 	}
-	a.close()
-	// The single instance lock is held by the process until it exits: a
-	// second launch meanwhile waits, without a word, for this one to end.
-	// So the work after the window has gone is bounded: past quitDeadline
-	// the process exits all the same and the launch goes on.
-	if !finishWithin(quitDeadline, func() {
+	a.close() // cancels an update still downloading or unpacking
+	// An update that has begun to replace the files of the installation
+	// places them or puts the old ones back before the process exits, past
+	// the deadline if it must: an exit between two of its renames would leave
+	// an installation that cannot start. One that has not begun never will.
+	a.upd.fence.Close()
+	if !finishWithin(time.Until(end), func() {
 		if stopDemo != nil {
 			stopDemo() // stops the service, the server and removes the temp dir
 			return
@@ -271,7 +284,7 @@ func main() {
 		if err := svc.SaveTransfers(); err != nil {
 			log.Printf("save transfers: %v", err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), min(shutdownTimeout, time.Until(end)))
 		defer cancel()
 		if err := svc.Shutdown(ctx); err != nil {
 			log.Printf("shutdown: %v", err)
@@ -286,10 +299,12 @@ const (
 	// (abort their multipart uploads, remove their temporary files) as
 	// Pail quits.
 	shutdownTimeout = 5 * time.Second
-	// quitDeadline bounds all the work after the window has gone: the
-	// shutdown above, and what does not heed its context (a keychain or
-	// vault call that hangs). Until the process exits, a second launch
-	// waits for its single instance lock.
+	// quitDeadline bounds all the work after the window has gone, as one
+	// budget: the writes of the language and settings, the shutdown above,
+	// and what does not heed its context (a keychain or vault call that
+	// hangs). Only an update swapping the files of the installation may
+	// outlast it. Until the process exits, a second launch waits for its
+	// single instance lock.
 	quitDeadline = shutdownTimeout + 3*time.Second
 )
 

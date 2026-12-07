@@ -838,7 +838,7 @@ func (a *app) syncFields(names func(*syncTool, string) []string) {
 		})
 		ui.Box().Key("sd").Style(style.NoShrink(true)).Children(func() {
 			formFieldHelp(locales.SyncDirection(), locales.SyncDirectionHelp(), "", func() {
-				segmented(f.up, locales.SyncDirection(), locales.SyncUpload(), locales.SyncDownload()).OnChange(edit)
+				segmented(f.up, locales.SyncDirection(), locales.SyncUpload, locales.SyncDownload).OnChange(edit)
 			})
 		})
 	})
@@ -995,7 +995,7 @@ func (a *app) syncPreviewPane() {
 				}
 			})
 			ui.Spacer()
-			segmented(s.filter, locales.SyncFilter(), locales.SyncFilterAll(), locales.SyncFilterChanges(), locales.SyncFilterDeletes(), locales.SyncFilterSkipped())
+			segmented(s.filter, locales.SyncFilter(), locales.SyncFilterAll, locales.SyncFilterChanges, locales.SyncFilterDeletes, locales.SyncFilterSkipped)
 		})
 		kind := ui.NewMemo(func() int {
 			switch {

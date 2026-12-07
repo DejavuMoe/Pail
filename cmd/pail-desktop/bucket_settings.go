@@ -776,7 +776,7 @@ func (a *app) versioningForm(sec bsSection, ss *ui.Store[cfgState]) {
 	cantSave := ss.Select(func(c *cfgState) bool { return c.saving || !c.formDirty() })
 	ui.Column().Style(style.Gap(12)).Children(func() {
 		formField(locales.CommonStatus(), "", func() {
-			segmented(verSig, locales.BucketSettingsVersioningName(), locales.CommonEnabled(), locales.CommonSuspended()).OnChange(
+			segmented(verSig, locales.BucketSettingsVersioningName(), locales.CommonEnabled, locales.CommonSuspended).OnChange(
 				storeSet(ss, verSig, func(c *cfgState) *int { return &c.verStatus }, nil))
 		})
 		a.cfgMessage(ss)

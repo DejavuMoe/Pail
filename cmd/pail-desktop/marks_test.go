@@ -273,7 +273,7 @@ func TestSegmentedThumbTravels(t *testing.T) {
 	view := func() {
 		themedRoot(ui.NewSignal("light"), false, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20), style.Align(style.Start)).Children(func() {
-				segmented(sel, "Kind", names...)
+				segmented(sel, "Kind", lit(names[0]), lit(names[1]), lit(names[2]))
 			})
 		})
 	}

@@ -51,6 +51,9 @@ type updState struct {
 type updateUI struct {
 	form   *ui.Store[updState]
 	cancel context.CancelFunc // stops the download of the attempt that is running
+	// fence holds the quit back while an install replaces the files of the
+	// installation, and refuses the installs that have not begun to (main).
+	fence selfupdate.Fence
 	// unsupported is why this installation cannot update itself, or nil.
 	unsupported error
 
@@ -77,7 +80,7 @@ func (a *app) updater(ctx context.Context) (*selfupdate.Updater, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &selfupdate.Updater{Current: version, Source: a.svc.Settings().Updates.Source, Proxy: proxy}, nil
+	return &selfupdate.Updater{Current: version, Source: a.svc.Settings().Updates.Source, Proxy: proxy, Fence: &a.upd.fence}, nil
 }
 
 // initUpdates sets the real hooks; the relaunch is set by main.

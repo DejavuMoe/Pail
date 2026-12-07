@@ -314,6 +314,10 @@ func parseVersioning(js string) string {
 // id of the field and the text typed in it. Both are signals, made on first use.
 type inlineEdit struct {
 	id, draft *ui.Signal[string]
+	// field is the input of the open edit, made and taken down as often as
+	// made and gone count: what tells that a field was kept.
+	field      *ui.TextInputElement
+	made, gone int
 }
 
 func (e *inlineEdit) init() {
@@ -379,6 +383,13 @@ func inlineInput(e *inlineEdit, label, placeholder string, o inputOpts, onDone f
 		}
 	}
 	in := inputBox(e.draft, label, placeholder, o)
+	e.field, e.made = in, e.made+1
+	ui.OnCleanup(func() {
+		e.gone++
+		if e.field == in {
+			e.field = nil
+		}
+	})
 	in.OnSubmit(func() {
 		finish(true)
 	})

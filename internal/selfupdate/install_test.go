@@ -56,7 +56,7 @@ func TestInstallCancellationBeforeCommit(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			err = installUpdate(ctx, up.open, up.manifest, u.publicKey(), u.Current, target, func(done, total int64) {
+			err = installUpdate(ctx, nil, up.open, up.manifest, u.publicKey(), u.Current, target, func(done, total int64) {
 				if done == total {
 					cancel() // the payload is complete and verified next
 				}

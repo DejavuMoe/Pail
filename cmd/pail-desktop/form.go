@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/icons"
 	s "github.com/egoist/mygo/style"
@@ -100,8 +101,10 @@ func formField[E ui.StringValue](label string, err E, control func()) {
 }
 
 // segmented is a two-to-four way choice. Returns the segmented group element
-// so callers can attach .OnChange(...) or watch sel.
-func segmented(sel *ui.Signal[int], label string, labels ...string) ui.Element {
+// so callers can attach .OnChange(...) or watch sel. Each label is a function
+// saying it in the language shown now (a locales function, or lit): the
+// segments say it again in place as the language changes.
+func segmented(sel *ui.Signal[int], label string, labels ...func() string) ui.Element {
 	return segmentedOff(sel, label, nil, labels...)
 }
 
@@ -124,7 +127,7 @@ const (
 // and looks like the outlined button it is: Raised fill, BorderStrong outline,
 // Text at weight 500. Fill alone would differ by about 1.2:1, so the outline
 // and the contrast carry the state.
-func segmentedOff(sel *ui.Signal[int], label string, off []bool, labels ...string) ui.Element {
+func segmentedOff(sel *ui.Signal[int], label string, off []bool, labels ...func() string) ui.Element {
 	seg := ui.SegmentedBase(sel)
 	seg.Group.Key("seg:"+label).Label(label).Style(
 		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
@@ -138,7 +141,7 @@ func segmentedOff(sel *ui.Signal[int], label string, off []bool, labels ...strin
 			idx := i
 			disabled := idx < len(off) && off[idx]
 			active := func() bool { return !disabled && sel.Get() == idx }
-			segmentFace(thumb, seg.Segment(), l, active, disabled)
+			segmentFace(thumb, seg.Segment(), l, idx, active, disabled)
 		}
 	})
 	return seg.Group
@@ -161,11 +164,11 @@ func labelWidth(text string) float32 {
 // segmentFace styles one segment: see segmentedOff for the look. The raised
 // thumb of the chosen one is its first child, and comes from the segment that
 // was chosen before (arrive); g is the control's mark.
-func segmentFace(g *markGroup, item ui.Element, label string, active func() bool, disabled bool) {
+func segmentFace(g *markGroup, item ui.Element, label func() string, id int, active func() bool, disabled bool) {
 	item.Label(label).Group().Style(
 		s.Grow(1), s.NoShrink(true), s.Height(segmentH), s.Padding(0, 14),
 		s.Radius(segmentRadii), s.Align(s.Center), s.Justify(s.Center),
-		s.MinWidth(labelWidth(label)+34), // never ellipsize a short label
+		s.MinWidth(func() float32 { return labelWidth(label()) + 34 }), // never ellipsize a short label
 		s.When(active, s.ZIndex(-1)),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Checked(s.Background(s.Transparent)),
@@ -175,7 +178,7 @@ func segmentFace(g *markGroup, item ui.Element, label string, active func() bool
 		item.Disabled(true)
 	}
 	item.Children(func() {
-		arrive(g, label, active, item, func(thumb ui.Element) {
+		arrive(g, id, active, item, func(thumb ui.Element) {
 			thumb.Style(
 				s.ZIndex(-1), s.Radius(segmentRadii),
 				bgTok(func(k tokens) s.Color { return k.Raised }),
@@ -199,7 +202,7 @@ func segmentFace(g *markGroup, item ui.Element, label string, active func() bool
 // group "selects" every segment the focus moves to, so an arrow key would start
 // the action without anyone having asked for it. Here only a click, Enter or
 // Space on a segment does.
-func segmentedAction(cur func() int, label string, onPick func(int), labels ...string) ui.Element {
+func segmentedAction(cur func() int, label string, onPick func(int), labels ...func() string) ui.Element {
 	track := ui.Row().Key("segact:"+label).Label(label).Style(
 		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
 		bgTok(func(k tokens) s.Color { return k.Track }),
@@ -211,8 +214,8 @@ func segmentedAction(cur func() int, label string, onPick func(int), labels ...s
 		for i, l := range labels {
 			idx := i
 			active := func() bool { return cur() == idx }
-			btn := ui.ButtonBase().Key("segact:" + label + ":" + l).Checked(active)
-			segmentFace(thumb, btn, l, active, false)
+			btn := ui.ButtonBase().Key("segact:" + label + ":" + strconv.Itoa(idx)).Checked(active)
+			segmentFace(thumb, btn, l, idx, active, false)
 			btn.OnClick(func() {
 				if ui.Untrack(cur) != idx && onPick != nil {
 					onPick(idx)
@@ -246,12 +249,27 @@ func plainChoices(names []string, keep string) []choice {
 // selectBox is a drop-down styled like an input. Returns the trigger element
 // so callers can attach .OnChange(...) or watch value.
 func selectBox(label string, value *ui.Signal[string], opts []choice, width float32) ui.Element {
-	detailed := make([]choiceDetail, len(opts))
-	for i, o := range opts {
-		detailed[i] = choiceDetail{Value: o.Value, Label: o.Label}
-	}
+	detailed := details(opts)
 	return selectBoxDetail(label, value, detailed, "", width)
 }
+
+// selectBoxFn is selectBox whose options opts says in the language shown now:
+// the box says them again in place as the language changes.
+func selectBoxFn(label string, value *ui.Signal[string], opts func() []choice, width float32) ui.Element {
+	return selectBoxDetailFn(label, value, func() []choiceDetail { return details(opts()) }, "", width)
+}
+
+// details are opts without secondary texts.
+func details(opts []choice) []choiceDetail {
+	out := make([]choiceDetail, len(opts))
+	for i, o := range opts {
+		out[i] = choiceDetail{Value: o.Value, Label: o.Label}
+	}
+	return out
+}
+
+// lit is a label said the same in every language, as a name or a code.
+func lit(s string) func() string { return func() string { return s } }
 
 // selectBoxDetail is selectBox with per-option secondary text and an optional
 // placeholder when value is empty and matches no option.

@@ -169,39 +169,59 @@ func (a *app) saveLanguage(tag string) {
 // made to reach the disk: a quit must not drop a choice it accepted. It runs
 // as the app shuts down, when the UI thread turns no more, so it waits on the
 // writers themselves rather than on their follow-ups: each goes on to its next
-// write by itself. It reports every write that failed and was not made good
-// since, the language's and the settings', or that they did not finish in
-// time.
+// write by itself. Both writers share the d it may wait. It reports every
+// write that failed and was not made good since, the language's and the
+// settings', and each writer that did not finish in time: one writer's
+// timeout never hides how the other's writes ended.
 func (a *app) flushWrites(d time.Duration) error {
 	deadline := time.NewTimer(d)
 	defer deadline.Stop()
+	expired := false
+	// finished waits for done, nil when nothing is being written, until the
+	// deadline; past it, it only looks.
+	finished := func(done <-chan struct{}) bool {
+		if done == nil {
+			return true
+		}
+		if expired {
+			select {
+			case <-done:
+				return true
+			default:
+				return false
+			}
+		}
+		select {
+		case <-done:
+			return true
+		case <-deadline.C:
+			expired = true
+			return false
+		}
+	}
 	a.langW.mu.Lock()
 	idle := a.langW.idle
 	a.langW.mu.Unlock()
-	if idle != nil {
-		select {
-		case <-idle:
-		case <-deadline.C:
-			return errWritesUnfinished
-		}
+	var errs []error
+	if !finished(idle) {
+		errs = append(errs, errLanguageUnfinished)
 	}
-	if tail := a.settingsTail; tail != nil {
-		select {
-		case <-tail:
-		case <-deadline.C:
-			return errWritesUnfinished
-		}
+	if !finished(a.settingsTail) {
+		errs = append(errs, errSettingsUnfinished)
 	}
 	a.langW.mu.Lock()
 	langErr := a.langW.err
 	a.langW.mu.Unlock()
 	if langErr != nil {
-		langErr = fmt.Errorf("saving the language: %w", langErr)
+		errs = append(errs, fmt.Errorf("saving the language: %w", langErr))
 	}
-	return errors.Join(langErr, a.writer().failure())
+	return errors.Join(append(errs, a.writer().failure())...)
 }
 
-var errWritesUnfinished = errors.New("the settings were still being written")
+var (
+	errLanguageUnfinished = errors.New("the language was still being written")
+	errSettingsUnfinished = errors.New("the settings were still being written")
+)
 
 // languageItems is the native menu's Language submenu: radio items, each
 // language named in itself, "Follow system" first.

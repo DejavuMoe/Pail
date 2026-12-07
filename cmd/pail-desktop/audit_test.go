@@ -385,6 +385,9 @@ func TestCloseStopsPendingTimers(t *testing.T) {
 	if got := posts.Load() - base; got != 0 {
 		t.Fatalf("%d posts after close", got)
 	}
+	if n := len(a.inbox.events); n != 0 {
+		t.Fatalf("the inbox kept %d events that came after close", n)
+	}
 	if a.inbox.timer != nil {
 		t.Fatal("an event after close set the timer again")
 	}

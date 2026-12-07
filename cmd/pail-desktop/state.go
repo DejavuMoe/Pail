@@ -269,7 +269,11 @@ type appNav struct {
 	navSelSig       *ui.Signal[string]     // sidebar choice: "b:<bucket>" or "t:<tool>"
 	navMark         markGroup              // the fill of the sidebar's current row (currentFill)
 	toolSig         *ui.Signal[string]     // "" when the object browser shows
-	scopeSig        *ui.Signal[Scope]
+	// cmdLinks counts the installs of the pail command (macOS) that ended:
+	// the look at whether it is linked keys on it, so that one that began
+	// before an install is dropped and the next sees what the install did.
+	cmdLinks *ui.Signal[int]
+	scopeSig *ui.Signal[Scope]
 	// navIs tells each sidebar row whether it is the current one, waking the
 	// two rows whose answer changed; it is made with the view (shell.go).
 	navIs *ui.Selector[string]
@@ -539,6 +543,7 @@ func newAppNav() appNav {
 		navSelSig:       sigOf(""),
 		filterSig:       sigOf(pathFilter{}),
 		toolSig:         sigOf(""),
+		cmdLinks:        sigOf(0),
 		scopeSig:        sigOf(Scope{}),
 	}
 }

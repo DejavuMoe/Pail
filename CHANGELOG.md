@@ -26,6 +26,9 @@ All notable changes to this project are documented in this file. The format foll
 ### Fixed
 
 - The messages about a version list that is too long or that the storage service keeps repeating were always in English. They now follow the app's language.
+- Quitting Pail while an update was replacing its files could leave an installation that would not start. Pail now finishes or undoes the replacement before it exits.
+- Choosing another object while a deletion was starting cleared the new choice. It now stays selected.
+- On macOS, **Settings** could show the `pail` command as not installed right after you installed it. It now shows it as installed.
 
 ## [0.8.1] - 2026-12-05
 

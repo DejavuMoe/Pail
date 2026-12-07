@@ -6,7 +6,6 @@ import (
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -281,10 +280,8 @@ func (a *app) bucketCopyDialog() {
 				})
 			})
 			boundField(locales.BucketCopyIfExists, nil, nil, func() {
-				ui.DynamicOn(i18n.Locale, func(string) {
-					selectBox(locales.BucketCopyConflictPolicy(), conflictSig, conflictChoices(), 0).OnChange(func() {
-						d.update(func(f *bucketCopyData) { f.conflict = conflictSig.Peek() })
-					})
+				selectBoxFn(locales.BucketCopyConflictPolicy(), conflictSig, conflictChoices, 0).OnChange(func() {
+					d.update(func(f *bucketCopyData) { f.conflict = conflictSig.Peek() })
 				})
 			})
 			countRow(est)

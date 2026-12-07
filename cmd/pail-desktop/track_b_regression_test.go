@@ -42,6 +42,11 @@ func TestPerfHeaderEditRetainsFocus(t *testing.T) {
 	const key = "manifest.json"
 	p := h.chooseForHeaders(key)
 	h.mustClick("Edit Cache-Control")
+	// The one input typed in from here on: made once, never taken down.
+	input, made, gone := p.edit.field, p.edit.made, p.edit.gone
+	if input == nil {
+		t.Fatal("no input is open")
+	}
 	field := func(want string) {
 		t.Helper()
 		if p.edit.cur() != "h4" || p.edit.text() != want {
@@ -49,6 +54,9 @@ func TestPerfHeaderEditRetainsFocus(t *testing.T) {
 		}
 		if active, _ := h.tt.TextInputActive(); !active || !h.tt.Focused("Cache-Control") {
 			t.Fatal("the Cache-Control field lost the keyboard focus")
+		}
+		if p.edit.field != input || p.edit.made != made || p.edit.gone != gone {
+			t.Fatalf("the field is another input (made %d, taken down %d since it opened)", p.edit.made-made, p.edit.gone-gone)
 		}
 	}
 

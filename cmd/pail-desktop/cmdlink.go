@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
-	"github.com/egoist/mygo/ui"
 )
 
 // On macOS the app is dragged to Applications, and nothing puts its command
@@ -104,6 +103,7 @@ func (a *app) installCommand() {
 		linked := err == nil && cmdLinked(cmdLinkPath, target)
 		return func() {
 			a.sf.update(func(s *settingsState) { s.cmdLinked = linked })
+			a.cmdLinks.Set(a.cmdLinks.Peek() + 1) // a look begun before this is dropped
 			switch {
 			case errors.Is(err, errTranslocated):
 				a.toast(locales.SettingsCommandMoveFirst())
@@ -117,16 +117,22 @@ func (a *app) installCommand() {
 }
 
 // watchCommandLink looks, off the UI thread, whether the pail command is
-// linked to this app, as the Settings row that says so is built, and has the
-// row follow the answer. The look goes with the row.
+// linked to this app, as the Settings row that says so is built and again
+// after each install, and has the row follow the answer. The look goes with
+// the row; one that ends past its deadline, or that an install overtook
+// (cmdLinks), is not taken.
 func (a *app) watchCommandLink() {
-	r := viewAsync(a, 5*time.Second, func() struct{} { return struct{}{} }, func(context.Context, struct{}) (bool, error) {
+	r := viewAsync(a, 5*time.Second, a.cmdLinks.Get, func(ctx context.Context, _ int) (bool, error) {
 		target, err := cmdLinkTarget()
-		return err == nil && cmdLinked(cmdLinkPath, target), nil
-	})
-	ui.WatchFunc(func() landed[bool] { return r.x.Get() }, func(l, _ landed[bool]) {
-		if l.n != 0 {
-			a.sf.update(func(s *settingsState) { s.cmdLinked = l.val })
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false, ctxErr
 		}
-	}, func(x, y landed[bool]) bool { return x.n == y.n })
+		linked := err == nil && cmdLinked(cmdLinkPath, target)
+		return linked, ctx.Err()
+	})
+	onAnswer(r, func(linked bool, err error) {
+		if err == nil {
+			a.sf.update(func(s *settingsState) { s.cmdLinked = linked })
+		}
+	})
 }

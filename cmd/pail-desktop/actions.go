@@ -425,6 +425,9 @@ func (a *app) confirmDelete() {
 	d := a.del.st.Peek()
 	a.closeDelete()
 	sel := core.Selection{Location: d.loc, Keys: d.keys}
+	// What is chosen, and where, as the delete is confirmed: its acceptance
+	// clears that choice, and leaves alone one the user made meanwhile.
+	chosen := a.choice()
 	a.bg(func() func() {
 		id, err := a.svc.Delete(sel)
 		return func() {
@@ -432,8 +435,10 @@ func (a *app) confirmDelete() {
 				a.toast(locales.ActionsDeleteFailed(a.noteErr(err, "delete", nil)))
 				return
 			}
-			a.selSet.Clear()
-			a.cursor = -1
+			if chosen.held(a) {
+				a.selSet.Clear()
+				a.cursor = -1
+			}
 			a.addWatch(id, &watch{loc: d.loc, kind: "delete"})
 		}
 	})

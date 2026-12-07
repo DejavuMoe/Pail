@@ -539,6 +539,41 @@ func TestPerfLanguageRetainsTree(t *testing.T) {
 	a.closeNewFolder()
 	h.settle()
 
+	// Dialogs whose choices are said in the language shown (a segmented
+	// control, a select): they stay as they are, their labels said again.
+	a.openArchiveRestore()
+	h.settle()
+	tiers := func(lang string) {
+		t.Helper()
+		msgs := locales.In(lang)
+		if lang == "" {
+			msgs = locales.In("en")
+		}
+		h.mustHave(msgs.ArchiveTitle(), msgs.ArchiveTierStandard(), msgs.ArchiveTierBulk(), msgs.ArchiveTierExpedited())
+	}
+	switchTo("zh-Hans", "with Archive Restore open")
+	tiers("zh-Hans")
+	switchTo("", "with Archive Restore open")
+	tiers("")
+	a.closeArchiveRestore()
+	h.settle()
+	a.openSigned([]string{chosen}, "")
+	h.settle()
+	presets := func(lang string) {
+		t.Helper()
+		msgs := locales.In(lang)
+		if lang == "" {
+			msgs = locales.In("en")
+		}
+		h.mustHave(msgs.SignedPreset15m(), msgs.SignedPreset7d(), msgs.SignedCustom())
+	}
+	switchTo("zh-Hans", "with Signed URL open")
+	presets("zh-Hans")
+	switchTo("", "with Signed URL open")
+	presets("")
+	a.objOps.sg.close()
+	h.settle()
+
 	mu.Lock()
 	defer mu.Unlock()
 	if len(saved) == 0 || saved[len(saved)-1] != "" {
