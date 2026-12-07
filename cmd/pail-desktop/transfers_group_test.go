@@ -49,7 +49,7 @@ func (h *harness) setView(ts []Task, gs []core.GroupProgress) {
 	h.a.reindexTasks()
 	h.a.tv.groups = gs
 	h.a.rebuildTransfers()
-	h.a.notifyTasks()
+	h.a.publishTasks()
 }
 
 // ---- the derived view ----------------------------------------------------------------------------
@@ -281,14 +281,18 @@ func TestDownloadFinishKeepsSizesAndListing(t *testing.T) {
 		t.Fatal("no bucket open")
 	}
 	id := "fs-kept"
-	if h.a.sizes.by == nil {
-		h.a.sizes.by = map[string]*folderSize{}
+	put := func() {
+		h.a.sizes.Update(func(sz *folderSizes) {
+			if sz.by == nil {
+				sz.by = map[string]folderSize{}
+			}
+			sz.by[id] = folderSize{scope: Scope{AccountID: loc.AccountID, Bucket: loc.Bucket, Prefix: loc.Prefix + "x/"}}
+		})
 	}
-	h.a.sizes.by[id] = &folderSize{scope: Scope{AccountID: loc.AccountID, Bucket: loc.Bucket, Prefix: loc.Prefix + "x/"}}
 	for kind, drops := range map[string]bool{"download": false, "upload": true, "delete": true} {
-		h.a.sizes.by[id] = &folderSize{scope: Scope{AccountID: loc.AccountID, Bucket: loc.Bucket, Prefix: loc.Prefix + "x/"}}
+		put()
 		h.a.finishWatch(&watch{loc: loc, kind: kind}, []Task{{ID: "t", Kind: core.KindDownload, Status: core.StatusSucceeded, ItemsDone: 1, Items: 1}}, core.TaskGroupResult{}, false)
-		if _, kept := h.a.sizes.by[id]; kept == drops {
+		if _, kept := h.a.sizes.Peek().by[id]; kept == drops {
 			t.Errorf("%s: sizes kept=%v", kind, kept)
 		}
 	}

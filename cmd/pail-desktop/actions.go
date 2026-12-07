@@ -426,7 +426,6 @@ func (a *app) confirmDelete() {
 			}
 			a.selSet.Clear()
 			a.cursor = -1
-			a.notifyCmd()
 			a.addWatch(id, &watch{loc: d.loc, kind: "delete"})
 		}
 	})

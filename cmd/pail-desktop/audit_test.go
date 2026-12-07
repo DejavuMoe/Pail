@@ -1,7 +1,7 @@
 package main
 
-// Regressions of the Wave 1 audit (codex-wave1-spec.md §3) that Track A owns:
-// #3 picker target, #12 stalled page tokens, #13 a finish cleared in the same
+// Regressions of the Wave 1 audit that this part of the app owns: #3 picker
+// target, #12 stalled page tokens, #13 a finish cleared in the same
 // batch, #14 quit drains accepted writes, #16 timers and retained slots, #17
 // the harness takes the view down before the app.
 
@@ -392,21 +392,24 @@ func TestCloseStopsPendingTimers(t *testing.T) {
 func TestFolderSizeQueueReleasesDrainedEntries(t *testing.T) {
 	a, _ := bareApp(t)
 	defer a.close()
+	a.sizes = ui.NewStore(folderSizes{})
 	ids := []string{"k1", "k2", "k3", "k4", "k5"}
-	a.sizes.by = map[string]*folderSize{}
-	for _, id := range ids {
-		a.sizes.by[id] = &folderSize{state: sizeReady} // nothing left to walk
-	}
-	a.sizes.queue = append([]string(nil), ids...)
-	backing := a.sizes.queue[:len(ids):len(ids)]
+	a.sizes.Update(func(sz *folderSizes) {
+		sz.by = map[string]folderSize{}
+		for _, id := range ids {
+			sz.by[id] = folderSize{state: sizeReady} // nothing left to walk
+		}
+	})
+	a.sizeWork.queue = append([]string(nil), ids...)
+	backing := a.sizeWork.queue[:len(ids):len(ids)]
 	a.pumpSizes()
 	for i, s := range backing {
 		if s != "" {
 			t.Errorf("slot %d still holds %q after it was taken", i, s)
 		}
 	}
-	if a.sizes.queue != nil {
-		t.Fatalf("the drained queue keeps its array: len %d cap %d", len(a.sizes.queue), cap(a.sizes.queue))
+	if a.sizeWork.queue != nil {
+		t.Fatalf("the drained queue keeps its array: len %d cap %d", len(a.sizeWork.queue), cap(a.sizeWork.queue))
 	}
 }
 

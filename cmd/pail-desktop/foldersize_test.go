@@ -154,13 +154,21 @@ func TestFolderSizeCanBeCalculatedAgain(t *testing.T) {
 	}
 
 	// While a folder is being measured, asking again would change nothing.
-	fs := h.a.folderSizeOf("fs/alpha/")
-	fs.state = sizeRunning
+	setState := func(state int) {
+		s := h.a.scope
+		id := sizeKey(s.AccountID, s.Bucket, "fs/alpha/")
+		h.a.sizes.Update(func(sz *folderSizes) {
+			fs := sz.by[id]
+			fs.state = state
+			sz.by[id] = fs
+		})
+	}
+	setState(sizeRunning)
 	h.a.setSingle("fs/alpha/")
 	if h.a.enabled(h.a.cmd("foldersize")) {
 		t.Fatal("Calculate size is enabled for a folder being measured")
 	}
-	fs.state = sizeReady
+	setState(sizeReady)
 
 	// The toolbar command measures every folder shown again, sized or not.
 	h.runCmd("foldersizes")

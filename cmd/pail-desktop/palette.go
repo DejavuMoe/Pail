@@ -376,7 +376,7 @@ func (a *app) paletteDialog() {
 		p.hoverIdx = -1
 
 		entriesMemo := ui.NewMemoFunc(func() []palEntry {
-			a.cmdRev.Get()
+			a.cmdMemo.Get()
 			a.navRev.Get()
 			a.listingRev.Get()
 			a.themeSig.Get()

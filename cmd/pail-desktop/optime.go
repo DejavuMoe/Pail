@@ -102,7 +102,19 @@ func (a *app) noteOp(e opEntry) {
 	e.seq = a.opSeq
 	a.ops = append(a.ops, e)
 	a.trimOps()
-	a.notifyOps()
+	a.publishOps()
+}
+
+// publishOps hands took and the list to the views: the time as one value, the
+// list as a copy, since trimOps moves the entries of a.ops in place.
+func (a *app) publishOps() {
+	if a.tookSig == nil {
+		return // a bare app (tests): no views
+	}
+	a.tookSig.Set(a.took)
+	if !slices.Equal(a.ops, a.opsSig.Peek()) {
+		a.opsSig.Set(slices.Clone(a.ops))
+	}
 }
 
 // scopeText is where something happened, as a path: "bucket/prefix". It is the
@@ -136,7 +148,7 @@ func (a *app) opsLimit() int {
 func (a *app) trimOps() {
 	if over := len(a.ops) - a.opsLimit(); over > 0 {
 		a.ops = slices.Delete(a.ops, 0, over)
-		a.notifyOps()
+		a.publishOps()
 	}
 }
 
@@ -144,7 +156,7 @@ func (a *app) trimOps() {
 // stays: it is the last operation, not the list.
 func (a *app) clearOps() {
 	a.ops = nil
-	a.notifyOps()
+	a.publishOps()
 }
 
 // accountSwitched is what choosing another account does to the operations done
@@ -155,7 +167,7 @@ func (a *app) accountSwitched() {
 	if !a.svc.Settings().KeepRecentOps {
 		a.clearOps()
 	}
-	a.notifyOps()
+	a.publishOps()
 }
 
 // reloadQuietly lists the open folder again without replacing the recorded time

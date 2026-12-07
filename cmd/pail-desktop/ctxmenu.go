@@ -229,7 +229,7 @@ func (a *app) openContextMenu(name string, build func(m *menuBuilder), x, y floa
 	build(mb)
 	if a.openMenu("", name, tidyMenu(mb.items), keyboard) {
 		a.popup.point, a.popup.x, a.popup.y = true, x, y
-		a.notifyMenu()
+		a.menuChanged()
 	}
 }
 
@@ -247,8 +247,8 @@ func (a *app) buttonMenu(el ui.Element, owner, name string, build func(m *menuBu
 		return
 	}
 	isOpen := func() bool {
-		a.menuRev.Get()
-		return a.popup.open && a.popup.owner == owner
+		m := a.menuSig.Get()
+		return m.open && m.owner == owner
 	}
 	el.Role(ui.RoleMenuButton).Expanded(isOpen).Style(
 		// The button stays pressed while its menu shows; the menu is the second cue.
@@ -259,7 +259,7 @@ func (a *app) buttonMenu(el ui.Element, owner, name string, build func(m *menuBu
 		build(mb)
 		if a.openMenu(owner, name, tidyMenu(mb.items), keyboard) {
 			a.popup.anchor = el
-			a.notifyMenu()
+			a.menuChanged()
 		}
 	}
 	el.OnClick(func() { openFrom(el.FocusVisible()) })
@@ -308,6 +308,45 @@ type menuState struct {
 	cancelIntent func()
 }
 
+// menuDepth is how many levels of the in-window menu menuShown follows: the
+// root and its submenus.
+const menuDepth = 4
+
+// menuShown is what the in-window menu's views read of a.popup, as one
+// comparable value: which menu is open, the level the keyboard is in, and per
+// level the highlighted row and the row of the level above it opened from
+// (-1 for none).
+type menuShown struct {
+	open   bool
+	gen    uint64
+	owner  string
+	depth  int
+	kbd    int
+	cur    [menuDepth]int
+	parent [menuDepth]int
+}
+
+// menuChanged hands the menu's state to the views after a change of a.popup.
+func (a *app) menuChanged() {
+	m := &a.popup
+	st := menuShown{open: m.open, gen: m.gen, owner: m.owner, depth: len(m.levels), kbd: m.kbd}
+	for i := range st.cur {
+		st.cur[i], st.parent[i] = -1, -1
+		if i < len(m.levels) {
+			st.cur[i] = m.levels[i].cur
+			if i > 0 {
+				st.parent[i] = m.levels[i].parent
+			}
+		}
+	}
+	// The state first: the layer that the open signal mounts builds the menu of
+	// this gen at once, not the last one's and then this one.
+	if a.menuSig != nil {
+		a.menuSig.Set(st)
+	}
+	a.popupOpenSig.Set(m.open)
+}
+
 func (a *app) cancelMenuIntent() {
 	if a.popup.cancelIntent != nil {
 		a.popup.cancelIntent()
@@ -341,7 +380,7 @@ func (a *app) openMenu(owner, name string, items []*menuItem, keyboard bool) boo
 		name:   name,
 		levels: []*menuLevel{lv},
 	}
-	a.notifyMenu()
+	a.menuChanged()
 	return true
 }
 
@@ -352,7 +391,7 @@ func (a *app) closeMenu() {
 		return
 	}
 	a.popup.open = false
-	a.notifyMenu()
+	a.menuChanged()
 }
 
 // nextMenuItem is the item after cur in direction d (1 or -1) that can be
@@ -422,7 +461,7 @@ func (a *app) openSubmenu(li, i int, keyboard bool) {
 		if len(m.levels) > li+1 {
 			m.levels = m.levels[:li+1]
 			m.kbd = min(m.kbd, li)
-			a.notifyMenu()
+			a.menuChanged()
 		}
 		return
 	}
@@ -444,7 +483,7 @@ func (a *app) openSubmenu(li, i int, keyboard bool) {
 		}
 		m.kbd = li + 1
 	}
-	a.notifyMenu()
+	a.menuChanged()
 }
 
 // chooseMenuItem is a click or Enter on row i of level li: a submenu opens; an
@@ -497,8 +536,7 @@ func (a *app) menuLayer() {
 		})
 
 		ui.DynamicOn(func() uint64 {
-			a.menuRev.Get()
-			return a.popup.gen
+			return a.menuSig.Get().gen
 		}, func(uint64) {
 			if !a.popup.open || len(a.popup.levels) == 0 {
 				return
@@ -660,7 +698,7 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 
 		if li == 0 {
 			ui.Effect(func() {
-				a.menuRev.Get()
+				a.menuSig.Get()
 				if !m.open || len(m.levels) == 0 {
 					return
 				}
@@ -680,9 +718,8 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 
 		// Recursively mount the next submenu level beside its parent row.
 		ui.DynamicOn(func() int {
-			a.menuRev.Get()
-			if li+1 < len(m.levels) {
-				return m.levels[li+1].parent
+			if li+1 < menuDepth {
+				return a.menuSig.Get().parent[li+1]
 			}
 			return -1
 		}, func(parentIdx int) {
@@ -722,7 +759,7 @@ func (a *app) menuHoverRow(c *ui.Context, li, i int) {
 		}
 		a.openSubmenu(li, i, false)
 	})
-	a.notifyMenu()
+	a.menuChanged()
 }
 
 // menuOnKey moves the keyboard through the menu: Up and Down (going round,
@@ -743,7 +780,7 @@ func (a *app) menuOnKey(ev ui.KeyEvent) bool {
 		lv.ptrMoved = false
 		lv.cur, lv.reveal = to, true
 		a.cancelMenuIntent()
-		a.notifyMenu()
+		a.menuChanged()
 	}
 	switch {
 	case ev.Key == ui.KeyEscape:
@@ -751,7 +788,7 @@ func (a *app) menuOnKey(ev ui.KeyEvent) bool {
 		if len(m.levels) > 1 {
 			m.levels = m.levels[:len(m.levels)-1]
 			m.kbd = min(m.kbd, len(m.levels)-1)
-			a.notifyMenu()
+			a.menuChanged()
 		} else {
 			a.closeMenu()
 		}
@@ -773,7 +810,7 @@ func (a *app) menuOnKey(ev ui.KeyEvent) bool {
 		if m.kbd > 0 {
 			m.levels = m.levels[:m.kbd]
 			m.kbd--
-			a.notifyMenu()
+			a.menuChanged()
 		}
 		return true
 	case ev.Key == ui.KeyRight:
@@ -815,8 +852,7 @@ func (a *app) menuRow(c *ui.Context, li, i int, slot bool) ui.Element {
 	}
 	if it.submenu {
 		row.Expanded(func() bool {
-			a.menuRev.Get()
-			return levelIdx+1 < len(m.levels) && m.levels[levelIdx+1].parent == idx
+			return levelIdx+1 < menuDepth && a.menuSig.Get().parent[levelIdx+1] == idx
 		})
 	}
 	var ic *ui.SVG
@@ -831,8 +867,7 @@ func (a *app) menuRow(c *ui.Context, li, i int, slot bool) ui.Element {
 		Icon: ic, IconSlot: slot, Label: it.label, Shortcut: shortcut,
 		Checked: it.checked, Disabled: it.disabled,
 		HighlightedFn: func() bool {
-			a.menuRev.Get()
-			return lv.cur == idx && !it.disabled
+			return levelIdx < menuDepth && a.menuSig.Get().cur[levelIdx] == idx && !it.disabled
 		},
 		Submenu: it.submenu,
 		Danger:  it.danger,

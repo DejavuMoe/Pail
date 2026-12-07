@@ -8,7 +8,6 @@ import (
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -123,34 +122,26 @@ func (a *app) transfersBar() {
 	)
 	bar.Children(func() {
 		ui.Icon(icons.Get("chevron-up")).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted))
-		ui.Text(func() string {
-			return locales.TransfersTitle()
-		}).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
+		ui.Text(locales.TransfersTitle).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
 		// Three counts, each its own text.
-		summaryText := func(i int) func() string {
-			return func() string {
-				a.tasksRev.Get()
-				n := a.tv.n
-				switch i {
-				case 0:
-					return locales.TransfersSummaryActive(fmt.Sprint(n[0]))
-				case 1:
-					return locales.TransfersSummaryCompleted(fmt.Sprint(n[1]))
-				default:
-					return locales.TransfersSummaryFailed(fmt.Sprint(n[2]))
-				}
-			}
-		}
+		says := [3]func(string) string{locales.TransfersSummaryActive, locales.TransfersSummaryCompleted, locales.TransfersSummaryFailed}
 		for i := 0; i < 3; i++ {
 			if i > 0 {
 				ui.Text("·").Key(i).Style(style.FontSize(sizeSecondary), fgTok(func(k tokens) style.Color { return k.TextSubtle }))
 			}
-			countText("summary-"+fmt.Sprint(i), summaryText(i), style.Palette.TextMuted)
+			n := a.tabCount(i)
+			say := says[i]
+			countText("summary-"+fmt.Sprint(i), func() string { return say(fmt.Sprint(n.Get())) }, style.Palette.TextMuted)
 		}
 	})
 	bar.OnClick(func() {
 		a.setTransfersOpen(true)
 	})
+}
+
+// tabCount is the count of transfer tab i, waking only as it changes.
+func (a *app) tabCount(i int) *ui.Memo[int] {
+	return ui.NewMemo(func() int { return a.trShown.Get().n[i] })
 }
 
 // Column widths of a transfer row (transfers panel).
@@ -168,44 +159,13 @@ const (
 	maxTaskRows = 200
 )
 
-type trListItem struct {
-	row  trRow
-	lang string
-}
-
 // transfersPanel is the collapsible bottom panel: a 32px header with text
-// filter tabs, then 32px rows.
+// filter tabs, then 32px rows. The rows are a ForStore over the tab's list
+// (publishTransfers): a row is made once per task or group and follows it,
+// and a progress event re-runs the bindings of the rows whose numbers moved.
 func (a *app) transfersPanel() {
-	rowsMemo := ui.NewMemoFunc(func() []trListItem {
-		a.tasksRev.Get()
-		lang := i18n.Locale()
-		tab := a.transTabSig.Get()
-		var rows []trRow
-		var more int
-		if tab == 0 {
-			rows, more = a.tv.active, a.tv.activeMore
-		} else if tab-1 < len(a.tv.finished) {
-			list := a.tv.finished[tab-1]
-			more = a.tv.finishedMore[tab-1]
-			rows = make([]trRow, len(list))
-			for i, t := range list {
-				rows[i] = trRow{kind: trTask, t: t}
-			}
-		}
-		n := len(rows)
-		if more > 0 {
-			n++
-		}
-		out := make([]trListItem, 0, n)
-		for _, r := range rows {
-			out = append(out, trListItem{row: r, lang: lang})
-		}
-		if more > 0 {
-			out = append(out, trListItem{row: trRow{kind: trMore, n: more}, lang: lang})
-		}
-		return out
-	}, nil)
-	hasRows := ui.NewMemo(func() bool { return len(rowsMemo.Get()) > 0 })
+	rows := func() []trRow { return a.trLists[a.transTabSig.Get()].Get() }
+	hasRows := ui.NewMemo(func() bool { return len(rows()) > 0 })
 
 	ui.Column().Style(
 		style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0),
@@ -213,26 +173,16 @@ func (a *app) transfersPanel() {
 		style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
 	).Children(func() {
 		ui.Row().Style(style.Height(32), style.Padding(0, 8, 0, 16), style.Gap(16), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			ui.Text(func() string {
-				return locales.TransfersTitle()
-			}).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
+			ui.Text(locales.TransfersTitle).Style(style.FontWeight(600), style.FontSize(sizeBody), style.TextColor(style.Palette.Text))
 			tabs := ui.TabsBase(a.transTabSig)
 			line := newMarkGroup()
+			says := [3]func(string) string{locales.TransfersTabActive, locales.TransfersTabCompleted, locales.TransfersTabFailed}
 			tabs.List.Style(style.Height(32), style.Gap(16), style.Align(style.Center)).Children(func() {
 				for i := 0; i < 3; i++ {
 					idx := i
-					labelFn := func() string {
-						a.tasksRev.Get()
-						n := a.tv.n
-						switch idx {
-						case 0:
-							return locales.TransfersTabActive(fmt.Sprint(n[0]))
-						case 1:
-							return locales.TransfersTabCompleted(fmt.Sprint(n[1]))
-						default:
-							return locales.TransfersTabFailed(fmt.Sprint(n[2]))
-						}
-					}
+					n := a.tabCount(idx)
+					say := says[idx]
+					labelFn := func() string { return say(fmt.Sprint(n.Get())) }
 					on := func() bool { return a.transTabSig.Get() == idx }
 					tab := tabs.Tab().Group().Label(labelFn).Style(
 						style.Height(32), style.Align(style.Center), style.Justify(style.Center),
@@ -250,33 +200,21 @@ func (a *app) transfersPanel() {
 				}
 			})
 			ui.Spacer()
-			ui.Show(func() bool {
-				a.tasksRev.Get()
-				return a.transTabSig.Get() == 0 && a.tv.pausable
-			}, func() {
-				inLanguage(func() {
-					ghostButton(icons.Get("pause"), locales.TransfersPauseAll(), locales.TransfersPauseAll(), false).Style(style.Height(24)).OnClick(a.svc.PauseAll)
-				})
+			ui.Show(func() bool { return a.transTabSig.Get() == 0 && a.trShown.Get().pausable }, func() {
+				ghostButton(icons.Get("pause"), locales.TransfersPauseAll, locales.TransfersPauseAll, false).Style(style.Height(24)).OnClick(a.svc.PauseAll)
 			})
-			ui.Show(func() bool {
-				a.tasksRev.Get()
-				return a.transTabSig.Get() == 0 && a.tv.paused
-			}, func() {
-				inLanguage(func() {
-					ghostButton(icons.Get("play"), locales.TransfersResumeAll(), locales.TransfersResumeAll(), false).Style(style.Height(24)).OnClick(a.svc.ResumeAll)
-				})
+			ui.Show(func() bool { return a.transTabSig.Get() == 0 && a.trShown.Get().paused }, func() {
+				ghostButton(icons.Get("play"), locales.TransfersResumeAll, locales.TransfersResumeAll, false).Style(style.Height(24)).OnClick(a.svc.ResumeAll)
 			})
-			inLanguage(func() {
-				ghostButton(nil, locales.TransfersClearFinished(), locales.TransfersClearFinished(), false).
-					Disabled(func() bool {
-						a.tasksRev.Get()
-						return a.tv.n[1] == 0 && a.tv.n[2] == 0
-					}).
-					Style(style.Height(24)).
-					OnClick(a.clearFinished)
-				iconButton(icons.Get("chevron-down"), locales.TransfersCollapse()).OnClick(func() {
-					a.setTransfersOpen(false)
-				})
+			ghostButton(nil, locales.TransfersClearFinished, locales.TransfersClearFinished, false).
+				Disabled(func() bool {
+					n := a.trShown.Get().n
+					return n[1] == 0 && n[2] == 0
+				}).
+				Style(style.Height(24)).
+				OnClick(a.clearFinished)
+			iconButton(icons.Get("chevron-down"), locales.TransfersCollapse).OnClick(func() {
+				a.setTransfersOpen(false)
 			})
 		})
 		hairline()
@@ -285,21 +223,20 @@ func (a *app) transfersPanel() {
 		// was worked out when the tasks last changed (rebuildTransfers).
 		ui.Show(hasRows, func() {
 			paneScroll(func() {
-				ui.For(rowsMemo, func(it trListItem) string { return it.row.key() }, func(it trListItem) {
-					r := it.row
-					switch r.kind {
+				ui.ForStore(rows, trRow.key, func(r *ui.Store[trRow]) {
+					switch r.Peek().kind { // the key says the kind, so it holds for the row's life
 					case trGroup:
-						a.groupRow(r.g)
+						a.groupRow(r)
 					case trQueued:
-						a.memberLine(locales.TransfersGroupQueued(groupInt(r.n)))
+						a.memberLine(r.Select(func(r *trRow) string { return locales.TransfersGroupQueued(groupInt(r.n)) }))
 					case trPaused:
-						a.memberLine(locales.TransfersGroupPaused(groupInt(r.n)))
+						a.memberLine(r.Select(func(r *trRow) string { return locales.TransfersGroupPaused(groupInt(r.n)) }))
 					case trMore:
 						ui.Row().Style(style.Width(style.Fill), style.Height(32), style.Padding(0, 16), style.Align(style.Center)).Children(func() {
-							subtleText(locales.TransfersMore(groupInt(r.n)))
+							subtleText(r.Select(func(r *trRow) string { return locales.TransfersMore(groupInt(r.n)) }))
 						})
 					default:
-						a.taskRow(r.t, r.member)
+						a.taskRow(r)
 					}
 				})
 			})
@@ -318,15 +255,23 @@ func (a *app) transfersPanel() {
 // task reports about ten times a second and the bar is 160 px wide, so a
 // report moves it by a pixel or two at most, while an ease that its next
 // target interrupts never settles, and the window would draw (and rebuild its
-// view) at the display's rate for as long as a transfer runs.
-func progressBar(frac float64, danger bool) {
+// view) at the display's rate for as long as a transfer runs. Given a
+// function, the width is a binding: a report re-runs it, and builds nothing.
+func progressBar[F float64 | func() float64](frac F, danger bool) {
 	fill := style.Palette.Accent
 	if danger {
 		fill = style.Palette.Danger
 	}
-	frac = max(0, min(1, frac))
+	width := func(f float64) float32 { return float32(math.Round(max(0, min(1, f)) * colProgress)) }
+	var w style.Attr
+	switch f := any(frac).(type) {
+	case float64:
+		w = style.Width(width(f))
+	case func() float64:
+		w = style.Width(func() float32 { return width(f()) })
+	}
 	ui.Box().Style(style.Width(colProgress), style.Height(4), style.Radius(RadiusBar), style.Background(style.Palette.Border), style.NoShrink(true), style.Overflow(style.Clip)).Children(func() {
-		ui.Box().Style(style.Height(4), style.Radius(RadiusBar), style.Width(float32(math.Round(frac*colProgress))), style.Background(fill))
+		ui.Box().Style(style.Height(4), style.Radius(RadiusBar), w, style.Background(fill))
 	})
 }
 
@@ -342,122 +287,170 @@ func taskProgress(t Task) (frac float64, text string) {
 	return 0, "—"
 }
 
-// taskRow is one task; member indents it under its group's row.
-func (a *app) taskRow(t Task, member bool) {
-	var icon, direction string
-	switch t.Kind {
+// taskShape is what a task row is built of: which tab it is on and which
+// cells and buttons it has. A row is built anew only as its shape changes;
+// its texts and its bar are bindings in them, which a progress event re-runs.
+type taskShape struct {
+	tab      int  // taskGroup
+	waiting  bool // queued or paused, on the Active tab: a label instead of the bar
+	paused   bool
+	pausable bool
+	canceled bool
+	detail   bool
+}
+
+func shapeOf(r *trRow) taskShape {
+	t := &r.t
+	return taskShape{
+		tab:      taskGroup(*t),
+		waiting:  t.Status == core.StatusQueued || t.Status == core.StatusPaused,
+		paused:   t.Status == core.StatusPaused,
+		pausable: t.Pausable,
+		canceled: t.Status == core.StatusCanceled,
+		detail:   t.Detail != "",
+	}
+}
+
+// taskRow is one task; a member is indented under its group's row.
+func (a *app) taskRow(r *ui.Store[trRow]) {
+	first := r.Peek()
+	id, kind := first.t.ID, first.t.Kind
+	direction := locales.TransfersTask
+	icon := "layers"
+	switch kind {
 	case core.KindUpload:
-		icon, direction = "arrow-up", locales.TransfersUpload()
+		icon, direction = "arrow-up", locales.TransfersUpload
 	case core.KindDownload:
-		icon, direction = "arrow-down", locales.TransfersDownload()
-	default:
-		icon, direction = "layers", locales.TransfersTask()
+		icon, direction = "arrow-down", locales.TransfersDownload
 	}
 	// The right padding leaves the scroll bar its own gutter, clear of the
 	// cancel / retry buttons.
 	left := float32(16)
-	if member {
+	if first.member {
 		left += memberIndent
 	}
-	row := ui.Row().Key("task:"+t.ID).Style(
+	text := func(fn func(t *Task) string) *ui.Memo[string] {
+		return r.Select(func(r *trRow) string { return fn(&r.t) })
+	}
+	title := text(func(t *Task) string { return t.Title })
+	detail := text(func(t *Task) string { return t.Detail })
+	tip := text(func(t *Task) string {
+		if t.Detail != "" {
+			return t.Title + "  " + t.Detail
+		}
+		return t.Title
+	})
+	shape := r.Select(shapeOf)
+	bytesCell := func(s *ui.Memo[string]) {
+		ui.Text(s).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Width(colBytes), style.NoShrink(true), style.TextAlign(style.End))
+	}
+	speedCell := func(s *ui.Memo[string]) {
+		ui.Text(s).Style(style.FontSize(sizeSecondary), fgTok(func(k tokens) style.Color { return k.TextSubtle }), style.SingleLine(true), style.Width(colSpeed), style.NoShrink(true))
+	}
+	blank := func() {
+		ui.Box().Style(style.Width(colBytes), style.NoShrink(true))
+	}
+	gap := func() { ui.Box().Style(style.Width(colSpeed), style.NoShrink(true)) }
+	row := ui.Row().Key("task:"+id).Style(
 		style.Width(style.Fill), style.Height(32), style.Padding(0, scrollGutter+2, 0, left), style.Gap(rowGap), style.Align(style.Center),
 		style.Hover(style.Background(style.Palette.SurfaceHover)),
 	)
-	frac, progress := taskProgress(t)
-	bytesCell := func(s string) {
-		ui.Text(s).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.Width(colBytes), style.NoShrink(true), style.TextAlign(style.End))
-	}
-	speedCell := func(s string) {
-		ui.Text(s).Style(style.FontSize(sizeSecondary), fgTok(func(k tokens) style.Color { return k.TextSubtle }), style.SingleLine(true), style.Width(colSpeed), style.NoShrink(true))
-	}
-	tip := t.Title
-	if t.Detail != "" {
-		tip += "  " + t.Detail
-	}
 	row.Children(func() {
 		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(direction)
 		tipIfCut(ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(120), style.Gap(8), style.Align(style.Center)), tip).Children(func() {
-			ui.Text(t.Title).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true), style.MaxWidth(style.Percent(70)))
-			if t.Detail != "" {
-				ui.Text(t.Detail).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
+			ui.Text(title).Style(style.FontSize(sizeBody), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true), style.MaxWidth(style.Percent(70)))
+			ui.Show(func() bool { return shape.Get().detail }, func() {
+				ui.Text(detail).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
+			})
+		})
+		ui.DynamicOn(shape.Get, func(sh taskShape) {
+			switch sh.tab {
+			case 0:
+				if sh.waiting {
+					ui.Row().Style(style.Width(colProgress), style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+						label := locales.TransfersQueued
+						if sh.paused {
+							ui.Icon(icons.Get("pause")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+							label = locales.TransfersPaused
+						}
+						ui.Text(label).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
+					})
+					blank()
+					gap()
+				} else {
+					frac := r.Select(func(r *trRow) float64 { f, _ := taskProgress(r.t); return f })
+					progressBar(frac.Get, false)
+					bytesCell(text(func(t *Task) string { _, s := taskProgress(*t); return s }))
+					speedCell(text(func(t *Task) string {
+						switch {
+						case t.Phase != "":
+							return phaseLabel(t.Phase) // no bytes move: say what happens instead
+						case t.BytesTotal > 0:
+							return formatSpeed(t.Speed) + " · " + formatETA(t.BytesDone, t.BytesTotal, t.Speed)
+						}
+						return ""
+					}))
+				}
+				switch {
+				case sh.paused:
+					iconButton(icons.Get("play"), locales.TransfersResume).OnClick(func() {
+						a.resumeTask(id)
+					})
+				case sh.pausable:
+					iconButtonTip(icons.Get("pause"), locales.TransfersPause, locales.TransfersPauseTip).OnClick(func() {
+						a.pauseTask(id)
+					})
+				default:
+					ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true)) // keeps the cancel buttons in one column
+				}
+				iconButton(icons.Get("x"), locales.CommonCancel).OnClick(func() {
+					a.cancelTask(id)
+				})
+			case 1:
+				ui.Row().Style(style.Width(colProgress), style.NoShrink(true)).Children(func() {
+					ui.Icon(icons.Get("check")).Style(style.FontSize(14), style.TextColor(style.Palette.Success))
+				})
+				bytesCell(text(func(t *Task) string {
+					if t.BytesTotal > 0 {
+						return humanBytes(t.BytesTotal)
+					}
+					return locales.CommonItems(t.Items)
+				}))
+				gap()
+				ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true))
+			default:
+				// A cancel is the user's own doing, not an error: the recent
+				// operations list draws it with an x in TextMuted, so does this.
+				icon, col := "circle-alert", style.Palette.Danger
+				if sh.canceled {
+					icon, col = "x", style.Palette.TextMuted
+				}
+				label := text(func(t *Task) string {
+					switch {
+					case t.Status == core.StatusCanceled:
+						return locales.TransfersCanceled()
+					case t.Err != "":
+						return t.Err
+					case t.Status == core.StatusPartiallyFailed:
+						return locales.TransfersItemsFailed(fmt.Sprint(t.ItemsFailed), fmt.Sprint(t.Items))
+					}
+					return locales.TransfersFailed()
+				})
+				tipIfCut(ui.Row().Style(style.Width(colProgress+colBytes+colSpeed+2*rowGap), style.NoShrink(true), style.Gap(6), style.Align(style.Center)), label).Children(func() {
+					ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(col), style.NoShrink(true))
+					ui.Text(label).Style(style.FontSize(sizeSecondary), style.TextColor(col), style.SingleLine(true), style.MinWidth(0))
+				})
+				iconButton(icons.Get("rotate-cw"), locales.CommonRetry).OnClick(func() {
+					a.retryTask(id)
+				})
 			}
 		})
-		switch taskGroup(t) {
-		case 0:
-			switch t.Status {
-			case core.StatusQueued, core.StatusPaused:
-				label := locales.TransfersQueued()
-				if t.Status == core.StatusPaused {
-					label = locales.TransfersPaused()
-				}
-				ui.Row().Style(style.Width(colProgress), style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
-					if t.Status == core.StatusPaused {
-						ui.Icon(icons.Get("pause")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-					}
-					ui.Text(label).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
-				})
-				bytesCell("")
-				speedCell("")
-			default:
-				progressBar(frac, false)
-				bytesCell(progress)
-				switch {
-				case t.Phase != "":
-					speedCell(phaseLabel(t.Phase)) // no bytes move: say what happens instead
-				case t.BytesTotal > 0:
-					speedCell(formatSpeed(t.Speed) + " · " + formatETA(t.BytesDone, t.BytesTotal, t.Speed))
-				default:
-					speedCell("")
-				}
-			}
-			switch {
-			case t.Status == core.StatusPaused:
-				iconButton(icons.Get("play"), locales.TransfersResume()).OnClick(func() {
-					a.resumeTask(t.ID)
-				})
-			case t.Pausable:
-				iconButtonTip(icons.Get("pause"), locales.TransfersPause(), locales.TransfersPauseTip()).OnClick(func() {
-					a.pauseTask(t.ID)
-				})
-			default:
-				ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true)) // keeps the cancel buttons in one column
-			}
-			iconButton(icons.Get("x"), locales.CommonCancel()).OnClick(func() {
-				a.cancelTask(t.ID)
-			})
-		case 1:
-			ui.Row().Style(style.Width(colProgress), style.NoShrink(true)).Children(func() {
-				ui.Icon(icons.Get("check")).Style(style.FontSize(14), style.TextColor(style.Palette.Success))
-			})
-			if t.BytesTotal > 0 {
-				bytesCell(humanBytes(t.BytesTotal))
-			} else {
-				bytesCell(locales.CommonItems(t.Items))
-			}
-			speedCell("")
-			ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true))
-		default:
-			label := t.Err
-			// A cancel is the user's own doing, not an error: the recent
-			// operations list draws it with an x in TextMuted, so does this.
-			icon, col := "circle-alert", style.Palette.Danger
-			switch {
-			case t.Status == core.StatusCanceled:
-				label, icon, col = locales.TransfersCanceled(), "x", style.Palette.TextMuted
-			case label == "" && t.Status == core.StatusPartiallyFailed:
-				label = locales.TransfersItemsFailed(fmt.Sprint(t.ItemsFailed), fmt.Sprint(t.Items))
-			case label == "":
-				label = locales.TransfersFailed()
-			}
-			tipIfCut(ui.Row().Style(style.Width(colProgress+colBytes+colSpeed+2*rowGap), style.NoShrink(true), style.Gap(6), style.Align(style.Center)), label).Children(func() {
-				ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(col), style.NoShrink(true))
-				ui.Text(label).Style(style.FontSize(sizeSecondary), style.TextColor(col), style.SingleLine(true), style.MinWidth(0))
-			})
-			iconButton(icons.Get("rotate-cw"), locales.CommonRetry()).OnClick(func() {
-				a.retryTask(t.ID)
-			})
-		}
 	})
+}
+
+// groupShape is what a group's row is built of, as taskShape is a task's.
+type groupShape struct {
+	paused, pausable, detail bool
 }
 
 // groupRow is the summary row of a transfer of many files (or of one whose scan
@@ -465,24 +458,60 @@ func (a *app) taskRow(t Task, member bool) {
 // far, the files done of the files known, the summed speed, and the buttons
 // that pause, resume and cancel the whole group. Its running and paused files
 // follow as member rows.
-func (a *app) groupRow(g core.GroupProgress) {
-	icon, direction := "arrow-up", locales.TransfersUpload()
-	if g.Kind == core.KindDownload {
-		icon, direction = "arrow-down", locales.TransfersDownload()
+func (a *app) groupRow(r *ui.Store[trRow]) {
+	first := r.Peek().g
+	id := first.ID
+	icon, direction := "arrow-up", locales.TransfersUpload
+	if first.Kind == core.KindDownload {
+		icon, direction = "arrow-down", locales.TransfersDownload
 	}
-	title := groupTitle(g)
-	tip := title
-	if g.Detail != "" {
-		tip += "  " + g.Detail
+	text := func(fn func(g *core.GroupProgress) string) *ui.Memo[string] {
+		return r.Select(func(r *trRow) string { return fn(&r.g) })
 	}
-	row := ui.Row().Key("group:"+g.ID).Style(
+	title := text(func(g *core.GroupProgress) string { return groupTitle(*g) })
+	detail := text(func(g *core.GroupProgress) string { return g.Detail })
+	tip := ui.NewMemo(func() string {
+		if d := detail.Get(); d != "" {
+			return title.Get() + "  " + d
+		}
+		return title.Get()
+	})
+	shape := r.Select(func(r *trRow) groupShape {
+		return groupShape{paused: r.g.Paused, pausable: r.g.Pausable, detail: r.g.Detail != ""}
+	})
+	files := text(func(g *core.GroupProgress) string { return groupFilesText(*g) })
+	bytes := text(func(g *core.GroupProgress) string {
+		if g.BytesTotal > 0 {
+			return locales.TransfersBytesOf(humanBytes(g.BytesDone), humanBytes(g.BytesTotal))
+		}
+		return ""
+	})
+	speed := text(func(g *core.GroupProgress) string {
+		if !g.Paused && g.FilesRunning > 0 && g.BytesTotal > 0 {
+			return formatSpeed(g.Speed) + " · " + formatETA(g.BytesDone, g.BytesTotal, g.Speed)
+		}
+		return ""
+	})
+	hint := text(func(g *core.GroupProgress) string {
+		if g.Scanning && !g.Paused {
+			return locales.TransfersScanning()
+		}
+		return ""
+	})
+	frac := r.Select(func(r *trRow) float64 {
+		if r.g.BytesTotal > 0 {
+			return float64(r.g.BytesDone) / float64(r.g.BytesTotal)
+		}
+		return 0
+	})
+	row := ui.Row().Key("group:"+id).Style(
 		style.Width(style.Fill), style.Height(groupRowH), style.Padding(0, scrollGutter+2, 0, 16), style.Gap(rowGap), style.Align(style.Center),
 		style.Hover(style.Background(style.Palette.SurfaceHover)),
 	)
 	// Two lines in the number columns: the files above the bytes, the speed
 	// above the hint that the total still grows.
-	cell := func(w float32, end bool, top, bottom string, topColor, bottomColor style.Attr) {
-		line := func(i int, text string, colAttr style.Attr) {
+	cell := func(w float32, end bool, top, bottom *ui.Memo[string], topColor, bottomColor style.Attr) {
+		line := func(i int, text *ui.Memo[string], colAttr style.Attr) {
 			attrs := []style.Attr{style.FontSize(sizeSecondary), colAttr, style.SingleLine(true), style.MinWidth(0)}
 			if end {
 				attrs = append(attrs, style.TextAlign(style.End))
@@ -494,60 +523,49 @@ func (a *app) groupRow(g core.GroupProgress) {
 			line(1, bottom, bottomColor)
 		})
 	}
-	var frac float64
-	bytes := ""
-	if g.BytesTotal > 0 {
-		frac = float64(g.BytesDone) / float64(g.BytesTotal)
-		bytes = locales.TransfersBytesOf(humanBytes(g.BytesDone), humanBytes(g.BytesTotal))
-	}
-	speed, hint := "", ""
-	if g.Scanning && !g.Paused {
-		hint = locales.TransfersScanning()
-	}
-	if !g.Paused && g.FilesRunning > 0 && g.BytesTotal > 0 {
-		speed = formatSpeed(g.Speed) + " · " + formatETA(g.BytesDone, g.BytesTotal, g.Speed)
-	}
 	mutedAttr := style.TextColor(style.Palette.TextMuted)
 	subtleAttr := fgTok(func(k tokens) style.Color { return k.TextSubtle })
 	row.Children(func() {
 		ui.Icon(icons.Get(icon)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true)).Tooltip(direction)
 		tipIfCut(ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(120), style.Gap(8), style.Align(style.Center)), tip).Children(func() {
 			ui.Text(title).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true), style.NoShrink(true), style.MaxWidth(style.Percent(70)))
-			if g.Detail != "" {
-				ui.Text(g.Detail).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
-			}
+			ui.Show(func() bool { return shape.Get().detail }, func() {
+				ui.Text(detail).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true), style.MinWidth(0))
+			})
 		})
-		if g.Paused {
-			ui.Row().Style(style.Width(colProgress), style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
-				ui.Icon(icons.Get("pause")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-				ui.Text(locales.TransfersPaused()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
+		ui.DynamicOn(shape.Get, func(sh groupShape) {
+			if sh.paused {
+				ui.Row().Style(style.Width(colProgress), style.NoShrink(true), style.Gap(6), style.Align(style.Center)).Children(func() {
+					ui.Icon(icons.Get("pause")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
+					ui.Text(locales.TransfersPaused).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
+				})
+			} else {
+				progressBar(frac.Get, false) // empty while nothing is known
+			}
+			cell(colBytes, true, files, bytes, mutedAttr, subtleAttr)
+			cell(colSpeed, false, speed, hint, subtleAttr, subtleAttr)
+			switch {
+			case sh.paused:
+				iconButton(icons.Get("play"), locales.TransfersResumeGroup).OnClick(func() {
+					a.resumeGroup(id)
+				})
+			case sh.pausable:
+				iconButtonTip(icons.Get("pause"), locales.TransfersPauseGroup, locales.TransfersPauseGroupTip).OnClick(func() {
+					a.pauseGroup(id)
+				})
+			default:
+				ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true))
+			}
+			iconButton(icons.Get("x"), locales.TransfersCancelGroup).OnClick(func() {
+				a.cancelGroup(id)
 			})
-		} else {
-			progressBar(frac, false) // empty while nothing is known
-		}
-		cell(colBytes, true, groupFilesText(g), bytes, mutedAttr, subtleAttr)
-		cell(colSpeed, false, speed, hint, subtleAttr, subtleAttr)
-		switch {
-		case g.Paused:
-			iconButton(icons.Get("play"), locales.TransfersResumeGroup()).OnClick(func() {
-				a.resumeGroup(g.ID)
-			})
-		case g.Pausable:
-			iconButtonTip(icons.Get("pause"), locales.TransfersPauseGroup(), locales.TransfersPauseGroupTip()).OnClick(func() {
-				a.pauseGroup(g.ID)
-			})
-		default:
-			ui.Box().Style(style.Width(24), style.Height(24), style.NoShrink(true))
-		}
-		iconButton(icons.Get("x"), locales.TransfersCancelGroup()).OnClick(func() {
-			a.cancelGroup(g.ID)
 		})
 	})
 }
 
 // memberLine is a muted line under a group that counts files instead of
 // listing them: those waiting for their turn, or paused with the group.
-func (a *app) memberLine(text string) {
+func (a *app) memberLine(text *ui.Memo[string]) {
 	ui.Row().Style(style.Width(style.Fill), style.Height(24), style.Padding(0, scrollGutter+2, 0, 16+memberIndent+14+rowGap), style.Align(style.Center)).Children(func() {
 		subtleText(text)
 	})

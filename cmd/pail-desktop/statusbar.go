@@ -31,11 +31,11 @@ func (a *app) statusBar() {
 		ui.Spacer()
 		a.tookIndicator()
 		a.lockIndicator()
+		hasTasks := a.taskList.Select(func(ts *[]Task) bool { return len(*ts) > 0 })
 		showTransfers := ui.NewMemo(func() bool {
 			a.accountsSig.Get()
 			a.accountIDSig.Get()
-			a.tasksRev.Get()
-			return a.hasAccount() || len(a.tasks) > 0
+			return a.hasAccount() || hasTasks.Get()
 		})
 		ui.Show(showTransfers, func() {
 			a.transferCounts()
@@ -66,17 +66,11 @@ func (a *app) transferCounts() {
 	b.Children(func() {
 		ui.Row().Key(0).Style(style.Gap(3), style.Align(style.Center)).Children(func() {
 			ui.Icon(icons.Get("arrow-up")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			ui.Text(func() string {
-				a.tasksRev.Get()
-				return fmt.Sprint(a.tv.up)
-			}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			ui.Text(func() string { return fmt.Sprint(a.trShown.Get().up) }).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		})
 		ui.Row().Key(1).Style(style.Gap(3), style.Align(style.Center)).Children(func() {
 			ui.Icon(icons.Get("arrow-down")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
-			ui.Text(func() string {
-				a.tasksRev.Get()
-				return fmt.Sprint(a.tv.down)
-			}).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			ui.Text(func() string { return fmt.Sprint(a.trShown.Get().down) }).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 		})
 	})
 	b.OnClick(func() {
@@ -92,8 +86,7 @@ func (a *app) transferCounts() {
 // timer shows without a time.
 func (a *app) tookIndicator() {
 	hasOps := ui.NewMemo(func() bool {
-		a.opsRev.Get()
-		return a.took.what != "" || len(a.ops) > 0
+		return a.tookSig.Get().what != "" || len(a.opsSig.Get()) > 0
 	})
 	ui.Watch(hasOps.Get, func(on, _ bool) {
 		if !on && a.opsOpen {
@@ -102,16 +95,14 @@ func (a *app) tookIndicator() {
 	})
 	ui.Show(hasOps, func() {
 		tipMemo := ui.NewMemo(func() string {
-			a.opsRev.Get()
-			if a.took.what != "" {
-				return a.took.tip()
+			if took := a.tookSig.Get(); took.what != "" {
+				return took.tip()
 			}
 			return locales.RecentOpsTitle()
 		})
 		textMemo := ui.NewMemo(func() string {
-			a.opsRev.Get()
-			if a.took.what != "" {
-				return humanDuration(a.took.d)
+			if took := a.tookSig.Get(); took.what != "" {
+				return humanDuration(took.d)
 			}
 			return ""
 		})
