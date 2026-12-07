@@ -31,11 +31,12 @@ import (
 // and counts show at once: they answer the pointer, and an answer that eases
 // reads as lag.
 //
-// Marks and fades run at paint time via LivePose and LiveOpacity so they stay
-// smooth over a large table with zero view rebuilds. With the system's "reduce
-// motion" preference nothing travels: marks and knobs are at their place at
-// once, the page is at its section at once, and only the fades of colour and
-// opacity remain. TestOnlyTheTokenMoves keeps every other file from animating.
+// Marks travel at paint time via LivePose so they stay smooth over a large
+// table with zero view rebuilds; fades are declared transitions (ui.Animate)
+// that MyGo plays on the element itself. With the system's "reduce motion"
+// preference nothing travels: marks and knobs are at their place at once, the
+// page is at its section at once, and only the fades of colour and opacity
+// remain. TestOnlyTheTokenMoves keeps every other file from animating.
 
 // The three tokens. baseAnim brings an overlay in and carries the page;
 // moveAnim carries a mark, and starts faster because it answers
@@ -112,15 +113,27 @@ func playAnim(from, to float32, a ui.Animation) *ui.Animated {
 	)
 }
 
-// fadeIn fades el, an overlay, in from opacity 0 to 1 over fadeAnim (250ms,
-// NonMotion) at paint time using LiveOpacity, leaving layout untouched and
-// removing immediately with no exit delay when unmounted.
+// overlayIn is how an overlay comes in, declared: it enters from transparent
+// where it rests (s.Enter) and its opacity alone animates over fadeAnim (250ms,
+// NonMotion, so reduce motion keeps it); it leaves at once (a negative
+// ExitDuration: no Exit pose, no frames after it closes). The window's
+// DisableAnimations (still) shows it at rest.
+var overlayIn = s.Of(
+	s.Enter(s.Opacity(0)),
+	ui.Animate(&ui.Transition{Animation: fadeAnim, Opacity: true, ExitDuration: -1}),
+)
+
+// tintFade animates a fill's opacity bound to a state over tintAnim (180ms,
+// NonMotion): a switch's track as it turns on and off.
+var tintFade = ui.Animate(&ui.Transition{Animation: tintAnim, Opacity: true})
+
+// fadeIn fades el, an overlay, in where it rests (overlayIn). el is what
+// appears: the root of its layer, as an Enter plays on the element inserted.
 func fadeIn(el ui.Element) ui.Element {
 	if isStill() {
 		return el
 	}
-	op := playAnim(0, 1, fadeAnim)
-	return el.Style(ui.LiveOpacity(op))
+	return el.Style(overlayIn)
 }
 
 // glideTo scrolls the container st tracks until y is at its top, over baseAnim:
@@ -137,8 +150,8 @@ func glideTo(st *ui.ScrollState, y float32) {
 
 // modalLayer shows a modal dialog built on ui.DialogBase (backdrop takes
 // outside presses and Escape, traps keyboard focus and restores it on close).
-// The scrim and panel fade in together over fadeAnim via LiveOpacity and close
-// immediately in the frame open becomes false.
+// The scrim, and the panel in it, fade in over fadeAnim (overlayIn) and close
+// at once in the frame open becomes false.
 func modalLayer(key string, open *ui.Signal[bool], scrim s.Color, fn func(backdrop, panel ui.Element)) {
 	ui.DialogBase(open, func(backdrop, panel ui.Element) {
 		backdrop.Key("scrim:" + key)
@@ -355,18 +368,8 @@ func slideTo(el ui.Element, x func() float32) ui.Element {
 }
 
 // fadeTo shows or hides el (a fill laid over another colour) by fading its
-// opacity over tintAnim at paint time via LiveOpacity. Under ReduceMotion the
+// opacity, bound to shown, over tintAnim (tintFade). Under ReduceMotion the
 // fade remains (NonMotion); under still mode it snaps immediately.
 func fadeTo(el ui.Element, shown func() bool) ui.Element {
-	target := func() float32 {
-		if shown() {
-			return 1
-		}
-		return 0
-	}
-	if isStill() {
-		return el.Style(ui.LiveOpacity(target))
-	}
-	op := ui.AnimateTo(target, tintAnim)
-	return el.Style(ui.LiveOpacity(op))
+	return el.Style(s.Opacity(func() float32 { return b2f(shown()) }), tintFade)
 }

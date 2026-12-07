@@ -105,7 +105,7 @@ func (a *app) checkUpdates(quiet bool) {
 			}
 		}
 		a.post(func() {
-			a.busyOps.Add(-1)
+			defer a.busyOps.Add(-1) // once applied
 			if u.phase != updChecking {
 				return
 			}
@@ -158,7 +158,7 @@ func (a *app) installUpdate() {
 		cancelled := ctx.Err() != nil
 		cancel()
 		a.post(func() {
-			a.busyOps.Add(-1)
+			defer a.busyOps.Add(-1) // once applied
 			u.cancel = nil
 			switch {
 			case err != nil && cancelled:
@@ -317,7 +317,7 @@ func (a *app) updatesSection() {
 					return ""
 				}
 				return updateError(a.upd.unsupported)
-			}).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.MarginStart(2))
+			}).Style(secondaryText, s.MarginStart(2))
 		})
 	})
 }
@@ -378,7 +378,7 @@ func (a *app) updateStatusRow(last time.Time) {
 			}
 			ui.Column().Style(s.Gap(4), s.Align(s.End), s.NoShrink(true)).Children(func() {
 				progressBar(frac, false)
-				ui.Text(locales.TransfersBytesOf(humanBytes(u.done), humanBytes(u.total))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(locales.TransfersBytesOf(humanBytes(u.done), humanBytes(u.total))).Style(secondaryText, s.SingleLine(true))
 			})
 			secondaryButton(locales.CommonCancel(), false).OnClick(func() {
 				a.cancelUpdate()

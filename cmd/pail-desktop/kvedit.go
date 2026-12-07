@@ -84,7 +84,7 @@ func editRow(e *inlineEdit, spec editSpec) {
 			// not Grow: that also sets a 0 basis, which freezes a single-line text
 			// (whose min-content is 0) at no width, leaving only an ellipsis.
 			ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-				l := tipIfCut(ui.Text(spec.label).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0)), spec.label)
+				l := tipIfCut(ui.Text(spec.label).Style(secondaryText, shrinkLine), spec.label)
 				if spec.labelMono {
 					mono(l)
 				}

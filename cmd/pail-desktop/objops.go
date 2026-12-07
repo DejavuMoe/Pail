@@ -150,7 +150,7 @@ func keyListBlock(keys []string) {
 	well(ui.Column().Style(s.Gap(2), s.Padding(8, 10))).Children(func() {
 		for i, key := range keys {
 			if i == 5 {
-				ui.Text(locales.ScopeCountMore(groupInt(len(keys)-5))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+				ui.Text(locales.ScopeCountMore(groupInt(len(keys) - 5))).Style(secondaryText)
 				break
 			}
 			mono(tipIfCut(ui.Text(key).Key(i).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true)).TruncateStart(), key))

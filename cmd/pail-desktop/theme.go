@@ -187,6 +187,19 @@ const (
 	sizeTitle     = 15
 )
 
+// Style tokens: bundles of constant attributes (s.Of) that views take whole,
+// named for their role. A bundle is resolved once; later attributes still win
+// over it, s.Of(secondaryText, s.TextColor(...)) recolours it.
+var (
+	// secondaryText is the 12px muted text of captions, counts and details.
+	secondaryText = s.Of(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+	// shrinkLine keeps a text on one line that shrinks with its row, below
+	// its content (cut, with tipIfCut for the whole of it).
+	shrinkLine = s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+	// fillParent lays an element over the whole of its parent.
+	fillParent = s.Of(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0))
+)
+
 // buildUITheme maps a Pail tokens snapshot onto a full *ui.Theme covering all
 // 20 style.Palette fields plus metrics and font preferences.
 func buildUITheme(k tokens, dark bool, textScale float32) *ui.Theme {

@@ -505,7 +505,7 @@ func (a *app) menuLayer() {
 			}
 			ui.Overlay(func() {
 				layer := ui.Box().Key("menu-layer").
-					Style(s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0)).
+					Style(fillParent).
 					Modal().KeepFocus()
 				layer.OnPointer(func(ev ui.PointerEvent) {
 					if ev.Kind == ui.PointerPress {

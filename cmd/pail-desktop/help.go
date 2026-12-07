@@ -74,7 +74,7 @@ func switchRowHelp(label, help string, on *ui.Signal[bool]) ui.Element {
 	var sw ui.Element
 	ui.Row().Key("switch:"+label).Style(s.Height(28), s.Align(s.Center), s.Gap(12)).Children(func() {
 		ui.Row().Style(s.Gap(2), s.Align(s.Center), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), shrinkLine)
 			if help != "" {
 				helpIcon(help)
 			}

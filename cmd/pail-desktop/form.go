@@ -347,7 +347,7 @@ func emptyLines(icon, title, sub string) {
 	ui.Icon(icons.Get(icon)).Style(s.FontSize(32), fgTok(func(k tokens) s.Color { return k.TextSubtle }), s.Margin(4, 0, 4, 0))
 	ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(500), s.TextColor(s.Palette.Text))
 	if sub != "" {
-		ui.Text(sub).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+		ui.Text(sub).Style(secondaryText, s.TextAlign(s.Center))
 	}
 }
 

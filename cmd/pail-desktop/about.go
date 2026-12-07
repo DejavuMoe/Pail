@@ -191,7 +191,7 @@ func (a *app) keysDialog() {
 						}
 						ui.Row().Key(cmd.ID).Style(s.Height(24), s.Gap(12), s.Align(s.Center)).Children(func() {
 							ui.Text(strings.TrimSuffix(cmd.text(), "…")).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.Text), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-							ui.Text(strings.Join(names, "  ·  ")).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true), s.NoShrink(true))
+							ui.Text(strings.Join(names, "  ·  ")).Style(secondaryText, s.SingleLine(true), s.NoShrink(true))
 						})
 					}
 				})

@@ -29,7 +29,7 @@ func switchControl(on *ui.Signal[bool], label string) ui.Element {
 	sw.Children(func() {
 		full := func() ui.Element {
 			return ui.Box().PassThrough(true).Style(
-				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+				fillParent,
 				s.Radius(switchH/2),
 			)
 		}

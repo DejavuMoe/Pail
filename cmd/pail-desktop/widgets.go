@@ -55,7 +55,7 @@ func sectionLabel[V ui.StringValue](v V) ui.Element {
 
 // mutedText is 12px secondary text.
 func mutedText[V ui.StringValue](v V) ui.Element {
-	return ui.Text(v).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+	return ui.Text(v).Style(secondaryText)
 }
 
 // subtleText is 12px tertiary text (regions, timestamps, hints).

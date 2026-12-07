@@ -730,7 +730,7 @@ func (a *app) lockIndicator() {
 					col = s.Palette.Text
 				}
 				ui.Icon(icons.Get(icon)).Style(s.FontSize(12), s.TextColor(col))
-				ui.Text(text).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted), s.SingleLine(true))
+				ui.Text(text).Style(secondaryText, s.SingleLine(true))
 			})
 			b.OnClick(func() {
 				if unlocked {
@@ -1054,7 +1054,7 @@ func nameList(names []string) {
 	well(ui.Column().Style(s.Gap(2), s.Padding(8, 10))).Children(func() {
 		for i, n := range names {
 			if i == 5 {
-				ui.Text(locales.VaultAndMore(groupInt(len(names)-5))).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.TextMuted))
+				ui.Text(locales.VaultAndMore(groupInt(len(names) - 5))).Style(secondaryText)
 				break
 			}
 			ui.Text(n).Style(s.FontSize(sizeSecondary), s.TextColor(s.Palette.Text), s.SingleLine(true))
