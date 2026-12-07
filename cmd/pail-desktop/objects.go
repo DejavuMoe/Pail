@@ -793,7 +793,7 @@ func (a *app) emptyState() {
 			}
 			emptyLines(name, title, sub)
 			if search != "" {
-				ghostButton(nil, locales.ObjectsClearFilter(), locales.ObjectsClearFilter(), false).
+				ghostButton(nil, locales.ObjectsClearFilter, locales.ObjectsClearFilter, false).
 					Style(style.Margin(12, 0, 0, 0)).
 					OnClick(func() {
 						a.setSearch("")

@@ -214,10 +214,9 @@ func kvList(e *inlineEdit, items *ui.Store[[]kvItem], o kvOpts) {
 			return
 		}
 		ui.Show(o.editable, func() {
-			add := ghostButton(iconOf("plus"), o.addLabel(), o.addLabel(), false).
+			add := ghostButton(iconOf("plus"), o.addLabel, o.addLabel, false).
 				Disabled(items.Select(func(l *[]kvItem) bool { return o.maxItems > 0 && len(*l) >= o.maxItems })).
 				Style(s.AlignSelf(s.Start))
-			add.Label(o.addLabel)
 			add.OnClick(func() {
 				it := kvItem{id: newKVID(), isNew: true}
 				items.Update(func(l *[]kvItem) { *l = append(*l, it) })
@@ -274,7 +273,8 @@ func kvRowView(e *inlineEdit, items *ui.Store[[]kvItem], row *ui.Store[kvItem], 
 						fgTok(func(k tokens) s.Color { return k.TextSubtle }),
 						s.Height(24),
 					)
-					inlineInput(e, o.keyHint(), o.keyHint(), inputOpts{mono: true}, func(draft string, keep bool) {
+					hint := o.keyHint() // said once, shown twice: both follow the language
+					inlineInput(e, hint, hint, inputOpts{mono: true}, func(draft string, keep bool) {
 						e.stop()
 						key := strings.TrimSpace(draft)
 						if keep && key != "" {

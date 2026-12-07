@@ -349,9 +349,7 @@ func (a *app) versionsTab() {
 			loadingLine(locales.VersionsLoading)
 		case versionsFailed:
 			errorLine(st.Select(func(d *versionsData) string { return d.err }).Get)
-			retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start))
-			retry.Label(locales.CommonRetry)
-			retry.Tooltip(locales.CommonRetry)
+			retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry, locales.CommonRetry, false).Style(s.AlignSelf(s.Start))
 			retry.OnClick(a.refreshVersions)
 		case versionsEmpty:
 			emptyBound("history", locales.VersionsNone, 200)

@@ -236,9 +236,7 @@ func (a *app) permissionsTab() {
 				emptyBound("shield", locales.EditAclDisabled, 200)
 			}, func() {
 				errorLine(st.Select(func(d *aclData) string { return d.err }).Get)
-				retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry(), locales.CommonRetry(), false).Style(s.AlignSelf(s.Start))
-				retry.Label(locales.CommonRetry)
-				retry.Tooltip(locales.CommonRetry)
+				retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry, locales.CommonRetry, false).Style(s.AlignSelf(s.Start))
 				retry.OnClick(func() {
 					f.update(func(d *aclData) { d.failed = false })
 					f.read.refresh()

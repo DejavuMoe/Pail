@@ -486,7 +486,7 @@ func (a *app) cfView() {
 
 	ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Row().Style(style.Height(48), style.Padding(0, 16), style.Gap(8), style.Align(style.Center), style.NoShrink(true)).Children(func() {
-			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
+			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh, locales.CommonRefresh, false).
 				Disabled(listLoading).
 				OnClick(func() { a.cfLoad() })
 			ui.Show(listLoading, func() {

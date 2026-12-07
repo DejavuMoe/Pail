@@ -301,7 +301,8 @@ func (a *app) mimeView() {
 			}).Label(locales.MimeTableLabel())
 		})
 		testStrip(locales.MimeTest(), locales.MimeTestHelp(), func() {
-			inputBox(m.testName, locales.MimeFileName(), locales.MimeFileName(), inputOpts{width: 260, mono: true})
+			label := locales.MimeFileName() // said once, shown twice: both follow the language
+			inputBox(m.testName, label, label, inputOpts{width: 260, mono: true})
 			ui.Show(func() bool { return strings.TrimSpace(m.testName.Get()) != "" }, func() {
 				ui.Text(locales.MimeDraftResult()).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
 				mono(ui.Text(func() string {

@@ -242,7 +242,8 @@ func (a *app) mpView() {
 				}
 			})
 			ui.Box().Style(s.Width(220), s.NoShrink(true)).Children(func() {
-				inputBox(prefixSig, locales.CommonPrefix(), locales.CommonPrefix(), inputOpts{mono: true}).OnSubmit(func() {
+				label := locales.CommonPrefix() // said once, shown twice: both follow the language
+				inputBox(prefixSig, label, label, inputOpts{mono: true}).OnSubmit(func() {
 					sel.Clear() // the rows of the old prefix are not the new one's
 					st.Update(func(t *mpTool) {
 						t.at.prefix = strings.TrimSpace(prefixSig.Peek())
@@ -250,7 +251,7 @@ func (a *app) mpView() {
 					})
 				})
 			})
-			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh(), locales.CommonRefresh(), false).
+			ghostButton(icons.Get("refresh-cw"), locales.CommonRefresh, locales.CommonRefresh, false).
 				Disabled(func() bool { return noBucket.Get() || loading() }).
 				OnClick(func() { a.mpLoad() })
 			ui.Show(func() bool { return !noBucket.Get() && loading() }, func() {

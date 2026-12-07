@@ -114,12 +114,12 @@ func divider[B s.BoolValue](on B) {
 }
 
 // fieldRow is one line of the scope grid: 12px subtle label, 13px value.
-func fieldRow(label, value string, monospace bool) {
+func fieldRow[L, V ui.StringValue](label L, value V, monospace bool) {
 	fieldRowC(label, value, monospace, false)
 }
 
 // fieldRowC is fieldRow with the value optionally in the Danger color.
-func fieldRowC(label, value string, monospace, danger bool) {
+func fieldRowC[L, V ui.StringValue](label L, value V, monospace, danger bool) {
 	ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(secondaryText, s.Width(64), s.NoShrink(true))
 		col := s.Palette.Text
@@ -196,10 +196,10 @@ func (a *app) folderDialog() {
 				nameSig.Set(v)
 			}
 		})
-		ui.Dynamic(func() {
+		fieldRow(locales.DialogsIn(), func() string {
 			sc := a.scopeSig.Get()
-			fieldRow(locales.DialogsIn(), sc.Bucket+"/"+sc.Prefix, true)
-		})
+			return sc.Bucket + "/" + sc.Prefix
+		}, true)
 		errText := func() string {
 			v := st.Get()
 			name := strings.TrimSpace(nameSig.Get())
@@ -211,7 +211,8 @@ func (a *app) folderDialog() {
 			return v.err
 		}
 		ui.Column().Style(s.Gap(4)).Children(func() {
-			in := inputBox(nameSig, locales.DialogsFolderName(), locales.DialogsFolderName(), inputOpts{
+			label := locales.DialogsFolderName() // said once, shown twice: both follow the language
+			in := inputBox(nameSig, label, label, inputOpts{
 				focus:     true,
 				invalidFn: func() bool { return errText() != "" },
 			})

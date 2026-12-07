@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
 	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/DejavuMoe/Pail/internal/s3test"
 	"github.com/egoist/mygo/ui"
@@ -416,5 +417,131 @@ func TestPerfTransferProgressRetainsTree(t *testing.T) {
 	step("the strip", 60<<20)
 	if a.trShown.Peek().up != 1 {
 		t.Errorf("the strip counts %d uploads, want 1", a.trShown.Peek().up)
+	}
+}
+
+// TestPerfLanguageRetainsTree: a language switch through setLanguage, each
+// way, makes no node: the table, the sidebar, the inspector and an open
+// dialog stay, and so do the scope, the choice, the scroll, the focus, the
+// caret and the draft of the field being typed in. The labels, an accessible
+// name and a formatted count are said in the new language.
+func TestPerfLanguageRetainsTree(t *testing.T) {
+	// Not parallel: the language shown is the process's (testLocale).
+	env, err := newDemoEnv(t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(env.Close)
+	for i := range 120 {
+		env.Srv.PutObject("acme-assets", fmt.Sprintf("bulk-%03d.log", i), []byte(strings.Repeat("x", i+1)), "text/plain", nil)
+	}
+	h := attach(t, env, "light")
+	a := h.a
+	var mu sync.Mutex
+	var saved []string
+	a.langSave = func(tag string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		saved = append(saved, tag)
+		return nil
+	}
+	a.openBucket("acme-assets")
+	h.settle()
+	// Each language once, unmeasured: what either loads on first use is in.
+	for _, lang := range []string{"zh-Hans", ""} {
+		a.setLanguage(lang)
+		h.settle()
+	}
+
+	const chosen = "bulk-040.log"
+	p := h.chooseForHeaders(chosen)
+	tb := a.rowsTable
+	r := tb.Rows.Bounds()
+	h.tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}, 0, 600)
+	h.settle()
+	probeY := r.Y + tableRowH*2.5
+	anchor := a.rowKeyAtWindowY(probeY)
+	if anchor == "" || anchor == a.rowsSig.Peek()[2].Key {
+		t.Fatalf("the table did not scroll: row %q under the probe", anchor)
+	}
+	// The inline field open in the inspector.
+	field := func(want string) {
+		t.Helper()
+		if p.edit.cur() != "h4" || p.edit.text() != want || !h.tt.Focused("Cache-Control") {
+			t.Fatalf("the open field is %q with %q (focused %v), want h4 with %q", p.edit.cur(), p.edit.text(), h.tt.Focused("Cache-Control"), want)
+		}
+	}
+	h.mustClick("Edit Cache-Control")
+	h.tt.Type("max-age")
+	h.tt.Key(0, ui.KeyLeft) // the caret is before the last letter
+	field("max-age")
+	scope := a.scopeSig.Peek()
+
+	switchTo := func(lang, at string, typed ...string) {
+		t.Helper()
+		msgs := locales.In(lang)
+		if lang == "" {
+			msgs = locales.In("en")
+		}
+		before := h.tt.Stats()
+		a.setLanguage(lang)
+		h.settle()
+		if made := h.tt.Stats().Made - before.Made; made != 0 {
+			t.Errorf("switching to %s %s made %d nodes, want 0", lang, at, made)
+		}
+		if a.rowsTable != tb {
+			t.Errorf("switching to %s %s made the table again", lang, at)
+		}
+		if a.scopeSig.Peek() != scope {
+			t.Errorf("switching to %s %s moved the scope to %+v", lang, at, a.scopeSig.Peek())
+		}
+		if got := a.selectedKeys(); !slices.Equal(got, []string{chosen}) {
+			t.Errorf("switching to %s %s: the choice is %v", lang, at, got)
+		}
+		if got := a.rowKeyAtWindowY(probeY); got != anchor {
+			t.Errorf("switching to %s %s: row %q under the probe, want %q", lang, at, got, anchor)
+		}
+		h.mustHave(msgs.ToolbarUpload(), msgs.CommonName(), msgs.CommonItems(len(a.rowsSig.Peek())))
+		if _, ok := h.tt.Find(msgs.KveditEdit("Content-Type")); !ok {
+			t.Errorf("switching to %s %s: no control is named %q", lang, at, msgs.KveditEdit("Content-Type"))
+		}
+		for _, s := range typed {
+			h.tt.Type(s)
+		}
+	}
+
+	switchTo("zh-Hans", "in the browser", "1")
+	field("max-ag1e") // typed where the caret was
+	switchTo("", "in the browser", "2")
+	field("max-ag12e")
+	h.tt.Key(0, ui.KeyEscape)
+	h.settle()
+
+	// A dialog open over it, its name typed in.
+	a.openNewFolder()
+	h.settle()
+	h.tt.Type("draft")
+	dlg := func(lang, want string) {
+		t.Helper()
+		msgs := locales.In(lang)
+		if lang == "" {
+			msgs = locales.In("en")
+		}
+		if got := a.folderDlg.st.Peek().name; got != want || !h.tt.Focused(msgs.DialogsFolderName()) {
+			t.Fatalf("the folder name is %q (focused %v), want %q", got, h.tt.Focused(msgs.DialogsFolderName()), want)
+		}
+		h.mustHave(msgs.DialogsNewFolder())
+	}
+	switchTo("zh-Hans", "with a dialog open", "-1")
+	dlg("zh-Hans", "draft-1")
+	switchTo("", "with a dialog open", "-2")
+	dlg("", "draft-1-2")
+	a.closeNewFolder()
+	h.settle()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(saved) == 0 || saved[len(saved)-1] != "" {
+		t.Errorf("the choices kept were %q, want English last", saved)
 	}
 }

@@ -472,12 +472,12 @@ func (a *app) rulesList() {
 	count := st.Select(func(t *rulesTool) int { return len(t.items) })
 	toolPane("rules-pane", 300, func() {
 		paneBar("rules-bar", func() {
-			paneCreate(locales.RulesAddRule(), locales.RulesAddRule()).OnClick(a.rulesAdd)
+			paneCreate(locales.RulesAddRule, locales.RulesAddRule).OnClick(a.rulesAdd)
 			none := func() bool { return pos.Get() < 0 }
-			paneIcon("copy", locales.RulesDuplicateRule(), locales.RulesDuplicateRule(), false).
+			paneIcon("copy", locales.RulesDuplicateRule, locales.RulesDuplicateRule, false).
 				Disabled(none).
 				OnClick(a.rulesDuplicate)
-			paneIcon("trash-2", locales.RulesDeleteRule(), locales.RulesDeleteRule(), false).
+			paneIcon("trash-2", locales.RulesDeleteRule, locales.RulesDeleteRule, false).
 				Disabled(none).
 				OnClick(a.rulesDelete)
 			ui.Spacer()
