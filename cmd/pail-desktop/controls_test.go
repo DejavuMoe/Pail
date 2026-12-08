@@ -104,3 +104,8 @@ func TestSwitchAndCheckboxStatesAreDistinct(t *testing.T) {
 		}
 	}
 }
+
+// themedTestRoot wraps a standalone test view in themedRoot with animations off.
+func themedTestRoot(mode string, body func()) {
+	themedRoot(ui.NewSignal(mode), true, body)
+}

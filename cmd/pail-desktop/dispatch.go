@@ -58,29 +58,6 @@ func (q *uiQueue) take() []func() {
 	return fns
 }
 
-// pop takes the oldest closure alone (tests choose the order of completions).
-func (q *uiQueue) pop() (func(), bool) {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.fns) == 0 {
-		return nil, false
-	}
-	fn := q.fns[0]
-	q.fns[0] = nil
-	q.fns = q.fns[1:]
-	if len(q.fns) == 0 {
-		q.fns = nil
-	}
-	return fn, true
-}
-
-// len is how many closures wait.
-func (q *uiQueue) len() int {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return len(q.fns)
-}
-
 // rearm forgets the wake-up on its way, which the window that was to run it
 // may have dropped as it closed, and reports whether closures wait for a new one.
 func (q *uiQueue) rearm() bool {

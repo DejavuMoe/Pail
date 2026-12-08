@@ -318,11 +318,6 @@ func themedRoot(modeSig *ui.Signal[string], still bool, body func()) {
 	).Children(body)
 }
 
-// themedTestRoot wraps a standalone test view in themedRoot with animations off.
-func themedTestRoot(mode string, body func()) {
-	themedRoot(ui.NewSignal(mode), true, body)
-}
-
 // tkPeek returns the current window's tokens without subscribing.
 func tkPeek() tokens {
 	if sc := themeScopeOf(); sc != nil {

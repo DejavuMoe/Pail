@@ -170,3 +170,9 @@ func TestChangelogURL(t *testing.T) {
 	}
 	h.setLocale("en")
 }
+
+// now is where the update stands.
+func (u *updateUI) now() updState { return u.st().Peek() }
+
+// update edits where the update stands.
+func (u *updateUI) update(fn func(*updState)) { u.st().Update(fn) }

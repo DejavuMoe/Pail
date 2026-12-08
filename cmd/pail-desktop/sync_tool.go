@@ -615,9 +615,6 @@ func (a *app) syncAskRun() {
 	})
 }
 
-// runSync starts the plan pv.
-func (a *app) runSync(pv core.SyncPreview) { a.runSyncFrom(pv, nil, nil) }
-
 // runSyncFrom starts the plan pv, which was accepted from the preview shown in
 // the tool's store st: once the run is queued only that preview is dropped.
 func (a *app) runSyncFrom(pv core.SyncPreview, st *formStore[syncTool], shown *core.SyncPreview) {

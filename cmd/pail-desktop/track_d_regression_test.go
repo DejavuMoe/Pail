@@ -354,3 +354,6 @@ func TestToolReadsStopInTheTrayButAcceptedSyncRunsFinish(t *testing.T) {
 		t.Errorf("%d operations still counted after the work ended", n)
 	}
 }
+
+// runSync starts the plan pv.
+func (a *app) runSync(pv core.SyncPreview) { a.runSyncFrom(pv, nil, nil) }
