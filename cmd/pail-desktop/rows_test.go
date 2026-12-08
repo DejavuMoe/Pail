@@ -93,6 +93,7 @@ func FuzzObjectListing(f *testing.F) {
 
 func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := bareApp([]Entry{
 		{Key: "z", Name: "Zoo", Size: 9},
 		{Key: "k1", Name: "K", Size: 2},
@@ -137,6 +138,7 @@ func TestRebuildRowsPreservesNamesAndStableTies(t *testing.T) {
 
 func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := bareApp()
 	a.post = func(func()) {} // the wake-up timer finds nobody to wake
 	a.rowsDirty = true
@@ -172,6 +174,7 @@ func TestRowsDueThrottlesOnlyWhileLoading(t *testing.T) {
 
 func TestRowsDueSortChangeIsImmediate(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	a := bareApp()
 	a.post = func(func()) {}
 	a.setLoading(true)
@@ -231,6 +234,7 @@ func BenchmarkClearObjectFilter(b *testing.B) {
 // for raw and the rows, sorted and filtered as a listing kept in its order.
 func TestCompleteListingKeepsOneArrayOfEntries(t *testing.T) {
 	t.Parallel()
+	ui.TakeTurn(t)
 	pages := [][]Entry{
 		{{Key: "z", Name: "Zoo", Size: 9}, {Key: "k1", Name: "K", Size: 2, StorageClass: "GLACIER"}, {Key: "a1.txt", Name: "ALPHA", Size: 2}},
 		{{Key: "dir/", Name: "Zulu", Folder: true}, {Key: "k2", Name: "k", Size: 2}, {Key: "a2.TXT", Name: "alpha", Size: 2}, {Key: "cjk.md", Name: "报告", Size: 3}},

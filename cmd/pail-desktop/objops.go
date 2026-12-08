@@ -19,8 +19,6 @@ type objOpsState struct {
 	bc dlgForm[bucketCopyData]
 	sg dlgForm[signedData]
 	ar dlgForm[archiveData]
-
-	flat bool // the table lists every object below the open folder
 }
 
 // objOpsModalOpen reports whether one of these dialogs holds the keyboard.

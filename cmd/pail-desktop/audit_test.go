@@ -347,6 +347,7 @@ func TestQuitDrainsAcceptedSettingsAndLanguage(t *testing.T) {
 // tests of its timers and queues.
 func timerApp(t *testing.T) (*app, *atomic.Int32) {
 	t.Helper()
+	ui.TakeTurn(t)
 	a := bareApp()
 	a.ctx, a.stop = context.WithCancel(context.Background())
 	a.unsub = func() {}
