@@ -371,9 +371,6 @@ type appPanes struct {
 	layMem           layoutState // what the breakpoints remember between resizes
 	bodyH            float32     // height above the status bar and the transfers panel
 	bodyHMemo        *ui.Memo[float32]
-	fxSide           splitFx // divider styles of the three Splits
-	fxInsp           splitFx
-	fxTrans          splitFx
 }
 
 // appDetails is what the inspector keeps of the chosen object beyond its

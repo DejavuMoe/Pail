@@ -881,3 +881,54 @@ func FuzzListDecode(f *testing.F) {
 		h.same(t, versions, listReply{body: doc})
 	})
 }
+
+// A listing response, read by the decoder or streamed or buffered by the SDK,
+// ends in an explicit error past the wire limit instead of filling the memory;
+// one within it, however long the listing, decodes as before.
+func TestListDecodeWireLimit(t *testing.T) {
+	defer func(n, e int) { listWireLimit, listErrorLimit = n, e }(listWireLimit, listErrorLimit)
+	defer func(n int) { listBodyLimit = n }(listBodyLimit)
+	listWireLimit, listErrorLimit, listBodyLimit = 4<<10, 1<<10, 1<<10
+	h := newListHarness(t)
+	small := []byte(v2Doc(strings.Repeat(`<Contents><Key>some/key</Key><Size>1</Size></Contents>`, 50)))
+	huge := []byte(v2Doc(strings.Repeat(`<Contents><Key>some/key</Key><Size>1</Size></Contents>`, 500)))
+	for _, versions := range []bool{false, true} {
+		doc := small
+		if versions {
+			doc = []byte(strings.NewReplacer("ListBucketResult", "ListVersionsResult", "Contents", "Version").Replace(string(small)))
+		}
+		h.reply = listReply{body: doc}
+		if res := h.call(versions, true); res.err != "" {
+			t.Errorf("versions=%t: a response within the limit failed: %s", versions, res.err)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		reply listReply
+	}{
+		{"announced", listReply{body: huge}},
+		{"chunked", listReply{body: huge, chunked: true}},
+		{"error response, announced", listReply{status: 500, body: bytes.Repeat([]byte("x"), 4<<10)}},
+		{"error response, chunked", listReply{status: 500, body: bytes.Repeat([]byte("x"), 4<<10), chunked: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, versions := range []bool{false, true} {
+				h.reply = c.reply
+				res := h.call(versions, true)
+				if !strings.Contains(res.err, "listing response is larger than") {
+					t.Errorf("versions=%t: error %q, want the wire limit's", versions, res.err)
+				}
+			}
+		})
+	}
+}
+
+func TestCappedBody(t *testing.T) {
+	data := bytes.Repeat([]byte("0123456789"), 10)
+	for _, limit := range []int64{99, 100, 101} {
+		got, err := io.ReadAll(&cappedBody{ReadCloser: io.NopCloser(bytes.NewReader(data)), left: limit, limit: limit})
+		if over := limit < int64(len(data)); over != (err != nil) || (err == nil && !bytes.Equal(got, data)) || (err != nil && !bytes.Equal(got, data[:limit])) {
+			t.Errorf("limit %d: %d bytes, err %v", limit, len(got), err)
+		}
+	}
+}

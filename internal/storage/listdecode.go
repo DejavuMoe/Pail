@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/aws/smithy-go/middleware"
 	smithytime "github.com/aws/smithy-go/time"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
@@ -107,6 +109,19 @@ func (m *listDeserializer) ID() string { return m.sdk.ID() }
 func (m *listDeserializer) HandleDeserialize(ctx context.Context, in middleware.DeserializeInput, next middleware.DeserializeHandler) (middleware.DeserializeOutput, middleware.Metadata, error) {
 	out, metadata, err := next.HandleDeserialize(ctx, in)
 	resp, ok := out.RawResponse.(*smithyhttp.Response)
+	if err == nil && ok && resp.Body != nil {
+		// Whatever reads the body, this decoder or the SDK's (a page it streams,
+		// or an error response it buffers), reads at most the limit of it.
+		limit := int64(listWireLimit)
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			limit = int64(listErrorLimit)
+		}
+		if resp.ContentLength > limit {
+			resp.Body.Close()
+			return out, metadata, &smithy.DeserializationError{Err: tooLarge(limit)}
+		}
+		resp.Body = &cappedBody{ReadCloser: resp.Body, left: limit, limit: limit}
+	}
 	if err != nil || !ok || resp.Body == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		// A failed request or an error response: the SDK's, untouched.
 		return m.sdk.HandleDeserialize(ctx, in, answered{out, metadata, err})
@@ -167,6 +182,45 @@ func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
 // of 1,000 keys of the maximum length is under 5 MiB. A larger one is
 // streamed by the SDK. Tests lower it.
 var listBodyLimit = 16 << 20
+
+// listWireLimit is the most a listing response may send, however it is read:
+// more is an error, so that a gateway that never stops cannot fill the memory
+// (the SDK would stream it into the result). A page of 1,000 keys is a few
+// MiB, so no listing, however many pages it takes, comes near it: the limit is
+// per response. listErrorLimit is the same for an error response, which the SDK
+// buffers whole. Tests lower them.
+var (
+	listWireLimit  = 64 << 20
+	listErrorLimit = 1 << 20
+)
+
+func tooLarge(limit int64) error {
+	return fmt.Errorf("storage: listing response is larger than %d bytes", limit)
+}
+
+// cappedBody reads its body up to limit bytes and then fails, rather than end
+// the body early as io.LimitReader would: a cut page must not read as a whole one.
+type cappedBody struct {
+	io.ReadCloser
+	left, limit int64
+	over        bool
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	if b.over {
+		return 0, tooLarge(b.limit)
+	}
+	if int64(len(p)) > b.left+1 {
+		p = p[:b.left+1] // one byte beyond the limit shows there is more
+	}
+	n, err := b.ReadCloser.Read(p)
+	if int64(n) > b.left {
+		n, b.left, b.over = int(b.left), 0, true
+		return n, tooLarge(b.limit)
+	}
+	b.left -= int64(n)
+	return n, err
+}
 
 // listBufKeep is the largest buffer kept for the next response.
 const listBufKeep = 4 << 20

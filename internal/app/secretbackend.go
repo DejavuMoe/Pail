@@ -229,7 +229,7 @@ func (s *Service) vaultOpened() {
 // it is never modified). Unlocking an already unlocked vault re-checks the password.
 func (s *Service) UnlockVault(password string) error {
 	const op = "UnlockVault"
-	lgAddSecret(password)
+	defer lgHoldSecret(password)()
 	if err := s.vlt.unlock(password); err != nil {
 		return classify(op, err)
 	}
@@ -246,8 +246,8 @@ func (s *Service) LockVault() { s.lockVault("user") }
 // old one must be correct). The vault is unlocked afterwards.
 func (s *Service) ChangeVaultPassword(oldPassword, newPassword string) error {
 	const op = "ChangeVaultPassword"
-	lgAddSecret(oldPassword)
-	lgAddSecret(newPassword)
+	defer lgHoldSecret(oldPassword)()
+	defer lgHoldSecret(newPassword)()
 	if err := s.vlt.changePassword(oldPassword, newPassword); err != nil {
 		return classify(op, err)
 	}
@@ -315,7 +315,7 @@ func (s *Service) SetSecretBackend(ctx context.Context, backend, password string
 	if from == backend {
 		return nil
 	}
-	lgAddSecret(password)
+	defer lgHoldSecret(password)()
 	keys := s.secretKeys()
 
 	// Source.

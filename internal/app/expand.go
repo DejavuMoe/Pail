@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"net/url"
 	"sort"
 	"strings"
@@ -234,6 +235,37 @@ func bkDecoder(enc types.EncodingType) func(string) string {
 	}
 }
 
+// errPagingLoop is the error of a listing whose service hands out a page
+// position it handed out before: following it would never end.
+const errPagingLoop = "the service repeated a page position (continuation token or marker) of the listing, which would never end"
+
+// bkPaging remembers the page positions a listing has been given. Only a hash
+// of each is kept: a token holds a key, and a listing of a hundred million
+// objects has a hundred thousand of them.
+type bkPaging struct {
+	seed maphash.Seed
+	seen map[uint64]struct{}
+}
+
+// repeats reports whether the position (token, or key marker and version
+// marker) was given before, and notes it.
+func (p *bkPaging) repeats(a, b string) bool {
+	if p.seen == nil {
+		p.seed, p.seen = maphash.MakeSeed(), map[uint64]struct{}{}
+	}
+	var h maphash.Hash
+	h.SetSeed(p.seed)
+	h.WriteString(a)
+	h.WriteByte(0)
+	h.WriteString(b)
+	sum := h.Sum64()
+	if _, dup := p.seen[sum]; dup {
+		return true
+	}
+	p.seen[sum] = struct{}{}
+	return false
+}
+
 // bkListObjects lists the current objects below scan.Prefix (flat, so folder
 // placeholders and everything nested are included).
 func bkListObjects(c *storage.Client, bucket string) bkLister {
@@ -248,6 +280,7 @@ func bkListObjects(c *storage.Client, bucket string) bkLister {
 			in.StartAfter = aws.String(scan.After)
 		}
 		after := scan.After
+		var seen bkPaging
 		for {
 			out, err := c.S3().ListObjectsV2(ctx, in)
 			if err != nil {
@@ -278,6 +311,9 @@ func bkListObjects(c *storage.Client, bucket string) bkLister {
 			if tok == "" {
 				return opErr("List", ErrOther, "the service reported a truncated listing without a continuation token")
 			}
+			if seen.repeats(tok, "") {
+				return opErr("List", ErrOther, errPagingLoop)
+			}
 			in.ContinuationToken = aws.String(tok)
 			in.StartAfter = nil
 		}
@@ -294,6 +330,7 @@ func bkListVersions(c *storage.Client, bucket string) bkLister {
 		if scan.Prefix != "" {
 			in.Prefix = aws.String(scan.Prefix)
 		}
+		var seen bkPaging
 		for {
 			out, err := c.S3().ListObjectVersions(ctx, in)
 			if err != nil {
@@ -317,6 +354,9 @@ func bkListVersions(c *storage.Client, bucket string) bkLister {
 			}
 			if aws.ToString(out.NextKeyMarker) == "" {
 				return opErr("ListVersions", ErrOther, "the service reported a truncated listing without a key marker")
+			}
+			if seen.repeats(aws.ToString(out.NextKeyMarker), aws.ToString(out.NextVersionIdMarker)) {
+				return opErr("ListVersions", ErrOther, errPagingLoop)
 			}
 			// The response was URL-encoded; request markers must be raw.
 			in.KeyMarker, in.VersionIdMarker = aws.String(dec(aws.ToString(out.NextKeyMarker))), out.NextVersionIdMarker
@@ -352,6 +392,7 @@ func bkListDeleted(c *storage.Client, bucket string) bkLister {
 			return g
 		}
 		after := scan.After
+		var seen bkPaging
 		for {
 			out, err := c.S3().ListObjectVersions(ctx, in)
 			if err != nil {
@@ -403,6 +444,9 @@ func bkListDeleted(c *storage.Client, bucket string) bkLister {
 			}
 			if nextKey == "" {
 				return opErr("ListVersions", ErrOther, "the service reported a truncated listing without a key marker")
+			}
+			if seen.repeats(aws.ToString(out.NextKeyMarker), aws.ToString(out.NextVersionIdMarker)) {
+				return opErr("ListVersions", ErrOther, errPagingLoop)
 			}
 			in.KeyMarker = aws.String(nextKey)
 			in.VersionIdMarker = nil

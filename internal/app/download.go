@@ -569,10 +569,13 @@ func (s *Service) runDownload(ctx context.Context, r *run, j downloadJob) (err e
 			r.SetPhase(PhaseFinishing) // every byte received
 		}
 	}
-	n, err := c.Download(ctx, in, f, storage.TransferOptions{PartSize: s.partSize(), Size: j.Size, Progress: progress})
+	n, err := c.Download(ctx, in, f, storage.TransferOptions{PartSize: s.partSize(), Size: j.Size, SizeKnown: j.Size >= 0, Progress: progress})
 	if err != nil {
 		if cerr := ctx.Err(); cerr != nil {
 			return cerr
+		}
+		if errors.Is(err, storage.ErrSizeExceeded) {
+			return opErr(op, ErrConflict, "%q has more bytes than the %d listed; nothing was saved", j.Key, j.Size)
 		}
 		cerr := classify(op, err)
 		if IsKind(cerr, ErrConflict) {

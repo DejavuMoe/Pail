@@ -110,3 +110,62 @@ func TestSaveAccountRejectsInvalidCDN(t *testing.T) {
 		t.Fatal("invalid account was saved")
 	}
 }
+
+// A bucket name from the service must not steer a link to another host: in the
+// host of a template it has to be a plain name, in a path it is escaped as one,
+// and a name that is valid still gives its link.
+func TestCDNURLBucketCannotMoveTheLink(t *testing.T) {
+	s := newTestService(t, nil)
+	save := func(cdn string) string {
+		a := staticAccount("n", "https://s3-api.example.com")
+		a.CDNURL = cdn
+		got, err := s.SaveAccount(a, &Secrets{SecretAccessKey: "x"})
+		if err != nil {
+			t.Fatalf("%q: %v", cdn, err)
+		}
+		return got.ID
+	}
+	sub := save("https://{bucket}.cdn.example.com/{key}")
+	whole := save("https://{bucket}/{key}")
+	path := save("https://cdn.example.com/{bucket}/{key}")
+	plain := save("https://cdn.example.com")
+	for _, c := range []struct {
+		name, acct, bucket, want string
+	}{
+		{"subdomain", sub, "assets", "https://assets.cdn.example.com/k"},
+		{"dotted name", sub, "my.assets-1", "https://my.assets-1.cdn.example.com/k"},
+		{"bucket is the host", whole, "assets.example.com", "https://assets.example.com/k"},
+		{"slash", sub, "evil.com/", ""},
+		{"slash inside", sub, "a/b", ""},
+		{"at sign", sub, "x@evil.com", ""},
+		{"colon", sub, "evil.com:8080", ""},
+		{"question mark", sub, "a?b", ""},
+		{"hash", sub, "a#b", ""},
+		{"space", sub, "a b", ""},
+		{"backslash", sub, `a\b`, ""},
+		{"leading dot", sub, ".a", ""},
+		{"empty label", sub, "a..b", ""},
+		{"slash as the whole host", whole, "evil.com/x", ""},
+		{"path: slash escaped", path, "a/b", "https://cdn.example.com/a%2Fb/k"},
+		{"path: question mark and hash", path, "a?b#c", "https://cdn.example.com/a%3Fb%23c/k"},
+		{"path: plain", path, "assets", "https://cdn.example.com/assets/k"},
+		{"base url: slash escaped", plain, "../x", "https://cdn.example.com/..%2Fx/k"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := s.CDNURL(Location{AccountID: c.acct, Bucket: c.bucket}, "k"); got != c.want {
+				t.Fatalf("got %q want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSaveAccountRejectsKeyInCDNHost(t *testing.T) {
+	s := newTestService(t, nil)
+	for _, cdn := range []string{"https://{key}.example.com/", "https://cdn.{key}/x", "https://{bucket}.{key}.example.com"} {
+		a := staticAccount("n", "https://s3.example.com")
+		a.CDNURL = cdn
+		if _, err := s.SaveAccount(a, &Secrets{SecretAccessKey: "x"}); err == nil {
+			t.Errorf("CDN URL %q accepted", cdn)
+		}
+	}
+}
