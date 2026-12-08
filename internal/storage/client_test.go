@@ -202,7 +202,7 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestHTTPClientTimeouts(t *testing.T) {
-	hc := NewHTTPClient(false, "")
+	hc := newHTTPClient(false, "", false)
 	tr := hc.Transport.(throttledTransport).base.(*http.Transport)
 	if hc.Timeout != 0 {
 		t.Fatal("overall request timeout would cut off large transfers")
@@ -210,7 +210,7 @@ func TestHTTPClientTimeouts(t *testing.T) {
 	if tr.TLSHandshakeTimeout != 10*time.Second || tr.ResponseHeaderTimeout != 60*time.Second || tr.DisableKeepAlives || tr.TLSClientConfig.InsecureSkipVerify {
 		t.Fatalf("unexpected transport: %+v", tr)
 	}
-	if !NewHTTPClient(true, "").Transport.(throttledTransport).base.(*http.Transport).TLSClientConfig.InsecureSkipVerify {
+	if !newHTTPClient(true, "", false).Transport.(throttledTransport).base.(*http.Transport).TLSClientConfig.InsecureSkipVerify {
 		t.Fatal("InsecureSkipVerify not applied")
 	}
 }
