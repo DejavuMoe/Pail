@@ -59,9 +59,9 @@ Every download holds one program with two entry points, `pail-desktop` and `pail
 Compare the SHA-256 hash of your download with its line in `SHA256SUMS` from the same release:
 
 ```sh
-sha256sum Pail-v0.9.1-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.9.1-darwin-arm64.dmg         # macOS
-Get-FileHash Pail-v0.9.1-windows-amd64-setup.exe   # Windows PowerShell
+sha256sum Pail-v0.9.2-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.9.2-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.9.2-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
 ### Windows
