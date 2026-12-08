@@ -13,15 +13,63 @@ import (
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
+// conflictAction is how a write to an S3 destination key proceeds.
+type conflictAction uint8
+
+const (
+	conflictWrite      conflictAction = iota // write unconditionally
+	conflictSkip                             // do not write; report the item as "skipped"
+	conflictCreateOnly                       // send If-None-Match: * — the key must not exist at commit
+	conflictIfMatch                          // send If-Match: <etag> — overwrite exactly what was inspected
+)
+
 // conflictDecision is how a write to an S3 destination key proceeds under a
 // ConflictPolicy, decided from a HEAD of the destination (see caps.go for why
-// the HEAD comes first).
+// the HEAD comes first). The zero value with a Key writes unconditionally.
+// The action decides what arg means, so a skip that also sends If-Match, or a
+// create-only write with an ETag, cannot be made: build decisions with
+// skipKey, createOnlyKey and ifMatchKey.
 type conflictDecision struct {
-	Key        string // final destination key (differs from the request for rename)
-	Skip       bool   // do not write; report the item as "skipped" with Reason
-	Reason     string
-	CreateOnly bool   // send If-None-Match: * — the key must not exist at commit
-	IfMatch    string // send If-Match: <etag> — overwrite exactly what was inspected
+	Key string // final destination key (differs from the request for rename)
+	act conflictAction
+	arg string // conflictSkip: the reason; conflictIfMatch: the ETag
+}
+
+// skipKey is a decision not to write key, for reason.
+func skipKey(key, reason string) conflictDecision {
+	return conflictDecision{Key: key, act: conflictSkip, arg: reason}
+}
+
+// createOnlyKey is a decision to write key only while it does not exist.
+func createOnlyKey(key string) conflictDecision {
+	return conflictDecision{Key: key, act: conflictCreateOnly}
+}
+
+// ifMatchKey is a decision to overwrite key only while its ETag is etag.
+func ifMatchKey(key, etag string) conflictDecision {
+	return conflictDecision{Key: key, act: conflictIfMatch, arg: etag}
+}
+
+// skip reports whether the item is not written.
+func (d conflictDecision) skip() bool { return d.act == conflictSkip }
+
+// reason is why the item is skipped; "" when it is written.
+func (d conflictDecision) reason() string {
+	if d.act == conflictSkip {
+		return d.arg
+	}
+	return ""
+}
+
+// createOnly reports whether the write sends If-None-Match: *.
+func (d conflictDecision) createOnly() bool { return d.act == conflictCreateOnly }
+
+// ifMatch is the ETag the write sends as If-Match; "" for none.
+func (d conflictDecision) ifMatch() string {
+	if d.act == conflictIfMatch {
+		return d.arg
+	}
+	return ""
 }
 
 // maxRenameAttempts bounds the "name (n).ext" search of the rename policy.
@@ -54,21 +102,21 @@ func resolveRemoteConflict(ctx context.Context, c *storage.Client, bucket, key s
 func decideConflict(ctx context.Context, c *storage.Client, bucket, key string, policy ConflictPolicy, srcSize int64, srcModified time.Time, dst remoteTarget) (conflictDecision, error) {
 	const op = "ResolveConflict"
 	if !dst.exists {
-		return conflictDecision{Key: key, CreateOnly: true}, nil
+		return createOnlyKey(key), nil
 	}
 	switch policy {
 	case ConflictSkip:
-		return conflictDecision{Key: key, Skip: true, Reason: "destination exists"}, nil
+		return skipKey(key, "destination exists"), nil
 	case ConflictNewer:
 		if srcModified.After(dst.modified) {
-			return conflictDecision{Key: key, IfMatch: dst.etag}, nil
+			return ifMatchKey(key, dst.etag), nil
 		}
-		return conflictDecision{Key: key, Skip: true, Reason: "destination is not older"}, nil
+		return skipKey(key, "destination is not older"), nil
 	case ConflictDifferentSize:
 		if srcSize != dst.size {
-			return conflictDecision{Key: key, IfMatch: dst.etag}, nil
+			return ifMatchKey(key, dst.etag), nil
 		}
-		return conflictDecision{Key: key, Skip: true, Reason: "same size"}, nil
+		return skipKey(key, "same size"), nil
 	case ConflictRename:
 		for n := 1; n <= maxRenameAttempts; n++ {
 			cand := numberedKey(key, n)
@@ -77,7 +125,7 @@ func decideConflict(ctx context.Context, c *storage.Client, bucket, key string, 
 				return conflictDecision{}, err
 			}
 			if !t.exists {
-				return conflictDecision{Key: cand, CreateOnly: true}, nil
+				return createOnlyKey(cand), nil
 			}
 		}
 		return conflictDecision{}, opErr(op, ErrConflict, "no free name for %q after %d attempts", key, maxRenameAttempts)
@@ -162,8 +210,8 @@ func numberedKey(key string, n int) string {
 // that (caps.go) and runs write once more without them — the HEAD in
 // resolveRemoteConflict remains the only guard in that case.
 func (s *Service) writeConditional(accountID string, d conflictDecision, write func(ifNoneMatch, ifMatch string) error) error {
-	ifNoneMatch, ifMatch := "", d.IfMatch
-	if d.CreateOnly {
+	ifNoneMatch, ifMatch := "", d.ifMatch()
+	if d.createOnly() {
 		ifNoneMatch = "*"
 	}
 	if (ifNoneMatch == "" && ifMatch == "") || s.condWritesUnsupported(accountID) {

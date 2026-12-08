@@ -222,7 +222,7 @@ func (s *Service) bkRestoreOne(ctx context.Context, r *run, c *storage.Client, l
 	if err != nil {
 		return bkFail(ctx, res, err)
 	}
-	if dec.Skip {
+	if dec.skip() {
 		progress(o.Size)
 		res.Status, res.Err = ItemSkipped, "not deleted: a newer object exists"
 		return res

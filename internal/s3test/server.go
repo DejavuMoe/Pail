@@ -61,6 +61,7 @@ type Fault struct {
 	Delay          time.Duration // sleep before handling (respects the request context)
 	DropConnection bool          // hijack and close without a response
 	DropDeleteAcks []string      // DeleteObjects: omit <Deleted> entries for these keys
+	AfterHandle    func()        // runs once the response is made and before it is sent; it may block (a stale answer)
 }
 
 type tag struct{ Key, Value string }
@@ -678,6 +679,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	rs := c.dispatch(bname)
 	s.mu.Unlock()
+	if c.fault != nil && c.fault.AfterHandle != nil {
+		c.fault.AfterHandle()
+	}
 	s.writeResp(w, r, id, rs)
 }
 

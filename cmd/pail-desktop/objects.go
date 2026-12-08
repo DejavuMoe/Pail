@@ -679,17 +679,13 @@ func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[s
 		}
 	})
 	hit.OnPointer(func(ev ui.PointerEvent) {
-		a.dragSelCheckPointer(e.Key, ev)
+		over := ev.Kind == ui.PointerRelease && hit.Bounds().Contains(ev.Window)
+		a.dragSelCheckPointer(e.Key, ev, over)
 	})
-	// Assistive-technology click (mouse clicks are handled on PointerRelease in
-	// dragSelCheckPointer, which sets skipClick so OnClick does not double-fire).
-	hit.OnClick(func() {
-		if a.drag.skipClick {
-			a.drag.skipClick = false
-			return
-		}
-		a.toggleCheckRow(e.Key, ui.Current().Modifiers())
-	})
+	// Assistive-technology and keyboard click (mouse clicks are handled on
+	// PointerRelease in dragSelCheckPointer, which arms skipClick for the
+	// click MyGo fires right after it so OnClick does not double-fire).
+	hit.OnClick(func() { a.checkBoxClicked(e.Key, ui.Current().Modifiers()) })
 	hit.Children(func() {
 		ui.Themed(realTheme).Style(style.Background(style.Transparent)).Children(func() {
 			box := checkBox(func() checkState {

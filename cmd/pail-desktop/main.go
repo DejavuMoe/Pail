@@ -238,8 +238,8 @@ func main() {
 		// With the tray icon, closing the window destroys it and Pail keeps
 		// running: its transfers finish. A quit (the tray's Quit Pail, the
 		// app's Quit, ⌘Q, logging out) closes it for real (window.go).
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.quitting = true })
-		mygo.App.OnQuitCanceled(func() { w.quitting = false })
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.beforeQuit() })
+		mygo.App.OnQuitCanceled(w.quitCanceled)
 		// Once the quit is accepted no update may begin to replace files, and
 		// the one that has finishes before the process can end: OnQuit is the
 		// last hook of every exit, a session ending and mygo's forced stop

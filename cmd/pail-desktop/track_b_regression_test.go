@@ -166,14 +166,14 @@ func TestEstimateIdsNeverRepeat(t *testing.T) {
 	h.settle()
 	want := h.estimate(sel)
 	last := func(g []estState) estState { return g[len(g)-1] }
-	if e := last(got1); e.state != delReady || e.est != want {
+	if e := last(got1); e.state != countReady || e.est != want {
 		t.Fatalf("the reopened count says %+v, want %+v", e, want)
 	}
-	if e := last(got2); e.state != delReady || e.est != want {
+	if e := last(got2); e.state != countReady || e.est != want {
 		t.Fatalf("the other count says %+v, want %+v", e, want)
 	}
 	for _, e := range got1 {
-		if e.state == delReady && e.est != want {
+		if e.state == countReady && e.est != want {
 			t.Fatalf("an answer that is not the reopened count's was taken: %+v", e)
 		}
 	}
@@ -194,7 +194,7 @@ func TestRewriteReopenedShowsItsOwnCount(t *testing.T) {
 	h.a.openRewriteSelection(false)
 	h.settle()
 	want := h.estimate(core.Selection{Location: h.loc(bkt), Keys: []string{"assets/"}})
-	if e := d.data().est; e.state != delReady || e.est != want {
+	if e := d.data().est; e.state != countReady || e.est != want {
 		t.Fatalf("the count shown is %+v, want %+v", e, want)
 	}
 }

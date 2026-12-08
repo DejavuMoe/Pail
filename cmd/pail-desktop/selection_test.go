@@ -898,3 +898,40 @@ func TestObjectTableHeaderAlignment(t *testing.T) {
 		t.Fatalf("bodyTop() = %.1f, want %d", bt, tableBodyTop)
 	}
 }
+
+// The click a box's release arms to skip does not outlive that release: a
+// drag that ends over another box, or a press the system cancels, leaves
+// nothing armed, so the next click of a box by the keyboard or assistive
+// technology toggles it; a click in place toggles once and spends what it armed.
+func TestCheckBoxSkipClickDoesNotOutliveItsRelease(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.mustClick("README.txt")
+	x, y0 := h.rowMid("assets")
+	_, y1 := h.rowMid("logs")
+	h.dragTo(x, y0, x, y1) // let go over another box: MyGo clicks none
+	h.expectChosen("README.txt", "assets/", "backups/", "logs/")
+	if h.a.drag.skipClick != "" {
+		t.Fatalf("a drag left the click of %q armed", h.a.drag.skipClick)
+	}
+
+	_, y2 := h.rowMid("tmp")
+	h.tt.MoveTo(ui.Point{X: x, Y: y2})
+	h.tt.Press(ui.Point{X: x, Y: y2}, 0)
+	h.tt.CancelPress()
+	h.settle()
+	if h.a.drag.on || h.a.drag.skipClick != "" {
+		t.Fatalf("a canceled press: drag on %v, armed %q", h.a.drag.on, h.a.drag.skipClick)
+	}
+	h.expectChosen("README.txt", "assets/", "backups/", "logs/")
+
+	h.a.checkBoxClicked("assets/", 0) // what assistive technology clicks
+	h.settle()
+	h.expectChosen("README.txt", "backups/", "logs/")
+
+	h.mustClick("Select tmp")
+	h.expectChosen("README.txt", "backups/", "logs/", "tmp/")
+	if h.a.drag.skipClick != "" {
+		t.Fatalf("a click in place left %q armed", h.a.drag.skipClick)
+	}
+}

@@ -242,7 +242,7 @@ func TestGroupResultSurvivesEvictionAndActiveClear(t *testing.T) {
 	<-started
 	failed := s.submit(taskSpec{Kind: KindUpload, Group: group, Work: func(context.Context, *run) error { return errors.New("failed") }})
 	wait(t, s, failed)
-	for _, status := range []string{ItemSucceeded, ItemSkipped, ItemSucceeded} {
+	for _, status := range []ItemStatus{ItemSucceeded, ItemSkipped, ItemSucceeded} {
 		id := s.submit(taskSpec{Kind: KindUpload, Group: group, Work: func(_ context.Context, r *run) error {
 			r.Item(ItemResult{Status: status})
 			return nil

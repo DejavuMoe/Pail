@@ -236,13 +236,57 @@ func TestStorageClassFreeTextForCompatibleProviders(t *testing.T) {
 
 func TestScopeCountSaysAtLeastWhenTruncated(t *testing.T) {
 	t.Parallel()
-	e := estState{state: delReady, est: core.Estimate{Objects: 100000, Bytes: 1 << 30, Truncated: true}}
+	e := estState{state: countReady, est: core.Estimate{Objects: 100000, Bytes: 1 << 30, Truncated: true}}
 	if got := e.summary(); got != "at least 100,000 objects · 1.0 GB" {
 		t.Errorf("summary = %q", got)
 	}
-	e = estState{state: delCounting}
+	e = estState{state: countPending}
 	if e.summary() != "Counting…" {
 		t.Errorf("summary = %q", e.summary())
+	}
+}
+
+// The count of a destructive dialog and its sending are one phase: a dialog
+// cannot send while it counts or twice, a busy one shows the count it had,
+// and a count landing while it sends keeps it busy.
+func TestCountPhaseTransitions(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		p                 countPhase
+		counting, busy    bool
+		counted, sent     countPhase
+		canSend           bool
+		landOK, landError countPhase
+	}{
+		{countPending, true, false, countPending, countPending, false, countReady, countFailed},
+		{countReady, false, false, countReady, countReadyBusy, true, countReady, countFailed},
+		{countFailed, false, false, countFailed, countFailedBusy, true, countReady, countFailed},
+		{countReadyBusy, false, true, countReady, countReadyBusy, false, countReadyBusy, countFailedBusy},
+		{countFailedBusy, false, true, countFailed, countFailedBusy, false, countReadyBusy, countFailedBusy},
+	} {
+		if c.p.counting() != c.counting || c.p.busy() != c.busy || c.p.counted() != c.counted {
+			t.Errorf("%d: counting %v busy %v counted %d", c.p, c.p.counting(), c.p.busy(), c.p.counted())
+		}
+		if c.p.counting() && c.p.busy() {
+			t.Errorf("%d: counting and busy at once", c.p)
+		}
+		if next, ok := c.p.send(); next != c.sent || ok != c.canSend {
+			t.Errorf("%d: send = %d, %v; want %d, %v", c.p, next, ok, c.sent, c.canSend)
+		}
+		if got := landCount(c.p, true); got != c.landOK {
+			t.Errorf("%d: a count landing = %d, want %d", c.p, got, c.landOK)
+		}
+		if got := landCount(c.p, false); got != c.landError {
+			t.Errorf("%d: a failed count landing = %d, want %d", c.p, got, c.landError)
+		}
+	}
+	// While it sends, the empty dialog says what it counted.
+	est := core.Estimate{Objects: 3, Bytes: 10}
+	if got, want := (emptyBucketState{state: countReadyBusy, est: est}).summary(), (emptyBucketState{state: countReady, est: est}).summary(); got != want {
+		t.Errorf("busy summary %q, want %q", got, want)
+	}
+	if got, want := (emptyBucketState{state: countFailedBusy}).summary(), (emptyBucketState{state: countFailed}).summary(); got != want {
+		t.Errorf("busy after a failed count: %q, want %q", got, want)
 	}
 }
 
@@ -600,7 +644,7 @@ func TestSignedURLVersionIDIsPrefilledFromTheVersionsTab(t *testing.T) {
 	h.openVersioned()
 	h.mustClick("notes.txt")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().phase == loadReady })
 	vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
 	if len(vs) != 3 {
 		t.Fatalf("seed has %d versions", len(vs))

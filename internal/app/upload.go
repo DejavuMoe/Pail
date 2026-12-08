@@ -393,7 +393,7 @@ func (s *Service) runUpload(ctx context.Context, r *run, j uploadJob) error {
 		if err != nil && s.canWriteBlind(j.Dest.AccountID, j.Policy, err) {
 			// Write-only credentials: no GetObject, so no HEAD. Write create-only instead.
 			blind, blindErr = 1, err
-			return conflictDecision{Key: finalKey, CreateOnly: true}, nil
+			return createOnlyKey(finalKey), nil
 		}
 		return d, classify(op, err)
 	}
@@ -453,8 +453,8 @@ func (s *Service) runUpload(ctx context.Context, r *run, j uploadJob) error {
 		return aws.ToString(res.VersionID), nil
 	}
 	for attempt := 0; ; attempt++ {
-		if dec.Skip {
-			r.Item(ItemResult{Key: dec.Key, Status: ItemSkipped, Err: dec.Reason})
+		if dec.skip() {
+			r.Item(ItemResult{Key: dec.Key, Status: ItemSkipped, Err: dec.reason()})
 			return nil
 		}
 		if err := compress(); err != nil {
@@ -477,7 +477,7 @@ func (s *Service) runUpload(ctx context.Context, r *run, j uploadJob) error {
 			return nil
 		}
 		cerr := classify(op, err)
-		if dec.CreateOnly && (IsKind(cerr, ErrConflict) || storage.ErrorCode(err) == "NoSuchUpload") && replayed(dec.Key) {
+		if dec.createOnly() && (IsKind(cerr, ErrConflict) || storage.ErrorCode(err) == "NoSuchUpload") && replayed(dec.Key) {
 			r.SetBytes(bodySize)
 			r.Item(ItemResult{Key: dec.Key, Status: ItemSucceeded, Err: "committed; response was retried"})
 			return nil
@@ -493,7 +493,7 @@ func (s *Service) runUpload(ctx context.Context, r *run, j uploadJob) error {
 			if blind >= maxBlindAttempts {
 				return opErr(op, ErrConflict, "no free name for %q after %d attempts (the destination cannot be inspected: %v)", finalKey, blind, blindErr)
 			}
-			dec = conflictDecision{Key: numberedKey(finalKey, blind), CreateOnly: true}
+			dec = createOnlyKey(numberedKey(finalKey, blind))
 			blind++
 			continue
 		case j.Policy == ConflictRename && attempt < 2:
@@ -582,14 +582,14 @@ func resolveRenameIdentity(ctx context.Context, c *storage.Client, bucket, key s
 			return conflictDecision{}, err
 		}
 		if !h.exists {
-			return conflictDecision{Key: cand, CreateOnly: true}, nil
+			return createOnlyKey(cand), nil
 		}
 		same, err := identical(cand, h)
 		if err != nil {
 			return conflictDecision{}, err
 		}
 		if same {
-			return conflictDecision{Key: cand, Skip: true, Reason: "identical file exists"}, nil
+			return skipKey(cand, "identical file exists"), nil
 		}
 	}
 	return conflictDecision{}, opErr("ResolveConflict", ErrConflict, "no free name for %q after %d attempts", key, maxRenameAttempts)
@@ -690,11 +690,11 @@ func (s *Service) uploadFolderObject(ctx context.Context, r *run, c *storage.Cli
 				return err
 			}
 			denied = err
-			d = conflictDecision{Key: j.Key, CreateOnly: true}
+			d = createOnlyKey(j.Key)
 		}
 		dec = d
 	}
-	if dec.Skip {
+	if dec.skip() {
 		r.Item(ItemResult{Key: j.Key, Status: ItemSkipped, Err: "folder already exists"})
 		return nil
 	}

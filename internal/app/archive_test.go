@@ -24,11 +24,11 @@ func TestRestoreArchived(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(t, e.s, id)
-	got := map[string]string{}
+	got := map[string]ItemStatus{}
 	for _, it := range e.s.TaskItems(id) {
 		got[it.Key] = it.Status
 	}
-	want := map[string]string{"cold/a.bin": ItemSucceeded, "cold/deep.bin": ItemFailed, "cold/hot.txt": ItemSkipped, "cold/busy.bin": ItemSkipped}
+	want := map[string]ItemStatus{"cold/a.bin": ItemSucceeded, "cold/deep.bin": ItemFailed, "cold/hot.txt": ItemSkipped, "cold/busy.bin": ItemSkipped}
 	for k, st := range want {
 		if got[k] != st {
 			t.Errorf("%s: %q, want %q (all %v)", k, got[k], st, got)

@@ -81,7 +81,7 @@ func TestStaleBucketSubmitsAfterAccountSwitchAreDropped(t *testing.T) {
 		h.a.selectAccount(first)
 		h.settle()
 		h.a.openEmptyBucket("acme-media-archive")
-		h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+		h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 		h.a.selectAccount(second)
 		h.settle()
 		h.a.emptyBucket()
@@ -283,13 +283,13 @@ func TestLateAnswersLeaveAReopenedDialogAlone(t *testing.T) {
 	t.Run("empty bucket", func(t *testing.T) {
 		h := newRawHarness(t, "light", true)
 		h.a.openEmptyBucket("acme-media-archive")
-		h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+		h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 		h.a.emptyBucket()
 		old := nextCompletion(t, h.a)
 		h.a.mg.eb.setOpen(false)
 		h.a.openEmptyBucket("acme-backups")
 		old()
-		if f := h.a.mg.eb.st().Peek(); !h.a.mg.eb.isOpen() || f.target.bucket != "acme-backups" || f.busy || f.err != "" {
+		if f := h.a.mg.eb.st().Peek(); !h.a.mg.eb.isOpen() || f.target.bucket != "acme-backups" || f.state.busy() || f.err != "" {
 			t.Errorf("the old empty changed the new form: open=%v %+v", h.a.mg.eb.isOpen(), f)
 		}
 	})

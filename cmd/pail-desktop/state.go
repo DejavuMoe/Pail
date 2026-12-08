@@ -545,7 +545,7 @@ func newAppNav() appNav {
 		bucketsErrSig:   sigOf(""),
 		bucketFilterSig: sigOf(""),
 		navSelSig:       sigOf(""),
-		filterSig:       sigOf(pathFilter{}),
+		filterSig:       sigOf(filterFolded),
 		toolSig:         sigOf(""),
 		cmdLinks:        sigOf(0),
 		scopeSig:        sigOf(Scope{}),
