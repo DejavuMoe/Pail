@@ -346,15 +346,14 @@ type appOpsLog struct {
 // appSelection is the choice of rows in the table and the pointer over it
 // (selection.go, marquee.go).
 type appSelection struct {
-	selSet    *ui.Set[string]
-	sel       selMemos // the choice and the rows, as their readers ask (selection.go)
-	cursor    int      // row last chosen, -1 for none
-	hoverKey  string
-	rowRects  map[string]ui.Rect
-	rowTops   map[string]float32 // top of each row built, in the window, by key (marquee.go)
-	tblRect   ui.Rect            // the object table, in the window, as last laid out
-	drag      dragSel            // a drag selecting rows (marquee.go)
-	extendKey string             // a Shift-click on a row's box: the choice extends to it once the table is built
+	selSet   *ui.Set[string]
+	sel      selMemos // the choice and the rows, as their readers ask (selection.go)
+	cursor   int      // row last chosen, -1 for none
+	hoverKey string
+	rowRects map[string]ui.Rect
+	rowTops  map[string]float32 // top of each row built, in the window, by key (marquee.go)
+	tblRect  ui.Rect            // the object table, in the window, as last laid out
+	drag     dragSel            // a drag selecting rows (marquee.go)
 }
 
 // appPanes is the shape of the window: the sidebar, the inspector and the

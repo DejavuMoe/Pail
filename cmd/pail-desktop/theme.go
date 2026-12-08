@@ -122,21 +122,13 @@ var darkTokens = tokens{
 // inside static styles and state pseudo-classes (s.Hover, s.Pressed, s.Focused,
 // s.Checked, s.Disabled).
 var (
-	ldSidebar       = s.LightDark(lightTokens.Sidebar, darkTokens.Sidebar)
-	ldCard          = s.LightDark(lightTokens.Card, darkTokens.Card)
-	ldActiveFill    = s.LightDark(lightTokens.ActiveFill, darkTokens.ActiveFill)
-	ldTrack         = s.LightDark(lightTokens.Track, darkTokens.Track)
-	ldRaised        = s.LightDark(lightTokens.Raised, darkTokens.Raised)
-	ldControlOff    = s.LightDark(lightTokens.ControlOff, darkTokens.ControlOff)
-	ldTextSubtle    = s.LightDark(lightTokens.TextSubtle, darkTokens.TextSubtle)
-	ldFolderIcon    = s.LightDark(lightTokens.FolderIcon, darkTokens.FolderIcon)
-	ldDangerText    = s.LightDark(lightTokens.DangerText, darkTokens.DangerText)
-	ldScrim         = s.LightDark(lightTokens.Scrim, darkTokens.Scrim)
-	ldScrimSoft     = s.LightDark(lightTokens.ScrimSoft, darkTokens.ScrimSoft)
-	ldShadowPopover = s.LightDark(lightTokens.ShadowPopover, darkTokens.ShadowPopover)
-	ldShadowDialog  = s.LightDark(lightTokens.ShadowDialog, darkTokens.ShadowDialog)
-	ldKnob          = s.LightDark(lightTokens.Knob, darkTokens.Knob)
-	ldKnobShadow    = s.LightDark(lightTokens.KnobShadow, darkTokens.KnobShadow)
+	ldActiveFill = s.LightDark(lightTokens.ActiveFill, darkTokens.ActiveFill)
+	ldTextSubtle = s.LightDark(lightTokens.TextSubtle, darkTokens.TextSubtle)
+	ldDangerText = s.LightDark(lightTokens.DangerText, darkTokens.DangerText)
+	ldScrim      = s.LightDark(lightTokens.Scrim, darkTokens.Scrim)
+	ldScrimSoft  = s.LightDark(lightTokens.ScrimSoft, darkTokens.ScrimSoft)
+	ldKnob       = s.LightDark(lightTokens.Knob, darkTokens.Knob)
+	ldKnobShadow = s.LightDark(lightTokens.KnobShadow, darkTokens.KnobShadow)
 )
 
 // tokensFor returns the palette of a theme.
