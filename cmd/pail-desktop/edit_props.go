@@ -37,7 +37,6 @@ type propsData struct {
 	loc      Scope    // where the objects are
 	keys     []string // the objects the form was built for, which Save writes to
 	ready    bool
-	loading  bool
 	multi    bool // several objects, or folders, are behind the form
 	count    int
 	readOnly string
@@ -85,7 +84,7 @@ func (p *propsForm) retarget(a *app, t headTarget) {
 	}
 	if sig := a.selectionSig(); p.data().sig != sig {
 		p.reset(sig)
-		p.update(func(d *propsData) { d.loading, d.loc, d.keys = true, t.scope, []string{t.key} })
+		p.update(func(d *propsData) { d.loc, d.keys = t.scope, []string{t.key} })
 	}
 }
 
@@ -145,7 +144,7 @@ var sigSeed = maphash.MakeSeed()
 // could not be compared (folders, too many objects): every field then reads
 // "Mixed".
 func (p *propsData) build(infos []core.ObjectInfo, unknown bool, folders int) {
-	p.ready, p.loading = true, false
+	p.ready = true
 	p.count = len(infos) + folders
 	p.multi = p.count > 1 || unknown
 	p.readOnly = ""
@@ -484,7 +483,7 @@ func (a *app) mountMulti() {
 		}
 		if p.data().sig != t.sig {
 			p.reset(t.sig)
-			p.update(func(d *propsData) { d.loading, d.loc = true, t.scope })
+			p.update(func(d *propsData) { d.loc = t.scope })
 		}
 	})
 	onAnswer(r, func(ans multiAnswer, err error) {

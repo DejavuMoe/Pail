@@ -16,7 +16,6 @@ import (
 // from the lazily built clients; saving or deleting the account drops it.
 type clientEntry struct {
 	cfg storage.Config
-	acc Account
 
 	mu       sync.Mutex // guards st, cl and awsStamp
 	st       *storage.Client
@@ -138,7 +137,7 @@ func (s *Service) entry(ctx context.Context, id string) (*clientEntry, error) {
 		}
 		var e *clientEntry
 		if err == nil {
-			e = &clientEntry{acc: rec.Account, cfg: storageConfig(rec.Account, sec, proxy, http1Only)}
+			e = &clientEntry{cfg: storageConfig(rec.Account, sec, proxy, http1Only)}
 		}
 
 		s.mu.Lock()
