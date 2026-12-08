@@ -30,9 +30,8 @@ import (
 var icoSizes = []int{16, 24, 32, 48, 64, 128, 256}
 
 type shape struct {
-	// rounded rectangle (r > 0 or circle when circle is true), in 256 space
+	// Rounded rectangle in 256 space. A square with r equal to half its width draws a circle.
 	x, y, w, h, r float64
-	circle        bool
 	stroke        float64 // 0 = filled
 	col           [3]float64
 	alpha         float64
@@ -49,9 +48,9 @@ var shapes = []shape{
 	{x: 44, y: 61, w: 168, h: 40, r: 20, col: hex(0x86A8D8), alpha: 1},
 	{x: 58, y: 108, w: 140, h: 40, r: 20, col: hex(0x5C82BA), alpha: 1},
 	{x: 72, y: 155, w: 112, h: 40, r: 20, col: hex(0x34598F), alpha: 1},
-	{x: 184, y: 75, w: 12, h: 12, r: 6, circle: true, col: hex(0xF3F1EC), alpha: 1},
-	{x: 170, y: 122, w: 12, h: 12, r: 6, circle: true, col: hex(0xF3F1EC), alpha: 0.85},
-	{x: 156, y: 169, w: 12, h: 12, r: 6, circle: true, col: hex(0xF3F1EC), alpha: 0.7},
+	{x: 184, y: 75, w: 12, h: 12, r: 6, col: hex(0xF3F1EC), alpha: 1},
+	{x: 170, y: 122, w: 12, h: 12, r: 6, col: hex(0xF3F1EC), alpha: 0.85},
+	{x: 156, y: 169, w: 12, h: 12, r: 6, col: hex(0xF3F1EC), alpha: 0.7},
 }
 
 // signed distance (negative inside) to a rounded rectangle.
