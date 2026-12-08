@@ -398,7 +398,7 @@ func (a *app) updateStatusRow(u updState, last time.Time) {
 				frac = float64(u.done) / float64(u.total)
 			}
 			ui.Column().Style(s.Gap(4), s.Align(s.End), s.NoShrink(true)).Children(func() {
-				progressBar(frac, false)
+				progressBar(frac)
 				ui.Text(locales.TransfersBytesOf(humanBytes(u.done), humanBytes(u.total))).Style(secondaryText, s.SingleLine(true))
 			})
 			secondaryButton(locales.CommonCancel(), false).OnClick(func() {
