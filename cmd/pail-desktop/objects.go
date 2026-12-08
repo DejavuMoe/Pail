@@ -19,7 +19,6 @@ const (
 	tableHeaderH = 32
 	tableRowH    = 8 * tableSpacing
 	cellPadX     = 2.5 * tableSpacing
-	cellPadY     = 1.5 * tableSpacing
 	checkColW    = 32
 )
 
@@ -538,7 +537,6 @@ func (a *app) table() {
 					a.rowsTable = nil
 				}
 				a.drag.syncBounds = nil
-				a.mg.dropKey = ""
 				clear(a.rowRects)
 				clear(a.rowTops)
 			})
@@ -825,16 +823,13 @@ func (a *app) dropRow(cell ui.Element, e Entry, dropKeySig *ui.Signal[string]) {
 			return
 		}
 		if over {
-			a.mg.dropKey = e.Key
 			dropKeySig.Set(e.Key)
 		} else if dropKeySig.Peek() == e.Key {
-			a.mg.dropKey = ""
 			dropKeySig.Set("")
 		}
 	})
 	cell.OnDrop(func(v draggedRows, _ ui.Point) {
 		if dropKeySig.Peek() == e.Key {
-			a.mg.dropKey = ""
 			dropKeySig.Set("")
 		}
 		if dest, ok := a.dropDest(&e); ok {

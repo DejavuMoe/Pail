@@ -43,8 +43,6 @@ type mgmt struct {
 
 	// setw is the record of the settings saves (settings_view.go), made on first use.
 	setw *settingsWriter
-
-	dropKey string // the folder row rows are being dragged over
 }
 
 // dlgForm is what one of the object dialogs keeps: whether it is open (the
