@@ -257,8 +257,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w < 60 {
 		t.Fatalf("the unfolded filter is %v wide", w)
 	}
-	if !h.a.filterSig.Peek().open || !h.a.filterSig.Peek().seen {
-		t.Fatalf("the unfolded filter did not take the keyboard: %+v", h.a.filterSig.Peek())
+	if h.a.filterSig.Peek() != filterHeld {
+		t.Fatalf("the unfolded filter did not take the keyboard: %d", h.a.filterSig.Peek())
 	}
 	h.snap("pathbar-compact-open-light")
 	// Esc on the empty box folds it.
@@ -267,8 +267,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w != 28 {
 		t.Errorf("Esc left the filter %v wide", w)
 	}
-	if h.a.filterSig.Peek() != (pathFilter{}) {
-		t.Errorf("Esc left the filter state %+v", h.a.filterSig.Peek())
+	if h.a.filterSig.Peek() != filterFolded {
+		t.Errorf("Esc left the filter state %d", h.a.filterSig.Peek())
 	}
 
 	// It stays unfolded while it holds text, even without the keyboard.
@@ -297,8 +297,32 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	// The command opens it as well.
 	h.runCmd("search")
 	h.settle()
-	if w := width(); w < 60 || !h.a.filterSig.Peek().seen {
-		t.Errorf("Ctrl+F: the filter is %v wide, state %+v", w, h.a.filterSig.Peek())
+	if w := width(); w < 60 || h.a.filterSig.Peek() != filterHeld {
+		t.Errorf("Ctrl+F: the filter is %v wide, state %d", w, h.a.filterSig.Peek())
+	}
+
+	// Esc with text in the box keeps it: only an empty box folds, and the
+	// keyboard stays in it.
+	h.tt.Type("x")
+	h.settle()
+	h.tt.Key(0, ui.KeyEscape)
+	h.settle()
+	if w := width(); w < 60 || h.a.filterSig.Peek() != filterHeld || h.a.searchSig.Peek() != "x" {
+		t.Errorf("Esc with text: %v wide, state %d, text %q", w, h.a.filterSig.Peek(), h.a.searchSig.Peek())
+	}
+	h.a.setSearch("")
+	h.a.rebuildRows()
+	h.settle()
+	h.tt.Key(0, ui.KeyEscape)
+	h.settle()
+	if w := width(); w != 28 || h.a.filterSig.Peek() != filterFolded {
+		t.Errorf("Esc once emptied: %v wide, state %d", w, h.a.filterSig.Peek())
+	}
+	// Folded by Esc, the icon unfolds it again as the first time.
+	h.mustClick(label)
+	h.settle()
+	if w := width(); w < 60 || h.a.filterSig.Peek() != filterHeld {
+		t.Errorf("unfolded after Esc: %v wide, state %d", w, h.a.filterSig.Peek())
 	}
 
 	// A wide bar always shows the box and forgets what was asked.
@@ -309,8 +333,8 @@ func TestCompactPathBarFoldsTheFolderFilter(t *testing.T) {
 	if w := width(); w < 60 {
 		t.Errorf("a wide path bar shows the filter %v wide", w)
 	}
-	if h.a.filterSig.Peek() != (pathFilter{}) {
-		t.Errorf("a wide path bar keeps filter state %+v", h.a.filterSig.Peek())
+	if h.a.filterSig.Peek() != filterFolded {
+		t.Errorf("a wide path bar keeps filter state %d", h.a.filterSig.Peek())
 	}
 }
 

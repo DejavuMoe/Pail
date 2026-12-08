@@ -120,7 +120,7 @@ func TestDownloadConflictPolicies(t *testing.T) {
 		pre      map[string]string // local files before
 		mtimeOff time.Duration
 		want     map[string]string
-		item     string
+		item     ItemStatus
 	}{
 		{"skip", ConflictSkip, "remote!", map[string]string{"f.txt": "local-old"}, 0, map[string]string{"f.txt": "local-old"}, ItemSkipped},
 		{"skip, free", ConflictSkip, "remote!", nil, 0, map[string]string{"f.txt": "remote!"}, ItemSucceeded},
@@ -312,7 +312,7 @@ func TestDownloadLocalFileAppearsDuringTransfer(t *testing.T) {
 		name   string
 		policy ConflictPolicy
 		want   map[string]string
-		item   string
+		item   ItemStatus
 	}{
 		{"skip", ConflictSkip, map[string]string{"f.txt": "racer"}, ItemSkipped},
 		{"rename", ConflictRename, map[string]string{"f.txt": "racer", "f (1).txt": "remote"}, ItemSucceeded},

@@ -120,3 +120,31 @@ func (a *app) viewAsyncAny(limit time.Duration, source func() any, fetch func(ct
 		ui.Refresh(x)
 	}
 }
+
+// loadPhase is where the read of a view's tab stands: on its way (or nothing
+// asked yet), read, or failed. One value, so a tab is never both read and
+// failed.
+type loadPhase uint8
+
+const (
+	loadPending loadPhase = iota
+	loadReady
+	loadFailed
+)
+
+// readEpoch numbers the reads a view starts, as the vault numbers its own
+// (vaultUI.readGen, fence). A viewAsync lands only its newest fetch, so the
+// answer that lands is the read numbered readGen. fence is the newest read
+// that a save overtook: it may have been answered before the save was made,
+// so its answer is dropped and the view reads again.
+type readEpoch struct{ readGen, fence int }
+
+// start numbers a read the view starts: its first, for a new key, or again.
+func (e *readEpoch) start() { e.readGen++ }
+
+// saved fences the reads started so far: a save landed after they began.
+func (e *readEpoch) saved() { e.fence = e.readGen }
+
+// stale reports whether the answer landing now (the newest read's) began
+// before a save that landed since.
+func (e *readEpoch) stale() bool { return e.readGen <= e.fence }

@@ -180,3 +180,30 @@ func TestViewAsyncPanicIsAnError(t *testing.T) {
 }
 
 func zeroKey() int { return 0 }
+
+// A view's reads are numbered as they start; a save that lands fences those
+// already started, whose answers may show what was there before it, and a
+// read started after it is taken again.
+func TestReadEpochFencesReadsASaveOvertook(t *testing.T) {
+	t.Parallel()
+	var e readEpoch
+	e.start() // the first read
+	if e.stale() {
+		t.Fatal("the first read is stale")
+	}
+	e.saved() // a save lands while it is on its way
+	if !e.stale() {
+		t.Fatal("a read the save overtook is taken")
+	}
+	e.start() // read again
+	if e.stale() {
+		t.Fatal("the read after the save is stale")
+	}
+	e.start() // a new key: the newest read is the one that lands
+	e.saved()
+	e.saved() // twice is once
+	e.start()
+	if e.stale() {
+		t.Fatal("a read after two saves is stale")
+	}
+}

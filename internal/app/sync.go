@@ -629,11 +629,11 @@ func syncUploadDecision(ctx context.Context, c *storage.Client, bucket, key stri
 	case pre.ETag == "" && t.exists:
 		return conflictDecision{}, opErr(op, ErrConflict, "%q was created since the sync preview; nothing was overwritten", key)
 	case pre.ETag == "":
-		return conflictDecision{Key: key, CreateOnly: true}, nil
+		return createOnlyKey(key), nil
 	case !t.exists:
 		return conflictDecision{}, opErr(op, ErrConflict, "%q was deleted since the sync preview; nothing was written", key)
 	case !syEtagEqual(t.etag, pre.ETag):
 		return conflictDecision{}, opErr(op, ErrConflict, "%q changed since the sync preview; nothing was overwritten", key)
 	}
-	return conflictDecision{Key: key, IfMatch: pre.ETag}, nil
+	return ifMatchKey(key, pre.ETag), nil
 }

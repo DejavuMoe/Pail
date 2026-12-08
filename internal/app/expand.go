@@ -626,7 +626,7 @@ func bkEach(lister bkLister, one func(ctx context.Context, o bkObj) ItemResult) 
 
 // deleteItem turns one DeleteObjects result into the item a task reports.
 func deleteItem(d storage.DeleteResult) ItemResult {
-	it := ItemResult{Key: d.Key, VersionID: d.VersionID, Status: string(d.Status)}
+	it := ItemResult{Key: d.Key, VersionID: d.VersionID, Status: ItemStatus(d.Status)} // the storage statuses are the items' names
 	if d.Status != storage.DeleteSucceeded {
 		switch {
 		case d.Code == "":

@@ -167,7 +167,7 @@ func (a *app) archiveDialog() {
 		})
 		ui.Column().Style(s.Gap(2)).Children(func() {
 			countRow(est)
-			ui.Show(func() bool { return est().state == delFailed }, func() {
+			ui.Show(func() bool { return est().state == countFailed }, func() {
 				mutedText(func() string { return est().err })
 			})
 			mutedText(locales.ArchiveNote)

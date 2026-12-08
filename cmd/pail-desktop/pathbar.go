@@ -108,19 +108,24 @@ func (a *app) pathBar() {
 	})
 }
 
-// pathFilter remembers how the folder filter of a compact path bar is doing.
-// While the bar is wide the filter is always a box and this stays at rest.
-type pathFilter struct {
-	open    bool // the box was asked for (the icon, Ctrl+F) and has not been given up
-	seen    bool // it has held the keyboard since: losing it again, empty, closes it
-	want    int  // kept for state parity
-	closing bool // Esc folded it: stay folded until the keyboard leaves it
-}
+// pathFilter is where the folder filter of a compact path bar stands. While
+// the bar is wide the filter is always a box and this stays filterFolded.
+type pathFilter uint8
+
+const (
+	// filterFolded: the compact bar shows the icon, unless the filter holds text.
+	filterFolded pathFilter = iota
+	// filterAsked: the icon or Ctrl+F unfolded the box; the keyboard is on its way.
+	filterAsked
+	// filterHeld: the box has held the keyboard. Losing it, empty, folds it;
+	// so does Esc in it, empty.
+	filterHeld
+)
 
 // openFilter is the filter command: it shows the filter box, also when the
 // compact path bar had folded it into an icon, and gives it the keyboard.
 func (a *app) openFilter() {
-	a.setFilter(pathFilter{open: true})
+	a.setFilter(filterAsked)
 	ui.Flush()
 	a.searchEl.Focus()
 }
@@ -131,8 +136,8 @@ func (a *app) folderFilter() {
 	// Widening past the compact breakpoint always restores the box and clears
 	// transient compact-bar state.
 	ui.Watch(func() bool { return a.layout().compact }, func(compact, _ bool) {
-		if !compact && a.filterSig.Peek() != (pathFilter{}) {
-			a.setFilter(pathFilter{})
+		if !compact && a.filterSig.Peek() != filterFolded {
+			a.setFilter(filterFolded)
 		}
 	})
 	type filterKey struct {
@@ -142,7 +147,7 @@ func (a *app) folderFilter() {
 	ui.DynamicOn(func() filterKey {
 		compact := a.layout().compact
 		search := a.searchSig.Get()
-		shown := !compact || a.filterSig.Get().open || search != ""
+		shown := !compact || a.filterSig.Get() != filterFolded || search != ""
 		return filterKey{compact: compact, shown: shown}
 	}, func(fk filterKey) {
 		if !fk.shown {
@@ -155,7 +160,7 @@ func (a *app) folderFilter() {
 		width := min(240, max(140, a.lay.centerW*0.3))
 		// A box the compact bar unfolded keeps its width; the breadcrumb gives way.
 		in := searchBoxFit(a.searchSig, &a.searchEl, locales.PathbarFilterFolder, locales.PathbarFilterThisFolder, width, fk.compact, icons.Get("search"), icons.Get("x"))
-		if fk.compact && a.filterSig.Peek().open {
+		if fk.compact && a.filterSig.Peek() != filterFolded {
 			in.AutoFocus()
 		}
 		in.OnChange(func() {
@@ -167,17 +172,17 @@ func (a *app) folderFilter() {
 				return
 			}
 			if focused {
-				a.setFilter(pathFilter{open: true, seen: true, want: a.filterSig.Peek().want})
+				a.setFilter(filterHeld)
 				return
 			}
-			if a.filterSig.Peek().closing || a.searchSig.Peek() == "" {
-				a.setFilter(pathFilter{})
+			if a.searchSig.Peek() == "" {
+				a.setFilter(filterFolded)
 			}
 		})
 		// Esc in an empty box gives it up; while the bar is wide the box stays.
 		in.OnShortcut(0, ui.KeyEscape, func() {
 			if a.lay.compact && a.searchSig.Peek() == "" {
-				a.setFilter(pathFilter{})
+				a.setFilter(filterFolded)
 				a.crumbEl.Focus()
 			}
 		})

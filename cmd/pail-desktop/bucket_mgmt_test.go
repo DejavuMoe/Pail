@@ -182,7 +182,7 @@ func TestDeleteBucketNotEmptyOffersEmptying(t *testing.T) {
 
 	h.mustClick("Empty bucket…")
 	h.mustHave("Empty bucket?", "acme-website")
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.mustHave("5 objects")
 	h.mustClick("Empty bucket")
 	h.waitToast("Emptied bucket acme-website")
@@ -213,7 +213,7 @@ func TestEmptyBucketCountsFirstAndOffersVersions(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
 	h.a.openEmptyBucket("acme-media-archive")
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.mustHave("Empty bucket?", "3 objects")
 	h.mustNotHave("Also delete all versions and delete markers") // not versioned
 	h.snap("empty-bucket-light")
@@ -225,7 +225,7 @@ func TestEmptyBucketCountsFirstAndOffersVersions(t *testing.T) {
 
 	// A versioned bucket keeps its history unless asked.
 	h.a.openEmptyBucket(demoVersioned)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustHave("Also delete all versions and delete markers")
 	h.snap("empty-bucket-versioned-light")
@@ -244,7 +244,7 @@ func TestEmptyBucketWithoutCheckboxKeepsVersions(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
 	h.a.openEmptyBucket(demoVersioned)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.waitFor("versioning known", func() bool { return h.a.versioned(h.a.accountIDSig.Peek(), demoVersioned) })
 	h.mustClick("Empty bucket")
 	h.waitToast("Emptied bucket " + demoVersioned)

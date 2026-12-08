@@ -284,7 +284,7 @@ func TestUploadConflictPolicies(t *testing.T) {
 		content  string
 		mtimeOff time.Duration // local mtime relative to now
 		want     map[string]string
-		item     string
+		item     ItemStatus
 	}{
 		{"skip", ConflictSkip, "new content!", 0, map[string]string{"f.txt": "old"}, ItemSkipped},
 		{"overwrite", ConflictOverwrite, "new content!", 0, map[string]string{"f.txt": "new content!"}, ItemSucceeded},
