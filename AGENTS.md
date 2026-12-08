@@ -1,13 +1,9 @@
 # Agent guide
 
-Mechanical rules are tests, hooks and CI, not prose: `cmd/pail-desktop/arch_test.go` (reactive state off the UI goroutine, the `Selection` colour), `cmd/pail-desktop/design_lint_test.go` (UI rules), `tools/release` and `tools/site` tests (hygiene, copy, EN/ZH twins), `.githooks/` and `.github/workflows/ci.yml`. Run the commands of its `test`, `quality`, `budgets` and `deadcode` jobs before you call work done. This file keeps what a test cannot check.
-
-- **Canonical environment:** Windows owns the source tree, `.git`, commits and releases. Debian WSL2 is only the build and test runtime: run Linux work through `linux-task.ps1 -Mode build`, and never edit the WSL mirror or run Git there.
-- **Git:** Forgejo (`ssh://git@ssh.via.moe/dejavu/Pail.git`) is the canonical source; GitHub (`github.com/DejavuMoe/Pail`) is a read-only mirror that runs Actions, releases and issues: never commit, merge or push there (`.githooks/pre-push` refuses it). `.githooks/commit-msg` requires its one fixed `Co-Authored-By` trailer: add it with `git commit --trailer` and the text from the hook's error. Enable both with `git config core.hooksPath .githooks`.
-- **UI thread:** Keep network, filesystem and slow service work off the UI goroutine, and give workers immutable request snapshots, never reactive state. Use view-owned `ui.NewAsync` for a read that belongs to a mounted view. Use app-owned `a.bg` / `a.post` for work that must survive window destruction on close to tray: transfers and their follow-ups, paginated listing, durable mutations and settings, vault polling, updates.
-- **Cloud safety:** Development and tests never touch real cloud resources: they use local fixtures (`s3test`, `httptest`, MinIO) only, except the owner's self-hosted VersityGW bucket `test` under a unique `pail-e2e/` prefix via `PAIL_EXT_*` (clean up after; never touch bucket config or other buckets).
-- **Performance & ablation:** Change performance only with a measured reason: run `-benchmem -count=5` before and after, and ablate each suspect change to confirm which part earned the gain. Assert on deterministic counters, not wall-clock time.
-- **Delete before adding:** Delete code before adding it.
-- **Verification & releases:** Keep API, headless UI, protocol, and real-server/device verification separate; macOS cross-compilation is not real-device verification. After a release tag publishes, push once more to `master` so `pail.download` switches `/download/` and `/update/` to the new version.
-- **Twins:** Update EN/ZH twins (`README`, `docs/cli`, `CHANGELOG`, `docs/guide`) in the same commit.
-- **Domain judgment guides:** Read `docs/dev/design-principles.md` before changing desktop UI views/controls/copy, and `docs/dev/writing-principles.md` before writing user-facing docs or changelogs.
+- **Read first:** `docs/dev/design-principles.md` before changing desktop UI views, controls or copy; `docs/dev/writing-principles.md` before user docs or changelogs.
+- **Environment:** Windows owns source and Git; WSL2 only through `linux-task.ps1 -Mode build`.
+- **Git:** Forgejo is canonical; never push to GitHub (`.githooks/pre-push`). Commits need the `Co-Authored-By` trailer (`.githooks/commit-msg`); `git config core.hooksPath .githooks`.
+- **UI thread:** workers get immutable snapshots, never reactive state. `ui.NewAsync` for view-owned reads; `a.bg`/`a.post` for work that outlives window close to tray.
+- **Cloud:** tests use local fixtures only; the one exception is VersityGW bucket `test` under `pail-e2e/` via `PAIL_EXT_*` (clean up after).
+- **Judgment:** delete before adding; performance changes need `-benchmem -count=5` before/after plus ablation on deterministic counters; keep API, headless, protocol and real-device verification separate; update EN/ZH twins together; after a release tag, push `master` once to switch `pail.download`.
+- **Checks:** `cmd/pail-desktop/arch_test.go`, `design_lint_test.go`, `tools/` tests, `.github/workflows/ci.yml` (`test`, `quality`, `budgets`, `deadcode`) enforce the rest; run them before calling work done.
