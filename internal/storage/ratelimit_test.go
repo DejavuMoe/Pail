@@ -25,7 +25,7 @@ func TestBandwidthLimitThrottlesBodies(t *testing.T) {
 		_, _ = w.Write(payload)
 	}))
 	defer srv.Close()
-	hc := NewHTTPClient(false, "")
+	hc := newHTTPClient(false, "", false)
 	measure := func(ctx context.Context) (up, down time.Duration) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, bytes.NewReader(payload))
 		if err != nil {

@@ -66,7 +66,7 @@ type Config struct {
 	// HTTP1Only keeps every request on HTTP/1.1, for endpoints or proxies whose
 	// HTTP/2 misbehaves. The zero value negotiates HTTP/2 where it is offered.
 	HTTP1Only bool
-	// HTTPClient overrides the transport (tests). When nil NewHTTPClient is used.
+	// HTTPClient overrides the transport (tests). When nil newHTTPClient is used.
 	HTTPClient aws.HTTPClient
 	// S3Retryer overrides the SDK retryer, for example to skip backoff in tests.
 	S3Retryer aws.Retryer
@@ -125,17 +125,13 @@ func proxyFunc(proxyURL string) func(*http.Request) (*url.URL, error) {
 	return func(req *http.Request) (*url.URL, error) { return pick(req.URL) }
 }
 
-// NewHTTPClient returns a client with connection-level timeouts but no overall
+// newHTTPClient returns a client with connection-level timeouts but no overall
 // request timeout, so multi-gigabyte transfers are never cut off. proxyURL is
 // Config.ProxyURL. Object transfers (TransferContext) follow the limits of
 // SetBandwidth and fail an attempt whose body stops moving for a minute.
 // Requests negotiate HTTP/2 where the endpoint offers it, except the object
 // bodies of uploads, which then use HTTP/1.1 connections (see uploadRoute).
-func NewHTTPClient(insecureSkipVerify bool, proxyURL string) *http.Client {
-	return newHTTPClient(insecureSkipVerify, proxyURL, false)
-}
-
-// newHTTPClient is NewHTTPClient; with http1Only no request negotiates HTTP/2.
+// With http1Only no request negotiates HTTP/2.
 func newHTTPClient(insecureSkipVerify bool, proxyURL string, http1Only bool) *http.Client {
 	transport := func(http2 bool) *http.Transport {
 		t := &http.Transport{
