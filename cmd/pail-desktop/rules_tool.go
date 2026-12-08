@@ -739,7 +739,7 @@ func (a *app) ruleFields(id int) {
 		return ""
 	}
 	formFieldHelp(locales.RulesStorageClass(), locales.RulesStorageClassHelp(), classErrFn, func() {
-		selectNone(locales.RulesStorageClass(), e.class, storageClassChoices(), 240).OnChange(commit)
+		selectBox(locales.RulesStorageClass(), e.class, storageClassChoices(), 240).OnChange(commit)
 		ui.Show(func() bool { return e.class.Get() == customClass }, func() {
 			inputBox(e.otherClass, locales.RewriteCustomClass(), locales.RewriteCustomPlaceholder(), inputOpts{
 				mono:      true,
@@ -752,7 +752,7 @@ func (a *app) ruleFields(id int) {
 	ui.Row().Style(style.Gap(12)).Children(func() {
 		cell("enc", func() {
 			formFieldHelp(locales.RulesEncryption(), locales.RulesEncryptionHelp(), "", func() {
-				selectNone(locales.RulesEncryption(), e.enc, encChoices(), 0).OnChange(commit)
+				selectBox(locales.RulesEncryption(), e.enc, encChoices(), 0).OnChange(commit)
 			})
 		})
 		cell("enc2", func() {
@@ -775,7 +775,7 @@ func (a *app) ruleFields(id int) {
 	ui.Row().Style(style.Gap(12)).Children(func() {
 		cell("cmp", func() {
 			formFieldHelp(locales.RulesCompression(), locales.RulesCompressionHelp(), "", func() {
-				selectNone(locales.RulesCompression(), e.comp, compChoices(), 0).OnChange(commit)
+				selectBox(locales.RulesCompression(), e.comp, compChoices(), 0).OnChange(commit)
 			})
 		})
 		cell("cmp2", func() {

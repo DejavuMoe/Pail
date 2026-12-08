@@ -142,7 +142,7 @@ func fieldRowC[L, V ui.StringValue](label L, value V, monospace, danger bool) {
 func (a *app) deleteDialog() {
 	st := a.del.st
 	count := st.Select(func(v *deleteState) int { return len(v.keys) })
-	counting := st.Select(func(v *deleteState) bool { return v.state == delCounting })
+	counting := st.Select(func(v *deleteState) bool { return v.state.counting() })
 	dialog(a.delOpenSig, func() string {
 		return locales.DialogsDeleteTitle(locales.CommonItems(count.Get()))
 	}, func() {
@@ -167,8 +167,8 @@ func (a *app) deleteDialog() {
 				}
 			})
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				countLine(v.state == delCounting, v.summary())
-				if v.state == delFailed {
+				countLine(v.state.counting(), v.summary())
+				if v.state == countFailed {
 					mutedText(v.err)
 				}
 				mutedText(locales.CommonUndoneWarning())

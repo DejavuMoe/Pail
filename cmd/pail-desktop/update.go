@@ -432,5 +432,10 @@ func (a *app) quitAccepted() { a.upd.fence.Refuse() }
 // update that has begun to replace the files places them or puts the old ones
 // back before the process may exit, past the quit's deadline if it must, since
 // an exit between two of its renames would leave an installation that cannot
-// start. It may be called again.
-func (a *app) quitEnded() { a.upd.fence.Close() }
+// start. It also cancels the app's context, which stops its background work
+// and refuses what is queued after: nothing before this point is irreversible, as a quit can be
+// vetoed (OnWillQuit) after its windows closed. It may be called again.
+func (a *app) quitEnded() {
+	a.upd.fence.Close()
+	a.stop()
+}

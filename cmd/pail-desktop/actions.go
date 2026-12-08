@@ -336,15 +336,9 @@ type deleteState struct {
 	loc   Scope
 	keys  []string
 	est   core.Estimate
-	state int // delCounting, delReady, delFailed
+	state countPhase // countPending, countReady or countFailed
 	err   string
 }
-
-const (
-	delCounting = iota
-	delReady
-	delFailed
-)
 
 // askDelete opens the confirmation for the selection. When it holds folders,
 // the objects below them are counted in the background; the dialog says
@@ -355,7 +349,7 @@ func (a *app) askDelete() {
 		return
 	}
 	a.closeDelete()
-	d := deleteState{acct: a.account().Name, loc: a.scopeSig.Peek(), keys: keys, state: delReady}
+	d := deleteState{acct: a.account().Name, loc: a.scopeSig.Peek(), keys: keys, state: countReady}
 	folders := false
 	for _, k := range keys {
 		folders = folders || strings.HasSuffix(k, "/")
@@ -370,7 +364,7 @@ func (a *app) askDelete() {
 		a.setDelOpen(true)
 		return
 	}
-	d.state = delCounting
+	d.state = countPending
 	ctx, cancel := a.timeout(2 * time.Minute)
 	a.del.cancel = cancel
 	gen := a.del.gen
@@ -386,10 +380,10 @@ func (a *app) askDelete() {
 			}
 			a.del.st.Update(func(d *deleteState) {
 				if err != nil {
-					d.state, d.err = delFailed, humanError(err)
+					d.state, d.err = countFailed, humanError(err)
 					return
 				}
-				d.est, d.state = est, delReady
+				d.est, d.state = est, countReady
 			})
 		}
 	})
@@ -408,9 +402,9 @@ func (a *app) closeDelete() {
 // summary is the dialog's one-line count.
 func (d *deleteState) summary() string {
 	switch d.state {
-	case delCounting:
+	case countPending:
 		return locales.ActionsCounting()
-	case delFailed:
+	case countFailed:
 		return locales.ActionsCountUnavailable()
 	}
 	n, size := locales.CommonObjects(d.est.Objects), humanBytes(d.est.Bytes)

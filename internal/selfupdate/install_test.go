@@ -6,7 +6,9 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"testing"
 
@@ -71,5 +73,61 @@ func TestInstallCancellationBeforeCommit(t *testing.T) {
 				t.Errorf("left next to the app: %v", es)
 			}
 		})
+	}
+}
+
+// The helper script of a macOS update names every program it runs by absolute
+// path: a program of the same name earlier in the PATH the app was started
+// with must not run in its place.
+func TestInstallAfterExitUsesAbsolutePaths(t *testing.T) {
+	for _, bare := range regexp.MustCompile(`(?m)(?:^|[;&|(]|\bdo|\bthen|\belse)\s*(sleep|mv|rm|kill|open)\b`).FindAllStringSubmatch(installAfterExit, -1) {
+		if bare[1] != "kill" { // a builtin of the shell
+			t.Errorf("%q is run by a bare name", bare[1])
+		}
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil || runtime.GOOS == "windows" {
+		t.Skip("no /bin/sh")
+	}
+	for _, p := range []string{"/bin/sleep", "/bin/mv", "/bin/rm"} {
+		if _, err := os.Stat(p); err != nil {
+			t.Skip(p + " is not here")
+		}
+	}
+	root := t.TempDir()
+	fake := filepath.Join(root, "fake")
+	marker := filepath.Join(root, "marker")
+	if err := os.Mkdir(fake, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"sleep", "mv", "rm"} {
+		script := "#!/bin/sh\necho " + name + " >> " + marker + "\n"
+		if err := os.WriteFile(filepath.Join(fake, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, bundle, work := filepath.Join(root, "App"), filepath.Join(root, "New"), filepath.Join(root, "work")
+	for dir, file := range map[string]string{target: "old", bundle: "new", work: ""} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if file != "" {
+			if err := os.WriteFile(filepath.Join(dir, file), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cmd := exec.Command("/bin/sh", "-c", installAfterExit, "pail-update", "2147483646", target, bundle, work)
+	cmd.Env = []string{"PATH=" + fake}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if got, _ := os.ReadFile(marker); len(got) != 0 {
+		t.Errorf("programs from the PATH ran: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(target, "new")); err != nil {
+		t.Errorf("the new bundle is not in place: %v", err)
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("the work folder was left: %v", err)
 	}
 }

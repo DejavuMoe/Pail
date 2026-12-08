@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ErrExists is returned by Move when the target exists and overwrite is false.
@@ -54,7 +55,9 @@ func validKey(key string, windows bool) error {
 	if windows && strings.Contains(key, `\`) {
 		return unsafe(key, "backslash is a path separator")
 	}
-	for _, seg := range strings.Split(key, "/") {
+	for rest, more := key, true; more; {
+		var seg string
+		seg, rest, more = strings.Cut(rest, "/")
 		switch seg {
 		case "":
 			return unsafe(key, "empty path segment")
@@ -64,18 +67,43 @@ func validKey(key string, windows bool) error {
 		if !windows {
 			continue
 		}
-		if strings.ContainsAny(seg, `<>:"|?*`) || strings.IndexFunc(seg, func(r rune) bool { return r < 0x20 }) >= 0 {
-			return unsafe(key, "character not allowed in Windows file names")
+		for i := 0; i < len(seg); i++ {
+			if c := seg[i]; c < 0x20 || strings.IndexByte(`<>:"|?*`, c) >= 0 {
+				return unsafe(key, "character not allowed in Windows file names")
+			}
 		}
 		if last := seg[len(seg)-1]; last == '.' || last == ' ' {
 			return unsafe(key, "Windows file name ends with a dot or space")
 		}
 		base, _, _ := strings.Cut(seg, ".")
-		if windowsReserved[strings.ToUpper(strings.TrimRight(base, " "))] {
+		if reservedName(base) {
 			return unsafe(key, "reserved Windows device name")
 		}
 	}
 	return nil
+}
+
+// reservedName reports whether the part of a file name before its first dot is
+// a Windows device name, in any case and with trailing spaces ignored. An ASCII
+// name is folded on the stack; any other goes through strings.ToUpper, which
+// maps a few non-ASCII letters (dotless i) onto ASCII ones.
+func reservedName(base string) bool {
+	base = strings.TrimRight(base, " ")
+	var buf [8]byte
+	fits := len(base) <= len(buf)
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if c >= utf8.RuneSelf {
+			return windowsReserved[strings.ToUpper(base)]
+		}
+		if fits {
+			if 'a' <= c && c <= 'z' {
+				c -= 'a' - 'A'
+			}
+			buf[i] = c
+		}
+	}
+	return fits && windowsReserved[string(buf[:len(base)])]
 }
 
 // Join maps an S3 key to a path under root. It rejects keys that could escape
@@ -93,15 +121,22 @@ func Join(root, key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	segs := strings.Split(key, "/")
-	full := filepath.Join(append([]string{absRoot}, segs...)...)
-	if rel, err := filepath.Rel(absRoot, full); err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	// The key is valid, so its segments are plain names and Clean leaves them be.
+	full := filepath.Join(absRoot, filepath.FromSlash(key))
+	if rel, err := filepath.Rel(absRoot, full); err != nil || !strings.HasPrefix(full, absRoot) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
 		return "", unsafe(key, "resolves outside the root")
 	}
-	cur := absRoot
-	for _, seg := range segs {
-		cur = filepath.Join(cur, seg)
-		fi, err := os.Lstat(cur)
+	// Each component below root, as a prefix of full.
+	for pos := len(absRoot); pos < len(full); {
+		if full[pos] == filepath.Separator {
+			pos++
+		}
+		end := len(full)
+		if j := strings.IndexByte(full[pos:], filepath.Separator); j >= 0 {
+			end = pos + j
+		}
+		pos = end
+		fi, err := os.Lstat(full[:end])
 		if errors.Is(err, os.ErrNotExist) {
 			break // nothing below a missing component can be a link
 		}

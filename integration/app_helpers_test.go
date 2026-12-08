@@ -236,7 +236,7 @@ func (a *appEnv) taskOK(t *testing.T, id string) []app.ItemResult {
 	return items
 }
 
-func countStatus(items []app.ItemResult, status string) int {
+func countStatus(items []app.ItemResult, status app.ItemStatus) int {
 	n := 0
 	for _, it := range items {
 		if it.Status == status {

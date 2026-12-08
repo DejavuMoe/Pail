@@ -473,19 +473,23 @@ func (g GroupProgress) FilesFinished() int {
 	return g.FilesSucceeded + g.FilesSkipped + g.FilesFailed + g.FilesCanceled
 }
 
+// ItemStatus is the outcome of one item (ItemResult.Status). It is a string
+// on the wire: the JSON of a task and the CLI print the values below.
+type ItemStatus string
+
 // ItemResult.Status values.
 const (
-	ItemSucceeded   = "succeeded"
-	ItemFailed      = "failed"
-	ItemUnknown     = "unknown" // outcome ambiguous; never replayed automatically
-	ItemUnprocessed = "unprocessed"
-	ItemSkipped     = "skipped"
+	ItemSucceeded   ItemStatus = "succeeded"
+	ItemFailed      ItemStatus = "failed"
+	ItemUnknown     ItemStatus = "unknown" // outcome ambiguous; never replayed automatically
+	ItemUnprocessed ItemStatus = "unprocessed"
+	ItemSkipped     ItemStatus = "skipped"
 )
 
 // ItemResult is the outcome of one object (or file) inside a task.
 type ItemResult struct {
 	Key, VersionID string
-	Status         string // one of the Item* constants
+	Status         ItemStatus // one of the Item* constants
 	Err            string
 }
 

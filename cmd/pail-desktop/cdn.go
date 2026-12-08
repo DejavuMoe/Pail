@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"net/url"
 	"strings"
 
 	"github.com/DejavuMoe/Pail/cmd/pail-desktop/locales"
@@ -62,9 +64,25 @@ func (a *app) openCDN() {
 	}
 }
 
+// checkWebURL is nil for an http(s) address with a host and no credentials, the
+// only kind the browser is launched for: a link built from names the service
+// sent must not open a file, a script or another program.
+func checkWebURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return errors.New("not a web address")
+	}
+	return nil
+}
+
 // openExternal opens a web address in the default browser without blocking
-// the UI; a failure is reported in a toast.
+// the UI; a failure, or an address that is not a web address, is reported in a
+// toast.
 func (a *app) openExternal(u string) {
+	if err := checkWebURL(u); err != nil {
+		a.toast(locales.CdnOpenFailed(err.Error()))
+		return
+	}
 	go func() {
 		if err := a.openURL(u); err != nil {
 			a.post(func() { a.toast(locales.CdnOpenFailed(err.Error())) })

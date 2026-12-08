@@ -62,14 +62,13 @@ type versionsAnswer struct {
 	rows   []core.Version
 }
 
-// versionsData is what the Versions tab shows: the versions once ready, or why
-// they could not be listed (failed); until either they are on their way.
+// versionsData is what the Versions tab shows: the versions once loadReady, or
+// why they could not be listed (loadFailed); until either they are on their way.
 type versionsData struct {
-	ready  bool
-	failed bool
-	rows   []core.Version
-	err    string
-	sel    map[string]bool // version IDs chosen for a group action; replaced, never edited
+	phase loadPhase
+	rows  []core.Version
+	err   string
+	sel   map[string]bool // version IDs chosen for a group action; replaced, never edited
 }
 
 // versionsSource is the target of the versions read, read tracked.
@@ -264,7 +263,7 @@ func (f *versionsForm) mount(a *app) {
 			if same {
 				// The tab was made again for the object it showed (the body is
 				// rebuilt when the listing reloads): what was chosen stays.
-				d.ready, d.failed = false, false
+				d.phase = loadPending
 				return
 			}
 			*d = versionsData{}
@@ -277,12 +276,12 @@ func (f *versionsForm) mount(a *app) {
 		}
 		if err != nil {
 			f.update(func(d *versionsData) {
-				d.ready, d.failed, d.err = false, true, plainError(err, locales.VersionsListWhat())
+				d.phase, d.err = loadFailed, plainError(err, locales.VersionsListWhat())
 			})
 			return
 		}
 		f.update(func(d *versionsData) {
-			d.ready, d.failed, d.rows, d.err = true, false, ans.rows, ""
+			d.phase, d.rows, d.err = loadReady, ans.rows, ""
 			// A version that is gone is no longer chosen.
 			if len(d.sel) > 0 {
 				keep := map[string]bool{}
@@ -306,7 +305,7 @@ func (a *app) refreshVersions() {
 	if !f.live {
 		return
 	}
-	f.update(func(d *versionsData) { d.ready, d.failed = false, false })
+	f.update(func(d *versionsData) { d.phase = loadPending })
 	f.read.refresh()
 }
 
@@ -334,9 +333,9 @@ func (a *app) versionsTab() {
 	st := f.s()
 	kind := st.Select(func(d *versionsData) versionsKind {
 		switch {
-		case d.failed:
+		case d.phase == loadFailed:
 			return versionsFailed
-		case !d.ready:
+		case d.phase == loadPending:
 			return versionsLoading
 		case len(d.rows) == 0:
 			return versionsEmpty

@@ -626,7 +626,7 @@ func TestListErrorShowsRetry(t *testing.T) {
 // idle reports whether no background request is in flight.
 func (a *app) idle() bool {
 	return !a.bucketsLoadSig.Peek() && !a.loadingSig.Peek() &&
-		(!a.delOpenSig.Peek() || a.del.st.Peek().state != delCounting) && !a.af.busy() && !a.folderDlg.st.Peek().busy && a.busyOps.Load() == 0 && !a.vu.busyNow()
+		(!a.delOpenSig.Peek() || a.del.st.Peek().state != countPending) && !a.af.busy() && !a.folderDlg.st.Peek().busy && a.busyOps.Load() == 0 && !a.vu.busyNow()
 }
 
 // busyNow reports whether a vault dialog waits on the service (idle).

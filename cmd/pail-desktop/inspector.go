@@ -160,9 +160,6 @@ func headerLine[T, U ui.StringValue](icon string, title T, sub U) {
 // headerBound is headerLine for callers on the app.
 func (a *app) headerBound(icon string, title, sub func() string) { headerLine(icon, title, sub) }
 
-// str is a constant as a binding.
-func str(s string) func() string { return func() string { return s } }
-
 // kvEntry is one row of kvTable: the label and value are bindings. A long value
 // (or one that is mono) takes a line of its own, with a copy button.
 type kvEntry struct {
@@ -443,7 +440,7 @@ func (a *app) overviewTab(key string, ent *ui.Memo[Entry]) {
 		ui.Show(notEmpty(versionID), func() {
 			kvRow(locales.InspectorVersionId, versionID.Get, true, kvCopy{locales.InspectorCopyVersionId, locales.InspectorCopiedVersionId})
 		})
-		kvRow(locales.CommonKey, str(key), true, kvCopy{locales.InspectorCopyKey, locales.InspectorCopiedKey})
+		kvRow(locales.CommonKey, lit(key), true, kvCopy{locales.InspectorCopyKey, locales.InspectorCopiedKey})
 		kvRow(locales.InspectorUri, func() string { a.scopeSig.Get(); return a.objectURI(key) }, true, kvCopy{locales.InspectorCopyUri, locales.InspectorCopiedUri})
 		kvRow(locales.InspectorUrl, func() string { a.scopeSig.Get(); return a.objectURL(key) }, true, kvCopy{locales.InspectorCopyUrl, locales.InspectorCopiedUrl})
 		ui.Show(notEmpty(cdn), func() {

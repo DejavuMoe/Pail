@@ -40,7 +40,13 @@ type dragSel struct {
 	scrollAt     time.Time
 	cancelScroll func()
 	syncBounds   func()
-	skipClick    bool // set on checkbox PointerRelease so OnClick does not double-toggle
+	// skipClick is the box whose OnClick the release of its press already
+	// handled: MyGo clicks a box as the primary button is let go over it,
+	// right after the release, and only then. It is armed only for that
+	// release, never by a cancel; the click, any other box's click, the
+	// next press and a cancel disarm it, so it cannot stay armed and eat a
+	// later click (Space, assistive technology).
+	skipClick string
 }
 
 // bodyTop returns the vertical offset of the scrollable rows area inside the
@@ -114,8 +120,9 @@ func (a *app) dragSelRowsPointer(ev ui.PointerEvent) {
 	}
 }
 
-// dragSelCheckPointer handles pointer events on a row's checkbox cell.
-func (a *app) dragSelCheckPointer(key string, ev ui.PointerEvent) {
+// dragSelCheckPointer handles pointer events on a row's checkbox cell; over
+// tells whether the pointer is over that cell, where a release clicks it.
+func (a *app) dragSelCheckPointer(key string, ev ui.PointerEvent, over bool) {
 	switch ev.Kind {
 	case ui.PointerPress:
 		a.dragSelCheckPress(key, ev)
@@ -124,13 +131,13 @@ func (a *app) dragSelCheckPointer(key string, ev ui.PointerEvent) {
 	case ui.PointerRelease:
 		if a.drag.on {
 			a.dragSelRelease(false)
-			a.drag.skipClick = true
+			if over && ev.Button == 0 {
+				a.drag.skipClick = key // the click that follows was this release
+			}
 		}
 	case ui.PointerCancel:
-		if a.drag.on {
-			a.dragSelRelease(true)
-			a.drag.skipClick = true
-		}
+		// No click follows a cancel: nothing to skip.
+		a.dragSelRelease(true)
 	}
 }
 
@@ -251,6 +258,17 @@ func (a *app) dragSelRelease(canceled bool) {
 	if a.rowsTable != nil {
 		a.rowsTable.Repaint()
 	}
+}
+
+// checkBoxClicked is the OnClick of the box of row key: it toggles the row,
+// unless the release of the press on that box already did (skipClick).
+func (a *app) checkBoxClicked(key string, mods ui.Modifiers) {
+	skip := a.drag.skipClick
+	a.drag.skipClick = ""
+	if skip == key {
+		return
+	}
+	a.toggleCheckRow(key, mods)
 }
 
 // toggleCheckRow toggles row key or extends the selection on Shift-click.

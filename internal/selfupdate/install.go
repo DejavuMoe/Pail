@@ -234,16 +234,18 @@ func stageBundle(work, dir, target string) error {
 
 // installAfterExit waits for the process to exit, swaps the bundles (putting
 // the old one back if the new one cannot be moved in) and opens the app again
-// when RelaunchAfterExit asked for it.
+// when RelaunchAfterExit asked for it. The programs are named by absolute path,
+// so that nothing earlier in the PATH the app was started with can stand in for
+// them while the helper runs with the user's rights.
 const installAfterExit = `pid=$1 target=$2 new=$3 work=$4
 trap '' HUP
-while kill -0 "$pid" 2>/dev/null; do sleep 0.05; done
-if mv "$target" "$work/old"; then
-	mv "$new" "$target" || mv "$work/old" "$target"
+while kill -0 "$pid" 2>/dev/null; do /bin/sleep 0.05; done
+if /bin/mv "$target" "$work/old"; then
+	/bin/mv "$new" "$target" || /bin/mv "$work/old" "$target"
 fi
 relaunch=
 if [ -e "$work/relaunch" ]; then relaunch=1; . "$work/relaunch"; fi
-rm -rf "$work"
+/bin/rm -rf "$work"
 if [ -n "$relaunch" ]; then exec /usr/bin/open "$@"; fi
 `
 

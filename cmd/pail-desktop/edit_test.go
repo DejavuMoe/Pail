@@ -765,7 +765,7 @@ func TestN1VersionActionsKeepOtherObjectState(t *testing.T) {
 			p.setHdr(hdrCacheControl, "no-store")
 			h.a.setInspTab(4)
 			f := &h.a.mg.vers
-			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.data().ready && len(f.data().rows) > 0 })
+			h.waitFor("report.pdf versions", func() bool { return f.key == "report.pdf" && f.data().phase == loadReady && len(f.data().rows) > 0 })
 			vid := f.data().rows[0].VersionID
 			f.setSel(map[string]bool{vid: true})
 			release()

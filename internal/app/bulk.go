@@ -381,12 +381,12 @@ func (s *Service) bkCopyOne(ctx context.Context, r *run, src, dst *storage.Clien
 			return bkFail(ctx, res, err)
 		}
 	}
-	if dec.Skip {
+	if dec.skip() {
 		if p.failSkip {
 			return bkFailf(res, "%q already exists", destKey)
 		}
 		progress(o.Size)
-		res.Status, res.Err = ItemSkipped, dec.Reason
+		res.Status, res.Err = ItemSkipped, dec.reason()
 		return res
 	}
 	if !copied {

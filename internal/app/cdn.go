@@ -38,6 +38,9 @@ func NormalizeCDNURL(s string) (string, error) {
 	if !tmpl {
 		s = strings.TrimRight(s, "/")
 	}
+	if authority, _ := cdnAuthority(s); strings.Contains(authority, cdnPlaceKey) {
+		return s, errors.New("CDN URL may use {key} only in the path")
+	}
 	sample := strings.NewReplacer(cdnPlaceBucket, "bucket", cdnPlaceKey, "key").Replace(s)
 	u, err := url.Parse(sample)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") ||
@@ -89,11 +92,65 @@ func (s *Service) CDNURL(loc Location, key string) string {
 			return ""
 		}
 	}
-	esc := storage.EscapePath(key)
-	if strings.Contains(rec.CDNURL, cdnPlaceKey) {
-		return strings.NewReplacer(cdnPlaceBucket, loc.Bucket, cdnPlaceKey, esc).Replace(rec.CDNURL)
+	tmpl := rec.CDNURL
+	if !strings.Contains(tmpl, cdnPlaceKey) {
+		tmpl = strings.TrimRight(tmpl, "/") + "/" + cdnPlaceBucket + "/" + cdnPlaceKey
 	}
-	return strings.TrimRight(rec.CDNURL, "/") + "/" + loc.Bucket + "/" + esc
+	return cdnLink(tmpl, loc.Bucket, storage.EscapePath(key))
+}
+
+// cdnAuthority is the host part of the template tmpl (after the scheme, up to
+// the first slash) and the index where it ends.
+func cdnAuthority(tmpl string) (authority string, end int) {
+	start := 0
+	if i := strings.Index(tmpl, "://"); i >= 0 {
+		start = i + 3
+	}
+	end = len(tmpl)
+	if i := strings.IndexByte(tmpl[start:], '/'); i >= 0 {
+		end = start + i
+	}
+	return tmpl[start:end], end
+}
+
+// cdnLink fills the template tmpl for a bucket and an escaped key. A bucket in
+// the host must be a plain host name part, or the link is refused (""): a name
+// with a slash, an @ or a colon would move the link to another host. A bucket
+// in the path is escaped as a path segment. The result must be an http(s) link
+// to the host the template names, else it is refused too.
+func cdnLink(tmpl, bucket, esc string) string {
+	authority, end := cdnAuthority(tmpl)
+	if strings.Contains(authority, cdnPlaceKey) {
+		return ""
+	}
+	host := authority
+	if strings.Contains(authority, cdnPlaceBucket) {
+		if !cdnHostPart(bucket) {
+			return ""
+		}
+		host = strings.ReplaceAll(authority, cdnPlaceBucket, bucket)
+	}
+	path := strings.NewReplacer(cdnPlaceBucket, url.PathEscape(bucket), cdnPlaceKey, esc).Replace(tmpl[end:])
+	link := tmpl[:end-len(authority)] + host + path
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || !strings.EqualFold(u.Host, host) {
+		return ""
+	}
+	return link
+}
+
+// cdnHostPart reports whether s can stand in a host name: letters, digits,
+// hyphens, underscores and periods between them.
+func cdnHostPart(s string) bool {
+	if s == "" || len(s) > 253 || s[0] == '.' || s[len(s)-1] == '.' || strings.Contains(s, "..") {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 // HasCDN reports whether objects of loc's bucket get a CDN link (key-independent).

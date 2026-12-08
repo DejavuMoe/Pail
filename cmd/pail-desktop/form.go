@@ -268,7 +268,7 @@ func details(opts []choice) []choiceDetail {
 	return out
 }
 
-// lit is a label said the same in every language, as a name or a code.
+// lit is a constant as a binding: a label said the same in every language, as a name or a code.
 func lit(s string) func() string { return func() string { return s } }
 
 // selectBoxDetail is selectBox with per-option secondary text and an optional
