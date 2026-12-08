@@ -53,7 +53,7 @@ func BenchmarkUploadMultipart(b *testing.B) {
 	})
 	b.Run("http2-endpoint/parts-http2", func(b *testing.B) {
 		sink := newUploadSink(b, true, false)
-		hc := NewHTTPClient(true, DirectConnection)
+		hc := newHTTPClient(true, DirectConnection, false)
 		tt := hc.Transport.(throttledTransport)
 		tt.uploads = nil
 		hc.Transport = tt
