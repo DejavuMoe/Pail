@@ -99,9 +99,9 @@ func attachWith(t *testing.T, env *demoEnv, theme string, still bool, probe func
 	}
 	a.localAWS = nil
 	// The app's view is mounted under a Show the test owns, so that the
-	// cleanup can take it down as a window going to the tray does: MyGo's
-	// Tester has no Close, and a view left mounted would keep its owners,
-	// its async reads and the app's UI context past the test.
+	// cleanup can take it down as a window going to the tray does: a view
+	// left mounted would keep its owners, its async reads and the app's UI
+	// context past the test.
 	mounted := ui.NewSignal(true)
 	h = &harness{t: t, a: a, env: env, mounted: mounted, tt: ui.NewTester(func() {
 		ui.Show(mounted, func() {
