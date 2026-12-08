@@ -985,18 +985,6 @@ func (s *Service) TaskGroup(id string) (TaskGroupResult, bool) {
 	return TaskGroupResult{}, false
 }
 
-// GroupProgress returns the progress of a group while any member is running
-// or retained (like TaskGroup).
-func (s *Service) GroupProgress(id string) (GroupProgress, bool) {
-	s.q.mu.Lock()
-	defer s.q.mu.Unlock()
-	g := s.q.groups[id]
-	if g == nil {
-		return GroupProgress{}, false
-	}
-	return s.groupProgressLocked(id, g, time.Now()), true
-}
-
 // TaskGroups returns the progress of every group that still has an unfinished
 // member (queued, running or paused), oldest first. Its cost does not depend
 // on the number of tasks: call it on every event.

@@ -770,3 +770,16 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 		h.setLocale("en")
 	}
 }
+
+// cur is the chosen section and a copy of its state as it stands.
+func (bs *bucketSettings) cur() (bsSection, *cfgState) {
+	sec := bsSections[bs.st().Peek().section]
+	v := bs.sec(sec.cfg).Peek()
+	return sec, &v
+}
+
+// versioned is true once the bucket has had versioning enabled.
+func (a *app) versioned(acct, bucket string) bool {
+	st, _ := a.versioningOf(acct, bucket)
+	return st == "Enabled" || st == "Suspended"
+}

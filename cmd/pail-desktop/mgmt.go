@@ -257,12 +257,6 @@ func (a *app) versioningOf(acct, bucket string) (string, bool) {
 	return "", false
 }
 
-// versioned is true once the bucket has had versioning enabled.
-func (a *app) versioned(acct, bucket string) bool {
-	st, _ := a.versioningOf(acct, bucket)
-	return st == "Enabled" || st == "Suspended"
-}
-
 // ensureVersioning reads the versioning of a bucket unless it is known or being
 // read. A read that failed is made again by the next call, so that a
 // transient failure does not leave the status unknown for good.
