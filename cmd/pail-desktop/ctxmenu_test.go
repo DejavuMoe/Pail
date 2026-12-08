@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"testing"
@@ -733,6 +734,73 @@ func TestMenuSnapshots(t *testing.T) {
 			}
 			h.snapBoth("menu-submenu-" + loc)
 			h.closeMenu()
+		})
+	}
+}
+
+// A menu holds the keys without a focus ring: none around its panel while it
+// is open, however it opened, and none left on the button the pointer opened
+// it from once it closes. The ring comes back to the button that the keyboard
+// opened it from.
+func TestMenuShowsNoFocusRing(t *testing.T) {
+	t.Parallel()
+	for _, theme := range []string{"light", "dark"} {
+		t.Run(theme, func(t *testing.T) {
+			h := newHarness(t, theme)
+			k := tokensFor(theme == "dark")
+			// The pixels in the Focus colour: a ring adds a hundred and more to the
+			// few the view at rest has (an edge of a folder icon).
+			count := func() (n int) {
+				h.tt.Frame()
+				h.playOut()
+				h.tt.Frame()
+				img := h.tt.Image()
+				for i := 0; i < len(img.Pix); i += 4 {
+					if near(color.RGBA{img.Pix[i], img.Pix[i+1], img.Pix[i+2], 255}, k.Focus, 6) {
+						n++
+					}
+				}
+				return n
+			}
+			rest := count()
+			ringed := func() bool { return count() > rest+40 }
+			expect := func(step string, want bool) {
+				t.Helper()
+				if got := ringed(); got != want {
+					t.Errorf("%s: a focus ring shows = %v, want %v", step, got, want)
+				}
+			}
+			for _, opener := range []string{locales.ChromeMore(), locales.CommonAccount()} {
+				if err := h.tt.Click(opener); err != nil {
+					t.Fatal(err)
+				}
+				if !h.a.menuOpen() {
+					t.Fatalf("%s: no menu opened", opener)
+				}
+				expect(opener+": opened by the pointer", false)
+				h.closeMenu()
+				expect(opener+": closed again", false)
+			}
+			if err := h.tt.Focus(locales.ChromeMore()); err != nil {
+				t.Fatal(err)
+			}
+			expect("the keyboard on the button", true)
+			h.tt.Key(0, ui.KeyDown)
+			h.tt.Frame()
+			if !h.a.menuOpen() {
+				t.Fatal("Down opened no menu")
+			}
+			expect("opened by the keyboard", false)
+			h.closeMenu()
+			expect("closed by the keyboard", true)
+
+			// A chosen row's checkbox is Accent, which is the dark Focus: count again.
+			h.mustClick("manifest.json")
+			rest = count()
+			if err := h.tt.RightClick("manifest.json"); err != nil {
+				t.Fatal(err)
+			}
+			expect("a row's context menu", false)
 		})
 	}
 }

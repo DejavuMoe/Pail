@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - Selecting rows, transfer progress and editing a header or tag update only what changed. A header or tag being edited keeps its text and cursor when the object's details are read again.
 - Closing the inspector or a tool, choosing another object, or switching accounts stops the reads they started, instead of letting them finish in the background.
 - With the window closed to the tray, transfers, the steps that follow them and settings changes keep running, and the window shows their results when you open it again.
+- The current sidebar item, the current section in **Settings**, the current row of a tool's list and selected table rows share one neutral gray highlight in place of the blue one. Blue now marks only primary buttons, switches, checkboxes, check marks and links.
 
 ### Removed
 

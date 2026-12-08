@@ -336,14 +336,16 @@ func tabIndicator(g *markGroup, id any, active func() bool, tab ui.Element) {
 	})
 }
 
-// rowMark is the Selection fill behind the active row of a list (the sidebar,
-// a list of sections), built inside row as its first child. The active row goes
+// rowMark is the ActiveFill behind the current row of a list (the sidebar, a
+// list of sections), built inside row as its first child: the neutral fill of
+// a menu's cursor row, so that what is current looks the same everywhere. The
+// row adds the second cue (Text in place of TextMuted). The active row goes
 // under its neighbours (ZIndex -1) and the fill under the row's own content, so
 // it passes under every label on its way.
 func rowMark(g *markGroup, id any, active func() bool, row ui.Element) {
 	row.Style(s.When(active, s.ZIndex(-1)))
 	arrive(g, id, active, row, func(m ui.Element) {
-		m.Style(s.ZIndex(-1), s.Radius(RadiusControl), s.Background(s.Palette.Selection))
+		m.Style(s.ZIndex(-1), s.Radius(RadiusControl), s.Background(ldActiveFill))
 	})
 }
 

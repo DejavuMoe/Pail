@@ -178,7 +178,9 @@ func (a *app) transfersPanel() {
 			tabs := ui.TabsBase(a.transTabSig)
 			line := newMarkGroup()
 			says := [3]func(string) string{locales.TransfersTabActive, locales.TransfersTabCompleted, locales.TransfersTabFailed}
-			tabs.List.Style(style.Height(32), style.Gap(16), style.Align(style.Center)).Children(func() {
+			// 6px of room in each tab for its focus ring, taken back from the gap and
+			// the edges, so the labels stand where they did.
+			tabs.List.Style(style.Height(32), style.Gap(4), style.Margin(0, -6), style.Align(style.Center)).Children(func() {
 				for i := 0; i < 3; i++ {
 					idx := i
 					n := a.tabCount(idx)
@@ -186,17 +188,21 @@ func (a *app) transfersPanel() {
 					labelFn := func() string { return say(fmt.Sprint(n.Get())) }
 					on := func() bool { return a.transTabSig.Get() == idx }
 					tab := tabs.Tab().Group().Label(labelFn).Style(
-						style.Height(32), style.Align(style.Center), style.Justify(style.Center),
+						style.Height(32), style.Padding(0, 6),
 					)
+					ringInside(tab)
 					tab.Children(func() {
-						ui.Text(labelFn).Style(
-							style.FontSize(sizeSecondary), style.FontWeight(400),
-							style.TextColor(style.Palette.TextMuted),
-							style.GroupHover(style.TextColor(style.Palette.Text)),
-							style.When(on, style.FontWeight(500), style.TextColor(style.Palette.Text)),
-							style.SingleLine(true), style.FontFeatures("tnum"),
-						)
-						tabIndicator(line, idx, on, tab)
+						face := ui.Box().Style(style.Height(32), style.Align(style.Center), style.Justify(style.Center))
+						face.Children(func() {
+							ui.Text(labelFn).Style(
+								style.FontSize(sizeSecondary), style.FontWeight(400),
+								style.TextColor(style.Palette.TextMuted),
+								style.GroupHover(style.TextColor(style.Palette.Text)),
+								style.When(on, style.FontWeight(500), style.TextColor(style.Palette.Text)),
+								style.SingleLine(true), style.FontFeatures("tnum"),
+							)
+							tabIndicator(line, idx, on, face)
+						})
 					})
 				}
 			})

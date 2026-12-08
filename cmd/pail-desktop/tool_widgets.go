@@ -10,9 +10,10 @@ import (
 
 // Widgets shared by the tool views (rules, MIME, multipart, CloudFront, sync).
 
-// tableThemeMemo derives a reactive *ui.Theme for tables: the Selection token
-// as Accent and InactiveAccent, 8 spacing units (30px) per row, and secondary
-// text size. When edges is false (the object table), Border is transparent so
+// tableThemeMemo derives a reactive *ui.Theme for tables: ActiveFill as Accent
+// (the fill of a chosen row, with Text on it: neutral, as the current row of
+// the sidebar; the row's Accent check box is its second cue), 8 spacing units
+// (30px) per row, and secondary text size. When edges is false (the object table), Border is transparent so
 // column resize edges do not show at rest; tableHeaderLine draws the header's
 // 1px bottom hairline instead.
 func tableThemeMemo(edges bool) *ui.Memo[*ui.Theme] {
@@ -24,7 +25,7 @@ func tableThemeMemo(edges bool) *ui.Memo[*ui.Theme] {
 		if !edges {
 			rowTheme.Border = s.Transparent
 		}
-		rowTheme.Accent, rowTheme.AccentText = k.Selection, k.Text
+		rowTheme.Accent, rowTheme.AccentText = k.ActiveFill, k.Text
 		rowTheme.Spacing = tableSpacing
 		rowTheme.FontSize = sizeSecondary
 		return &rowTheme
@@ -32,7 +33,7 @@ func tableThemeMemo(edges bool) *ui.Memo[*ui.Theme] {
 }
 
 // themedTable wraps body in a reactive ui.Themed container configured for Pail
-// tables (Selection highlight, 30px row height, 12px cells).
+// tables (ActiveFill highlight, 30px row height, 12px cells).
 func themedTable(edges bool, body func()) ui.Element {
 	return ui.Themed(tableThemeMemo(edges)).Style(
 		s.Grow(1), s.MinHeight(0), s.MinWidth(0), s.Background(s.Transparent),
@@ -40,7 +41,7 @@ func themedTable(edges bool, body func()) ui.Element {
 }
 
 // toolTable builds a MyGo ui.Table of a tool's rows inside Pail's table theme
-// (30px rows, Selection highlight, 12px cells) and returns the
+// (30px rows, ActiveFill highlight, 12px cells) and returns the
 // *ui.TableElement for chaining .Select, .SelectMany, .Label, etc. items
 // returns the tool's immutable snapshot of rows, key a row's stable key (the
 // selection's), cell a row's cell, label (when not nil) its name for screen
@@ -108,9 +109,15 @@ func anyTable(rows func() []any, key func(any) string, cols []ui.TableColumn, ce
 	themedTable(true, func() {
 		tb = ui.Table(rows, key, cols, cell).RowHeight(tableRowH)
 		tb.Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
+		quietRows(tb.Rows.Element)
+		tb.HeaderCell(func(cell ui.Element, _ int) { ringInside(cell) })
 	})
 	return tb
 }
+
+// quietRows turns off the focus ring of a table's rows: the table clips it to
+// a stray line under the header, and the chosen rows say where the keys are.
+func quietRows(rows ui.Element) { rows.FocusRing(false) }
 
 // tableHeaderLine is the 1px line under a table's header, for a table built
 // without the theme's Border (themedTable(false, ...)): it spans the table's
@@ -211,14 +218,15 @@ func chip(icon, text string, col s.Color, danger bool) {
 }
 
 // toolListRow is the frame of a row in a tool's left-hand list: 8px outside,
-// 12px inside, the Selection tint when chosen (the hue is the cue a neutral
-// fill lacks, as in the object table). Returns the row for .OnClick(...).
+// 12px inside, ActiveFill when chosen, as the sidebar's current row (a row with
+// an icon steps it up to Text, as syncRow does). Returns the row for
+// .OnClick(...).
 func toolListRow[B ui.BoolValue](key string, on B) ui.Element {
-	return ui.Row().Key(key).Checked(on).Style(
+	return ringInside(ui.Row().Key(key).Checked(on).Style(
 		s.Margin(0, 8), s.Padding(8, 12), s.Gap(8), s.Radius(RadiusControl), s.Align(s.Center),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
-		s.Checked(s.Background(s.Palette.Selection)),
-	)
+		s.Checked(s.Background(ldActiveFill)),
+	))
 }
 
 // paneScroll is the scrolling body of a pane: it takes the height left and

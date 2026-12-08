@@ -195,7 +195,7 @@ func (n *settingsRail) spied() string {
 }
 
 // navRow is one row of a list of sections (the Settings rail, the nav of the
-// bucket settings dialog): 28px high, Selection fill and Text for the current
+// bucket settings dialog): 28px high, ActiveFill and Text for the current
 // one, TextMuted for the others (two cues). The fill comes from the row that
 // was current before; g is the list's mark.
 func navRow(g *markGroup, key, label string, on func() bool) ui.Element {
@@ -205,6 +205,7 @@ func navRow(g *markGroup, key, label string, on func() bool) ui.Element {
 		style.Hover(style.Background(style.Palette.SurfaceHover)),
 		style.When(on, style.Background(style.Transparent)),
 	)
+	ringInside(row)
 	return row.Children(func() {
 		currentFill(g, key, on, row)
 		ui.Text(label).Style(
@@ -397,7 +398,7 @@ func themePicker(sel *ui.Signal[int], label string, picks []themePick) ui.Elemen
 }
 
 // themeThumb is a window in t's colours: a sidebar (with side) and a list
-// with one row chosen, its mark in the palette's Accent.
+// with one row chosen: ActiveFill, and its checkbox in the palette's Accent.
 func themeThumb(t tokens, side bool) {
 	bar := func(w float32, col style.Color) {
 		ui.Box().Style(style.Width(w), style.Height(3), style.Background(col))
@@ -414,7 +415,7 @@ func themeThumb(t tokens, side bool) {
 		}
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(6, 5), style.Gap(3)).Children(func() {
 			bar(14, t.TextMuted)
-			ui.Row().Style(style.Height(5), style.Background(t.Selection)).Children(func() {
+			ui.Row().Style(style.Height(5), style.Background(t.ActiveFill)).Children(func() {
 				ui.Box().Style(style.Width(5), style.Background(t.Accent))
 			})
 			bar(18, t.BorderStrong)

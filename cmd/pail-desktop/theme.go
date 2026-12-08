@@ -15,26 +15,29 @@ import (
 // through s.Palette.*, ld*, or the helpers below.
 //
 // Color discipline: neutrals carry the interface. The accent appears only in
-// selection, focus, progress / active indicators and folder icons; Danger
-// only on destructive actions. Icons are otherwise monochrome.
+// primary buttons, controls that are on (switch, checkbox, check mark), links,
+// focus, progress / active indicators and folder icons; Danger only on
+// destructive actions. Icons are otherwise monochrome. What is current or
+// chosen (a row, a nav item, a menu's cursor) is ActiveFill everywhere; the
+// Selection hue is for selected text, the marquee and drop targets.
 //
 // State discipline: a selected or "on" state never relies
 // on a fill alone. Neutral fills differ by too little (about 1.2:1), so every
-// on-state adds a second cue: a raised segment with a border, an Accent icon,
-// the Selection hue, or a heavier weight with Text instead of TextMuted.
+// on-state adds a second cue: a raised segment with a border, an Accent mark,
+// or Text (and a heavier weight) instead of TextMuted.
 // theme_test.go enforces the contrast floors for both palettes.
 type tokens struct {
 	Background, Sidebar, Surface         s.Color // canvas, source list, inputs and buttons
 	Card                                 s.Color // a group of rows set on the canvas (Settings); controls on it stay Surface
 	SurfaceHover, SurfacePressed         s.Color
-	ActiveFill                           s.Color // selected sidebar item, active toggle (always with a second cue)
+	ActiveFill                           s.Color // the current or chosen row anywhere, active toggle (always with a second cue)
 	Track, Raised                        s.Color // segmented-control track and its selected segment
 	ControlOff                           s.Color // switch track while off
 	Border, BorderStrong                 s.Color // hairlines; input and button outlines
 	Text, TextMuted, TextSubtle          s.Color // TextSubtle: placeholders, counts, separators only
 	Accent, AccentHover, AccentPressed   s.Color
 	AccentText                           s.Color
-	Selection, Focus, FolderIcon         s.Color
+	Selection, Focus, FolderIcon         s.Color // Selection: selected text, marquee, drop target; never a row
 	Danger, DangerText, Warning, Success s.Color
 	Scrim, ScrimSoft                     s.Color // modal backdrop; the lighter one behind the command palette
 

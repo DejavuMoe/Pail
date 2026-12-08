@@ -36,7 +36,9 @@ const (
 // returns it: fill, radius, and the edge. In the light theme the edge is a
 // soft shadow (ShadowPopover or ShadowDialog); in the dark theme, where a
 // shadow cannot be seen, it is a 1px BorderStrong outline (the shadow token is
-// transparent there). Callers add their own size and padding.
+// transparent there). The edge is neutral in both and never the Focus colour:
+// a panel that takes the keyboard (a menu, a dialog) turns its focus ring off.
+// Callers add their own size and padding.
 //
 // A toast (overlayTip) is filled with Inverse in both themes, which already
 // stands out from the window, so it gets no outline in the dark theme.

@@ -528,6 +528,8 @@ func (a *app) table() {
 					Style(style.Grow(1), style.MinHeight(0))
 			})
 
+			quietRows(tb.Rows.Element)
+			tb.HeaderCell(func(cell ui.Element, _ int) { ringInside(cell) })
 			a.rowsTable = tb
 			a.drag.syncBounds = func() { syncBounds(tb) }
 			ui.OnCleanup(func() {

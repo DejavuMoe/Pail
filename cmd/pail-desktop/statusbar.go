@@ -118,6 +118,7 @@ func (a *app) tookIndicator() {
 				style.Hover(style.Background(style.Palette.SurfaceHover)),
 				style.When(a.opsOpenSig, style.Background(style.Palette.SurfacePressed)),
 			)
+		ringInside(b)
 		b.Children(func() {
 			ui.Icon(icons.Get("history")).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted))
 			ui.Show(func() bool { return textMemo.Get() != "" }, func() {

@@ -285,8 +285,8 @@ func dangerOutlineButton(label string, disabled bool) ui.Element {
 	).Children(func() { buttonLabel(label, s.Palette.Danger) })
 }
 
-// currentFill is an alias for rowMark: the Selection fill behind the active
-// row of a list (sidebar, section rail).
+// currentFill is an alias for rowMark: the ActiveFill behind the current row
+// of a list (sidebar, section rail).
 func currentFill(g *markGroup, id any, active func() bool, row ui.Element) {
 	rowMark(g, id, active, row)
 }
@@ -351,3 +351,8 @@ func tipIfCut[V ui.StringValue](el ui.Element, tip V) ui.Element {
 		return readStringValue(tip)
 	})
 }
+
+// ringInside draws el's focus ring inside its edge. A ring outside is cut
+// where the element touches its neighbours or the edge of what clips it: a row
+// of a list, a tab in its strip, a table's header cell, the account button.
+func ringInside(el ui.Element) ui.Element { return el.FocusRingOffset(-2) }

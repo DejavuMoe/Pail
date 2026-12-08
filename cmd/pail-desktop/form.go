@@ -281,7 +281,9 @@ func selectBoxDetail(label string, value *ui.Signal[string], opts []choiceDetail
 // reactive function.
 func selectBoxDetailFn(label string, value *ui.Signal[string], opts func() []choiceDetail, placeholder string, width float32) ui.Element {
 	sel := ui.SelectBase(value)
-	sel.Trigger.Key("sel:"+label).Label(label).Style(
+	// The box shows the keyboard as a text field does, by its Focus outline: a
+	// ring around that outline would be a second one.
+	sel.Trigger.Key("sel:"+label).Label(label).FocusRing(false).Style(
 		s.Height(controlH), s.Padding(0, 8), s.Gap(6), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Background(s.Palette.Surface),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -326,7 +328,9 @@ func selectBoxDetailFn(label string, value *ui.Signal[string], opts func() []cho
 		fadeIn(panel)
 		cur := value.Peek()
 		for _, o := range ui.Untrack(opts) {
-			item := sel.Item(o.Value)
+			// The row with the keyboard is the highlighted one (FocusHighlight):
+			// it needs no ring as well.
+			item := sel.Item(o.Value).FocusRing(false)
 			listRow(item, rowSpec{
 				Label:          o.Label,
 				Secondary:      o.Secondary,

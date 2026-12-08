@@ -233,7 +233,7 @@ func TestSidebarFillTravels(t *testing.T) {
 	k := tokensFor(false)
 	from, to := h.rectOf("acme-assets"), h.rectOf("acme-backups")
 	// 12 from the window's edge is inside the row (8) and left of its icon (16).
-	filled := func(r ui.Rect) bool { return near(h.tt.Image().RGBAAt(12, int(r.Y+r.H/2)), k.Selection, 2) }
+	filled := func(r ui.Rect) bool { return near(h.tt.Image().RGBAAt(12, int(r.Y+r.H/2)), k.ActiveFill, 2) }
 	if !filled(from) || filled(to) {
 		t.Fatalf("the fill is not on the open bucket: %v, %v", filled(from), filled(to))
 	}

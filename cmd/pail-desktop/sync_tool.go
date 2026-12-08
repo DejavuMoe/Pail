@@ -797,7 +797,8 @@ func (a *app) syncRow(key string, on func() bool, text *ui.Memo[syncRowText], cl
 	row := toolListRow(key, on)
 	row.Children(func() {
 		ui.DynamicOn(icon.Get, func(name string) {
-			ui.Icon(icons.Get(name)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted), style.NoShrink(true))
+			ui.Icon(icons.Get(name)).Style(style.FontSize(14), style.TextColor(style.Palette.TextMuted),
+				style.When(on, style.TextColor(style.Palette.Text)), style.NoShrink(true))
 		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			ui.Text(func() string { return text.Get().name }).Style(style.FontSize(sizeBody), style.FontWeight(500), style.TextColor(style.Palette.Text), style.SingleLine(true))

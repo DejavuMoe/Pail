@@ -429,7 +429,7 @@ func (a *app) versionRow(f *versionsForm, v core.Version, item func() core.Versi
 		Style(
 			s.Padding(4, 8), s.Radius(RadiusControl), s.Gap(6), s.Align(s.Center), s.NoShrink(true),
 			s.Hover(s.Background(s.Palette.SurfaceHover)),
-			s.Checked(s.Background(s.Palette.Selection)),
+			s.Checked(s.Background(ldActiveFill)),
 		)
 	btn.Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
