@@ -574,11 +574,12 @@ func BenchmarkSelectionSig(b *testing.B) {
 	}
 }
 
-// The chosen rows show ActiveFill, the neutral fill of every current row, while
-// the table has the keyboard focus, and SurfacePressed (mygo's own, from v0.11)
-// once the focus is elsewhere (the search box here), in both themes: neither is
-// a hue, and the checked boxes tell what is chosen.
-func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
+// The chosen rows show ActiveFill, the neutral fill of every current row, with
+// the keyboard focus in the table and once it is elsewhere (the search box
+// here), in both themes (rowHover overrides MyGo's SurfacePressed for a chosen
+// row without the focus): neither is a hue, and the checked boxes tell what is
+// chosen.
+func TestChosenRowsKeepFillWithoutTheFocus(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		h := newHarness(t, theme)
 		h.mustClick("acme-assets")
@@ -599,8 +600,8 @@ func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 		}
 		h.tt.Key(ui.Cmd, ui.KeyF) // the search box: Ctrl+F, ⌘F on macOS
 		h.settle()
-		if got := fill(); !near(got, k.SurfacePressed, 3) {
-			t.Errorf("%s: chosen row fill %v without the focus, want SurfacePressed %v", theme, got, k.SurfacePressed)
+		if got := fill(); !near(got, k.ActiveFill, 3) {
+			t.Errorf("%s: chosen row fill %v without the focus, want ActiveFill %v", theme, got, k.ActiveFill)
 		}
 		h.expectChosen("README.txt", "manifest.json")
 	}
