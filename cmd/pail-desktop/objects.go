@@ -614,10 +614,7 @@ func (a *app) dropHintRoom() float32 {
 	if a.bodyHMemo != nil {
 		bh = a.bodyHMemo.Get()
 	}
-	rows := a.rowsSig.Peek()
-	if a.rowsSig != nil {
-		rows = a.rowsSig.Get()
-	}
+	rows := a.rowsSig.Get()
 	room := bh - topBarH - pathBarH - tableBodyTop - float32(len(rows))*tableRowH
 	if a.selectedCount() >= 2 {
 		room -= selBarH

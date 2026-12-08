@@ -177,12 +177,6 @@ func textAreaBox(value *ui.Signal[string], label, placeholder string, height flo
 	return in
 }
 
-// selectNone is selectBox for a value that may be "" (the none choice).
-// MyGo 1.0 SelectBase handles "" natively as a comparable string option.
-func selectNone(label string, value *ui.Signal[string], opts []choice, width float32) ui.Element {
-	return selectBox(label, value, opts, width)
-}
-
 // paneBar is the 40px strip above a list or table: ghost buttons on the left.
 func paneBar(key string, children func()) {
 	ui.Row().Key(key).Style(s.Height(40), s.Padding(0, 8), s.Gap(2), s.Align(s.Center), s.NoShrink(true)).Children(children)

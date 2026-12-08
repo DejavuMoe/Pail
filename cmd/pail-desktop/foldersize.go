@@ -100,7 +100,13 @@ func (a *app) knownFolderSize(folderKey string) (int64, bool) {
 		return 0, false
 	}
 	sizes := a.sizes.Peek()
-	if fs, ok := a.sizeOf(&sizes, a.scopeSig.Peek(), folderKey); ok && fs.state == sizeReady {
+	return a.knownSizeIn(&sizes, a.scopeSig.Peek(), folderKey)
+}
+
+// knownSizeIn is knownFolderSize in sizes and the scope sc, which a sort reads
+// once for all its comparisons.
+func (a *app) knownSizeIn(sizes *folderSizes, sc Scope, folderKey string) (int64, bool) {
+	if fs, ok := a.sizeOf(sizes, sc, folderKey); ok && fs.state == sizeReady {
 		return fs.est.Bytes, true
 	}
 	return 0, false

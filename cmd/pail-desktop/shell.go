@@ -156,7 +156,7 @@ func (a *app) view() {
 				ui.Show(a.transfersOpenSig, func() {
 					// Through a.split like the other two dividers, so it takes their
 					// neutral colours, not the Accent.
-					a.split(&a.fxTrans, true, a.transHSig, func() { a.body() }, func() { a.transfersPanel() }).
+					a.split(true, a.transHSig, func() { a.body() }, func() { a.transfersPanel() }).
 						Second().
 						Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 96})
 				}, func() {
@@ -209,7 +209,7 @@ func (a *app) welcome() {
 
 // body is sidebar | main | inspector.
 func (a *app) body() {
-	a.split(&a.fxSide, false, a.sidebarWSig, func() { a.sidebar() }, func() { a.mainColumn() })
+	a.split(false, a.sidebarWSig, func() { a.sidebar() }, func() { a.mainColumn() })
 }
 
 // mainColumn is everything right of the sidebar: the full-width top bar, and
@@ -221,7 +221,7 @@ func (a *app) mainColumn() {
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		a.topBar()
 		ui.Show(inspShown, func() {
-			a.split(&a.fxInsp, false, a.inspWSig, func() { a.mainArea() }, func() { a.inspector() }).
+			a.split(false, a.inspWSig, func() { a.mainArea() }, func() { a.inspector() }).
 				Second().
 				Limits(ui.SplitLimits{SecondMin: 260, SecondMax: 520})
 		}, func() {

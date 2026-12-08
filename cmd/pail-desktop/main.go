@@ -109,7 +109,7 @@ func main() {
 	a.themeSet = mygo.Theme.SetSource
 	// The language choice ("" follows the system) is read before the first frame.
 	a.lang = loadLanguageChoice()
-	// MyGo v1.0.0-beta.2 has no setter that only shows a language:
+	// MyGo v1.0.0-beta.5 has no setter that only shows a language:
 	// App.SetLocale applies it on the main thread and keeps it there too
 	// (saveLocale: a small file in the user data folder, or the macOS
 	// defaults), unless MYGO_LOCALE chose the language at start. That

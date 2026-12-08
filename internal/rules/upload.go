@@ -95,11 +95,15 @@ func Evaluate(rules []UploadRule, bucket, key string) (UploadOptions, error) {
 
 // Select picks first match independently for headers+metadata, storage
 // class, SSE, and compression. Empty categories do not claim precedence.
-// MatchedRules includes only rules contributing a selected category. The rules
-// must have passed Validate: callers that evaluate many keys against one saved
-// rule set validate once instead of once per key.
+// MatchedRules includes only rules contributing a selected category. Headers and
+// Metadata are nil when the selected rule sets none: read them, do not write.
+// The rules must have passed Validate: callers that evaluate many keys against
+// one saved rule set validate once instead of once per key.
 func Select(rules []UploadRule, bucket, key string) UploadOptions {
-	out := UploadOptions{Headers: map[string]string{}, Metadata: map[string]string{}}
+	if len(rules) == 0 {
+		return UploadOptions{}
+	}
+	var out UploadOptions
 	headersSelected := false
 	for _, r := range rules {
 		if r.Disabled || !Match(r.BucketPattern, bucket) || !Match(r.KeyPattern, key) {
@@ -107,6 +111,12 @@ func Select(rules []UploadRule, bucket, key string) UploadOptions {
 		}
 		selected := false
 		if !headersSelected && (len(r.Headers) > 0 || len(r.Metadata) > 0) {
+			if len(r.Headers) > 0 {
+				out.Headers = make(map[string]string, len(r.Headers))
+			}
+			if len(r.Metadata) > 0 {
+				out.Metadata = make(map[string]string, len(r.Metadata))
+			}
 			for k, v := range r.Headers {
 				out.Headers[http.CanonicalHeaderKey(k)] = v
 			}

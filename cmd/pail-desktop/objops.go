@@ -179,7 +179,7 @@ func countRow(est func() estState) {
 
 // countLine is a count summary in 13px / 500, after a 12px Spinner while counting.
 func countLine(counting bool, summary string) {
-	countLineBound(func() bool { return counting }, str(summary))
+	countLineBound(func() bool { return counting }, lit(summary))
 }
 
 // countLineBound is countLine whose parts are bindings.

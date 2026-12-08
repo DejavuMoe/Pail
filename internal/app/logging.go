@@ -64,6 +64,7 @@ var (
 var lgSecretVals struct {
 	sync.RWMutex
 	list []string
+	held map[string]int // secrets redacted while a call holds them, and how many calls do
 }
 
 // lgAddSecret registers a literal secret value (keyring contents, secrets that
@@ -83,6 +84,33 @@ func lgAddSecret(v string) {
 		lgSecretVals.list = lgSecretVals.list[1:]
 	}
 	lgSecretVals.list = append(lgSecretVals.list, v)
+}
+
+// lgHoldSecret redacts v until the returned function is called: for a secret
+// that only matters while an operation handles it, such as the vault's master
+// password (or any password typed in a failed attempt), which must not stay in
+// the process-wide list for as long as the app runs. Holds count, and never
+// release what lgAddSecret registered.
+func lgHoldSecret(v string) (release func()) {
+	if len(v) < 6 {
+		return func() {}
+	}
+	lgSecretVals.Lock()
+	if lgSecretVals.held == nil {
+		lgSecretVals.held = map[string]int{}
+	}
+	lgSecretVals.held[v]++
+	lgSecretVals.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			lgSecretVals.Lock()
+			defer lgSecretVals.Unlock()
+			if lgSecretVals.held[v]--; lgSecretVals.held[v] <= 0 {
+				delete(lgSecretVals.held, v)
+			}
+		})
+	}
 }
 
 // lgFoldAt reports whether lit, which is lower case, may start at s[i] in any
@@ -169,6 +197,11 @@ func redact(s string) string {
 	}
 	lgSecretVals.RLock()
 	for _, v := range lgSecretVals.list {
+		if strings.Contains(s, v) {
+			s = strings.ReplaceAll(s, v, redacted)
+		}
+	}
+	for v := range lgSecretVals.held {
 		if strings.Contains(s, v) {
 			s = strings.ReplaceAll(s, v, redacted)
 		}

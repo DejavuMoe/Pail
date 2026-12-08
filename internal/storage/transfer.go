@@ -27,8 +27,12 @@ import (
 type TransferOptions struct {
 	PartSize    int64 // 0 = default (5 MiB upload/download, 64 MiB copy)
 	Concurrency int   // 0 = default
-	Size        int64 // expected total bytes (downloads); 0 = unknown
-	Progress    func(int64)
+	Size        int64 // expected total bytes (downloads); 0 = unknown, unless SizeKnown
+	// SizeKnown says Size is exact, 0 included (an empty object): a download
+	// then fails with ErrSizeExceeded at the first byte written beyond it,
+	// rather than fill the disk with what a gateway sends and be checked after.
+	SizeKnown bool
+	Progress  func(int64)
 }
 
 func (o TransferOptions) validate() error {
@@ -96,6 +100,26 @@ func (p *progressWriter) WriteAt(b []byte, off int64) (int, error) {
 	n, err := p.w.WriteAt(b, off)
 	p.c.add(int64(n))
 	return n, err
+}
+
+// ErrSizeExceeded reports a download whose service sent more bytes than the
+// expected size (TransferOptions.SizeKnown).
+var ErrSizeExceeded = errors.New("the service sent more bytes than the object has")
+
+// boundedWriter refuses any write that reaches beyond size: nothing past it is
+// ever written, and hit says that one was refused.
+type boundedWriter struct {
+	w    io.WriterAt
+	size int64
+	hit  atomic.Bool // a write was refused
+}
+
+func (b *boundedWriter) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 || off > b.size || int64(len(p)) > b.size-off {
+		b.hit.Store(true)
+		return 0, ErrSizeExceeded
+	}
+	return b.w.WriteAt(p, off)
 }
 
 // errRangeIgnored reports a service that answered a ranged GET with the whole
@@ -251,6 +275,11 @@ func (c *Client) Download(ctx context.Context, in *s3.GetObjectInput, w io.Write
 	if opts.Progress != nil {
 		w = &progressWriter{w: w, c: &counter{size: opts.Size, report: opts.Progress}}
 	}
+	var bound *boundedWriter
+	if opts.SizeKnown {
+		bound = &boundedWriter{w: w, size: opts.Size}
+		w = bound
+	}
 	d := tm.New(rangeCheckClient{c.sdk}, func(o *tm.Options) {
 		o.PartSizeBytes = defaultTransferPart
 		if opts.PartSize > 0 {
@@ -269,6 +298,10 @@ func (c *Client) Download(ctx context.Context, in *s3.GetObjectInput, w io.Write
 	var n int64
 	if out != nil {
 		n = aws.ToInt64(out.ContentLength)
+	}
+	if err != nil && bound != nil && bound.hit.Load() {
+		// The transfer manager reports a failed write as text; say what it was.
+		return n, ErrSizeExceeded
 	}
 	if errors.Is(err, errRangeIgnored) {
 		// A canceled download is reported as canceled, whichever response was

@@ -309,3 +309,29 @@ func TestAccountDialogCDNValidation(t *testing.T) {
 		t.Errorf("saved template %q", got)
 	}
 }
+
+// Only a web address launches the browser: whatever else the link holds (a
+// file, a script, another program, credentials, no host) is refused with a
+// toast and nothing is opened.
+func TestOpenExternalRefusesWhatIsNotAWebAddress(t *testing.T) {
+	t.Parallel()
+	for _, u := range []string{"file:///C:/Windows/System32/calc.exe", "javascript:alert(1)", "ms-msdt:/id", "https://", "https:///path", "https://user:pw@cdn.example.com/k", "cdn.example.com/k", "http://%zz/", ""} {
+		if checkWebURL(u) == nil {
+			t.Errorf("%q passes as a web address", u)
+		}
+	}
+	for _, u := range []string{"https://cdn.example.com/k", "http://localhost:9000/b/k", "HTTPS://CDN.example.com/a%20b"} {
+		if err := checkWebURL(u); err != nil {
+			t.Errorf("%q: %v", u, err)
+		}
+	}
+	h := newHarness(t, "light")
+	opened := h.opener()
+	h.a.openExternal("file:///etc/passwd")
+	h.waitToast("Could not open the link: not a web address")
+	select {
+	case u := <-opened:
+		t.Fatalf("opened %q", u)
+	case <-time.After(200 * time.Millisecond):
+	}
+}

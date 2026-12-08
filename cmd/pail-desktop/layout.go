@@ -122,9 +122,6 @@ func (st *layoutState) metrics(in layoutIn) layoutMetrics {
 	return m
 }
 
-// splitFx identifies one Split divider on appPanes.
-type splitFx struct{}
-
 // splitDragHold is how long after its last move a divider still counts as
 // dragged: the Split does not say whether the pointer is still down.
 const splitDragHold = 200 * time.Millisecond
@@ -133,7 +130,7 @@ const splitDragHold = 200 * time.Millisecond
 // divider colours of the design (BorderStrong at hover, TextSubtle while
 // dragged or with the keyboard on it) instead of Accent and Focus. The panes are built under the real theme via
 // ui.Themed so zero c.SetTheme calls happen inside the view body.
-func (a *app) split(_ *splitFx, vertical bool, sizeSig *ui.Signal[float32], first, second func()) *ui.SplitElement {
+func (a *app) split(vertical bool, sizeSig *ui.Signal[float32], first, second func()) *ui.SplitElement {
 	c := ui.Current()
 	dragging := ui.NewSignal(false)
 	var cancelHold func()

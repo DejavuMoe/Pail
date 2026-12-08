@@ -356,7 +356,7 @@ func (s *Service) runUpload(ctx context.Context, r *run, j uploadJob) error {
 			}
 			defer func() { tmp.Close(); os.Remove(tmp.Name()) }()
 			get := &s3.GetObjectInput{Bucket: aws.String(j.Dest.Bucket), Key: aws.String(key), IfMatch: aws.String(h.etag)}
-			if _, err := c.Download(ctx, get, tmp, storage.TransferOptions{Size: h.size}); err != nil {
+			if _, err := c.Download(ctx, get, tmp, storage.TransferOptions{Size: h.size, SizeKnown: true}); err != nil {
 				return classify(op, err)
 			}
 			digest := sha256.New()

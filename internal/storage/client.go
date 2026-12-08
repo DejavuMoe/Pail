@@ -154,9 +154,53 @@ func newHTTPClient(insecureSkipVerify bool, proxyURL string, http1Only bool) *ht
 		return t
 	}
 	if http1Only {
-		return &http.Client{Transport: throttledTransport{base: transport(false)}}
+		return &http.Client{Transport: throttledTransport{base: transport(false)}, CheckRedirect: checkRedirect}
 	}
-	return &http.Client{Transport: throttledTransport{base: transport(true), uploads: &uploadRoute{h1: transport(false)}}}
+	return &http.Client{Transport: throttledTransport{base: transport(true), uploads: &uploadRoute{h1: transport(false)}}, CheckRedirect: checkRedirect}
+}
+
+// checkRedirect is the client's redirect policy: the default one (ten hops),
+// except that a redirect to another origin is not followed when the request
+// carries a session token or a customer-provided encryption key. The Go client
+// drops Authorization there but copies every other header, and these two are
+// credentials just the same. The redirect response is returned instead, which
+// the SDK reads as an error and, for a regional redirect, retries with its own
+// fresh signature.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if !sameOrigin(via[len(via)-1].URL, req.URL) && carriesSecret(req.Header) {
+		return http.ErrUseLastResponse
+	}
+	return nil
+}
+
+// sameOrigin reports whether a and b have the same scheme, host and port.
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) && strings.EqualFold(a.Hostname(), b.Hostname()) && originPort(a) == originPort(b)
+}
+
+func originPort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+// carriesSecret reports whether h holds a session token or a customer-provided
+// key (of the object, or of the source of a copy).
+func carriesSecret(h http.Header) bool {
+	for k := range h {
+		k = strings.ToLower(k)
+		if k == "x-amz-security-token" || strings.HasPrefix(k, "x-amz-server-side-encryption-customer-key") || strings.HasPrefix(k, "x-amz-copy-source-server-side-encryption-customer-key") {
+			return true
+		}
+	}
+	return false
 }
 
 func (cfg Config) validate() error {

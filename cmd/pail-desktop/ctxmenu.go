@@ -331,7 +331,6 @@ type menuShown struct {
 	open   bool
 	gen    uint64
 	owner  string
-	depth  int
 	kbd    int
 	cur    [menuDepth]int
 	parent [menuDepth]int
@@ -347,7 +346,7 @@ func (a *app) menuChanged() { a.showMenu(a.menuOpen()) }
 // what they read of a.popup, and whether it shows.
 func (a *app) showMenu(open bool) {
 	m := &a.popup
-	st := menuShown{open: open, gen: m.gen, owner: m.owner, depth: len(m.levels), kbd: m.kbd}
+	st := menuShown{open: open, gen: m.gen, owner: m.owner, kbd: m.kbd}
 	for i := range st.cur {
 		st.cur[i], st.parent[i] = -1, -1
 		if i < len(m.levels) {

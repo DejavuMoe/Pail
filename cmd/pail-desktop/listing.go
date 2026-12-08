@@ -257,7 +257,7 @@ func (a *app) rebuildRows() {
 	rows, byKey := sc.all, sc.byKey
 	if q == "" {
 		if byKey == nil {
-			byKey = indexRows(rows)
+			byKey = indexRows(rows, a.spareIndex(sc))
 			sc.byKey = byKey
 		}
 	} else {
@@ -267,7 +267,7 @@ func (a *app) rebuildRows() {
 				rows = append(rows, e)
 			}
 		}
-		byKey = indexRows(rows)
+		byKey = indexRows(rows, a.spareIndex(sc))
 	}
 	a.rowsDirty, a.sizeDirty = false, false
 	a.sortBySeen = slices.Clone(order)
@@ -296,6 +296,11 @@ func (a *app) sortEntries(sortBy []ui.SortOrder) ([]Entry, []string, []int32) {
 		}
 		return i
 	}
+	var sizes folderSizes // the folder sizes and scope, read once rather than per comparison
+	var scope Scope
+	if a.sizes != nil && slices.ContainsFunc(sortBy, func(s ui.SortOrder) bool { return s.Column == "size" }) {
+		sizes, scope = a.sizes.Peek(), a.scopeSig.Peek()
+	}
 	var exts []string // the Type column's keys, made once rather than per comparison
 	for _, s := range sortBy {
 		if s.Column == "type" {
@@ -322,8 +327,8 @@ func (a *app) sortEntries(sortBy []ui.SortOrder) ([]Entry, []string, []int32) {
 			case "size":
 				if x.Folder {
 					// Folders whose size is known sort by it; the others, as if empty.
-					xs, _ := a.knownFolderSize(x.Key)
-					ys, _ := a.knownFolderSize(y.Key)
+					xs, _ := a.knownSizeIn(&sizes, scope, x.Key)
+					ys, _ := a.knownSizeIn(&sizes, scope, y.Key)
 					d = cmp.Compare(xs, ys)
 				} else {
 					d = cmp.Compare(x.Size, y.Size)
@@ -472,8 +477,27 @@ func (a *app) shareRaw() {
 // text of their keys and names.
 func listingBytes(n int) int64 { return int64(n) * (int64(unsafe.Sizeof(Entry{})) + 64) }
 
-func indexRows(rows []Entry) map[string]int {
-	byKey := make(map[string]int, len(rows))
+// spareIndex is the index of the shown rows when the rebuild is about to replace
+// it, so that indexRows can fill it again rather than allocate another. It is
+// nil when it may be the cache's own (the unfiltered rows, kept to be shown
+// again): that one has as many entries as the cache has rows.
+func (a *app) spareIndex(sc *sortedCache) map[string]int {
+	if sc.byKey != nil && len(a.byKey) == len(sc.byKey) {
+		return nil
+	}
+	return a.byKey
+}
+
+// indexRows is the position of each row by key. It fills reuse, emptied, when
+// one is given and its capacity is not far more than the rows need (a map never
+// shrinks); the caller owns it from then on.
+func indexRows(rows []Entry, reuse map[string]int) map[string]int {
+	byKey := reuse
+	if byKey == nil || len(byKey) > 2*len(rows) {
+		byKey = make(map[string]int, len(rows))
+	} else {
+		clear(byKey)
+	}
 	for i, e := range rows {
 		byKey[e.Key] = i
 	}
