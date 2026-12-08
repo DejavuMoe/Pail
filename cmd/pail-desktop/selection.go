@@ -10,7 +10,7 @@ import (
 // derive and make (tests pin that unchanged turns build nothing), and the
 // selection's signature edit_props.go compares (selectionSig).
 type viewCache struct {
-	builds struct{ keys, selSum, folderSum, shown, sorted, clip, folded, rowText, bucketRows int }
+	builds struct{ keys, selSum, folderSum, shown, sorted, folded, rowText, bucketRows int }
 	// bucketRowsLive is how many rows of the sidebar's bucket list are made.
 	bucketRowsLive int
 

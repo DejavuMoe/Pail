@@ -939,34 +939,6 @@ func (a *app) markRows(cut, deleted *ui.Set[string]) {
 	deleted.Replace(keys...)
 }
 
-// clipIndex is the clipboard's keys as a set (inClip), for the slice it was
-// made from: the clipboard is written by clipboard.go, so the set is made
-// again when the slice is another.
-type clipIndex struct {
-	keys []string
-	set  map[string]struct{}
-}
-
-// inClip reports whether key is on the in-app clipboard. The set is made once
-// per clipboard so cut-row checks stay O(1).
-func (a *app) inClip(key string) bool {
-	keys := a.mg.clip.Peek().keys
-	c := &a.clipIdx
-	if len(keys) == 0 {
-		return false
-	}
-	if !sameSlice(keys, c.keys) {
-		a.vc.builds.clip++
-		set := make(map[string]struct{}, len(keys))
-		for _, k := range keys {
-			set[k] = struct{}{}
-		}
-		c.keys, c.set = keys, set
-	}
-	_, ok := c.set[key]
-	return ok
-}
-
 // rowText is what the cells of a row of the object table say.
 type rowText struct {
 	label string // the check box's, for assistive technology
