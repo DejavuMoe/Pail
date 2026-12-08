@@ -4,6 +4,13 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.1] - 2026-12-08
+
+### Fixed
+
+- Closing a dialog, menu or popup while the window was redrawing could make Pail quit unexpectedly. It now closes normally.
+- The mouse wheel moved long lists, such as the object table and the bucket list, in jumps. It scrolls them smoothly again.
+
 ## [0.9.0] - 2026-12-08
 
 ### Added
