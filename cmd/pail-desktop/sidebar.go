@@ -98,6 +98,7 @@ func (a *app) accountButton() {
 		})
 		ui.Icon(icons.Get("chevron-down")).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 	})
+	ringInside(btn)
 	a.buttonMenu(btn, "account", locales.CommonAccount, func(m *menuBuilder) {
 		ac := a.account()
 		for _, x := range a.accountsSig.Peek() {
@@ -181,11 +182,12 @@ func (a *app) sidebarItem(id string, icon *ui.SVG, name, region func() string, d
 		s.Checked(s.Background(s.Transparent)),
 		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
 	)
+	ringInside(row)
 	row.Children(func() {
 		rowMark(&a.navMark, id, on.Get, row)
 		ui.Icon(icon).Style(
 			s.FontSize(14), s.TextColor(s.Palette.TextMuted),
-			s.When(on, s.TextColor(s.Palette.Accent)),
+			s.When(on, s.TextColor(s.Palette.Text)), // the second cue beside the fill
 		)
 		ui.Text(name).Style(
 			s.FontSize(sizeBody), s.TextColor(s.Palette.Text),

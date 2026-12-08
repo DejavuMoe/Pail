@@ -563,7 +563,23 @@ func (a *app) menuLayer() {
 					}
 				})
 				layer.Children(func() {
-					a.menuRootAnchor(winSize)
+					// keys has the keyboard while the menu shows. It is the one element
+					// of the modal layer that takes the focus, so the layer moves the
+					// focus to it as it opens and keeps how the focus showed:
+					// Element.Focus would show it as the keyboard's, ringing the menu
+					// and, once it closed, the button a click opened it from. It has
+					// no size and no ring: the highlighted row says where the keys are.
+					gen := a.popup.gen
+					keys := ui.Box().Key("menu-keys").
+						Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).
+						TabStop(false).FocusRing(false).
+						OnKey(a.menuOnKey).
+						OnFocusLeave(func() {
+							if a.menuOpen() && a.popup.gen == gen {
+								a.closeMenu()
+							}
+						})
+					a.menuRootAnchor(keys, winSize)
 				})
 			})
 		})
@@ -571,32 +587,39 @@ func (a *app) menuLayer() {
 }
 
 // menuRootAnchor places the anchor box inside the modal layer and mounts the
-// root menu panel (and recursively any open submenus) via ui.AttachTo.
-func (a *app) menuRootAnchor(winSize ui.Reader[ui.Size]) {
+// root menu panel (and recursively any open submenus) via ui.AttachTo. holder
+// has the keyboard (menuLayer).
+func (a *app) menuRootAnchor(holder ui.Element, winSize ui.Reader[ui.Size]) {
 	m := &a.popup
 	var target ui.Element
 	place := ui.Placement{Side: ui.SideBottom, Align: s.Start, EdgeMargin: menuWindowMargin}
+	// PassThrough finds the hover again as it is set, which can leave an element
+	// that went (the row of the menu a click just chose from) and so write a
+	// signal. Bound to the menu showing (true here), it is set in the binding's
+	// apply, not in this body (as a mark's, motion.go).
+	shown := func() bool { return a.menuSig.Get().open }
 	if m.point {
 		target = ui.Box().Key("menu-point").
 			Style(s.Position(s.Absolute), s.Left(m.x), s.Top(m.y), s.Width(0), s.Height(0)).
-			PassThrough(true)
+			PassThrough(shown)
 	} else {
 		r := m.anchor.Bounds()
 		target = ui.Box().Key("menu-anchor").
 			Style(s.Position(s.Absolute), s.Left(r.X), s.Top(r.Y), s.Width(r.W), s.Height(r.H)).
-			PassThrough(true)
+			PassThrough(shown)
 		place.Offset = 4
 		winW := winSize.Peek().Width
 		if winW > 0 && r.X+menuMaxW > winW-menuWindowMargin && r.X+r.W > winW-r.X {
 			place.Align = s.End
 		}
 	}
-	a.renderMenuLevel(0, target, place, ui.Element{}, winSize)
+	a.renderMenuLevel(0, target, place, holder, winSize)
 }
 
 // renderMenuLevel mounts level li attached to target, and recursively mounts
-// level li+1 whenever a submenu of level li is open.
-func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, rootPanel ui.Element, winSize ui.Reader[ui.Size]) {
+// level li+1 whenever a submenu of level li is open. holder has the keyboard
+// (menuLayer): it is told which row the keys are on.
+func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, holder ui.Element, winSize ui.Reader[ui.Size]) {
 	c := ui.Current()
 	m := &a.popup
 	if li >= len(m.levels) {
@@ -636,16 +659,6 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 		fadeIn(panel)
 		// Absorb clicks on panel padding so they don't fall through to the backdrop.
 		panel.KeepFocus().OnPointer(func(ui.PointerEvent) {})
-
-		if li == 0 {
-			rootPanel = panel
-			gen := m.gen
-			panel.Focusable().AutoFocus().OnKey(a.menuOnKey).OnFocusLeave(func() {
-				if a.menuOpen() && a.popup.gen == gen {
-					a.closeMenu()
-				}
-			})
-		}
 
 		tall := func() bool {
 			maxH := winSize.Get().Height - 2*menuWindowMargin
@@ -717,13 +730,13 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 				kbd := min(m.kbd, len(m.levels)-1)
 				curLv := m.levels[kbd]
 				if curLv.cur >= 0 && curLv.cur < len(curLv.rows) && curLv.rows[curLv.cur] != (ui.Element{}) {
-					rootPanel.ActiveDescendant(curLv.rows[curLv.cur])
+					holder.ActiveDescendant(curLv.rows[curLv.cur])
 					if curLv.reveal {
 						curLv.reveal = false
 						curLv.rows[curLv.cur].ScrollIntoView(ui.ScrollIntoViewOptions{})
 					}
 				} else {
-					rootPanel.ActiveDescendant(ui.Element{})
+					holder.ActiveDescendant(ui.Element{})
 				}
 			})
 		}
@@ -737,7 +750,7 @@ func (a *app) renderMenuLevel(li int, target ui.Element, place ui.Placement, roo
 		}, func(parentIdx int) {
 			if parentIdx >= 0 && parentIdx < len(lv.rows) && lv.rows[parentIdx] != (ui.Element{}) {
 				subPlace := ui.Placement{Side: ui.SideRight, Align: s.Start, Offset: 4, EdgeMargin: menuWindowMargin}
-				a.renderMenuLevel(li+1, lv.rows[parentIdx], subPlace, rootPanel, winSize)
+				a.renderMenuLevel(li+1, lv.rows[parentIdx], subPlace, holder, winSize)
 			}
 		})
 	})

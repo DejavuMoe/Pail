@@ -574,10 +574,10 @@ func BenchmarkSelectionSig(b *testing.B) {
 	}
 }
 
-// The chosen rows show Selection while the table has the keyboard focus, and
-// SurfacePressed (mygo's own, from v0.11) once the focus is elsewhere (the
-// search box here), in both themes: the fill tells where the keys go, and the
-// checked boxes still tell what is chosen.
+// The chosen rows show ActiveFill, the neutral fill of every current row, while
+// the table has the keyboard focus, and SurfacePressed (mygo's own, from v0.11)
+// once the focus is elsewhere (the search box here), in both themes: neither is
+// a hue, and the checked boxes tell what is chosen.
 func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 	for _, theme := range []string{"light", "dark"} {
 		h := newHarness(t, theme)
@@ -594,8 +594,8 @@ func TestChosenRowsGrayWithoutTheFocus(t *testing.T) {
 			}
 			return px(h.tt.Image(), r.X+r.W/2, r.Y+r.H/2) // between its texts
 		}
-		if got := fill(); !near(got, k.Selection, 3) {
-			t.Errorf("%s: chosen row fill %v with the focus, want Selection %v", theme, got, k.Selection)
+		if got := fill(); !near(got, k.ActiveFill, 3) {
+			t.Errorf("%s: chosen row fill %v with the focus, want ActiveFill %v", theme, got, k.ActiveFill)
 		}
 		h.tt.Key(ui.Cmd, ui.KeyF) // the search box: Ctrl+F, ⌘F on macOS
 		h.settle()

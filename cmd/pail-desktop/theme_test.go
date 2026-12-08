@@ -69,20 +69,19 @@ func TestTokenContrastFloors(t *testing.T) {
 			{"ActiveFill on Sidebar", k.ActiveFill, k.Sidebar, 1.17},
 			{"ActiveFill on Background", k.ActiveFill, k.Background, 1.17},
 			{"Raised on Track", k.Raised, k.Track, 1.2},
-			{"Selection on Background", k.Selection, k.Background, 1.2},
-			{"Selection on Surface (palette row)", k.Selection, k.Surface, 1.17},
 			// Overlay rows (overlay.go): the highlight is the cursor's one look.
 			{"ActiveFill on Surface (highlighted row)", k.ActiveFill, k.Surface, 1.2},
 			{"Text on ActiveFill", k.Text, k.ActiveFill, 7},
 			{"TextMuted on ActiveFill (icon, group, shortcut)", k.TextMuted, k.ActiveFill, 4.5},
 			{"Accent on ActiveFill (check)", k.Accent, k.ActiveFill, 4.5},
 			{"Danger on ActiveFill (destructive menu row)", k.Danger, k.ActiveFill, 4.5},
-			// The current item of the sidebar and of Settings' rail: Selection.
-			{"Selection on Sidebar (current item)", k.Selection, k.Sidebar, 1.17},
+			// Selection is the tint of chosen text and of what a drag takes in (the
+			// marquee, a drop target): never the fill of a row.
+			{"Selection on Surface (chosen text in a field)", k.Selection, k.Surface, 1.17},
+			{"Selection on Background (marquee)", k.Selection, k.Background, 1.2},
 			{"Text on Selection", k.Text, k.Selection, 7},
-			{"TextMuted on Selection (region)", k.TextMuted, k.Selection, 4.5},
-			// The object table's check boxes: filled on chosen and hovered rows.
-			{"Accent on Selection (chosen row's box)", k.Accent, k.Selection, 3},
+			// The object table's check boxes: filled on chosen (ActiveFill, above)
+			// and hovered rows.
 			{"Accent on SurfaceHover (hovered row's box)", k.Accent, k.SurfaceHover, 3},
 			// Toasts and tooltips: the inverse chip and its text.
 			{"InverseText on Inverse", k.InverseText, k.Inverse, 7},

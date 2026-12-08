@@ -132,9 +132,10 @@ func TestColoursCrossFade(t *testing.T) {
 	}
 }
 
-// TestInactiveWindowKeepsSelectionColor pins that losing window focus never
-// overwrites opaque Selection fills (sidebar, Settings rail) with Accent.
-func TestInactiveWindowKeepsSelectionColor(t *testing.T) {
+// TestInactiveWindowKeepsCurrentFill pins that the current row of a list of
+// sections (sidebar, Settings rail) is the neutral ActiveFill, and that losing
+// window focus never overwrites it with Accent.
+func TestInactiveWindowKeepsCurrentFill(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		mode string
@@ -151,13 +152,13 @@ func TestInactiveWindowKeepsSelectionColor(t *testing.T) {
 			t.Fatalf("%s: Appearance rail row not found", tc.mode)
 		}
 		px, py := int(r.X+r.W-4), int(r.Y+r.H/2)
-		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.Selection, 2) {
-			t.Fatalf("%s active: rail fill = %v, want Selection %v", tc.mode, got, tc.want.Selection)
+		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.ActiveFill, 2) {
+			t.Fatalf("%s active: rail fill = %v, want ActiveFill %v", tc.mode, got, tc.want.ActiveFill)
 		}
 		h.tt.SetWindowActive(false)
 		h.tt.Frame()
-		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.Selection, 2) {
-			t.Errorf("%s inactive: rail fill = %v, want Selection %v (must not become Accent %v)", tc.mode, got, tc.want.Selection, tc.want.Accent)
+		if got := h.tt.Image().RGBAAt(px, py); !near(got, tc.want.ActiveFill, 2) {
+			t.Errorf("%s inactive: rail fill = %v, want ActiveFill %v (must not become Accent %v)", tc.mode, got, tc.want.ActiveFill, tc.want.Accent)
 		}
 	}
 }

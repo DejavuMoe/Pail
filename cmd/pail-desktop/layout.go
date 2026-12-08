@@ -131,7 +131,7 @@ const splitDragHold = 200 * time.Millisecond
 
 // split is ui.Split or ui.SplitVertical, filling the room it is given, with the
 // divider colours of the design (BorderStrong at hover, TextSubtle while
-// dragged) instead of Accent. The panes are built under the real theme via
+// dragged or with the keyboard on it) instead of Accent and Focus. The panes are built under the real theme via
 // ui.Themed so zero c.SetTheme calls happen inside the view body.
 func (a *app) split(_ *splitFx, vertical bool, sizeSig *ui.Signal[float32], first, second func()) *ui.SplitElement {
 	c := ui.Current()
@@ -168,6 +168,9 @@ func (a *app) split(_ *splitFx, vertical bool, sizeSig *ui.Signal[float32], firs
 		base := readTheme()
 		k := readTok()
 		th := *base
+		// The divider's focus ring is a line the length of the window: neutral,
+		// as the line of a drag is.
+		th.Focus = k.TextSubtle
 		if dragging.Get() {
 			th.Accent = k.TextSubtle
 		} else {

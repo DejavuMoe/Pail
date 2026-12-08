@@ -20,9 +20,9 @@ func near(got color.Color, want s.Color, tol int) bool {
 	return d(r, want.R) <= tol && d(g, want.G) <= tol && d(b, want.B) <= tol
 }
 
-// A chosen row keeps the Selection fill when the window goes inactive: the
-// dark text on it stays readable.
-func TestChosenRowKeepsSelectionInactive(t *testing.T) {
+// A chosen row keeps its neutral ActiveFill when the window goes inactive: it
+// never turns to the Accent, and the text on it stays readable.
+func TestChosenRowKeepsFillInactive(t *testing.T) {
 	t.Parallel()
 	for _, theme := range []string{"light", "dark"} {
 		t.Run(theme, func(t *testing.T) {
@@ -34,8 +34,8 @@ func TestChosenRowKeepsSelectionInactive(t *testing.T) {
 				h.tt.SetWindowActive(active)
 				h.settle()
 				r := h.a.rowRects["manifest.json"]
-				if got := px(h.tt.Image(), r.X+r.W/2, r.Y+2); !near(got, k.Selection, 3) {
-					t.Errorf("active=%v: the chosen row is %v, want Selection %v", active, got, k.Selection)
+				if got := px(h.tt.Image(), r.X+r.W/2, r.Y+2); !near(got, k.ActiveFill, 3) {
+					t.Errorf("active=%v: the chosen row is %v, want ActiveFill %v", active, got, k.ActiveFill)
 				}
 			}
 		})
