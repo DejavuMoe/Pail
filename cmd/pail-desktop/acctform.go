@@ -36,9 +36,6 @@ func (f *acctForm) st() *formStore[acctState] {
 func (f *acctForm) now() acctState             { return f.st().Peek() }
 func (f *acctForm) update(fn func(*acctState)) { f.st().Update(fn) }
 
-// busy reports whether a save or a test is running.
-func (f *acctForm) busy() bool { return f.now().busy() }
-
 // acctState is one opening of the account dialog.
 type acctState struct {
 	id      int    // which opening: an answer that carries another is not for this form

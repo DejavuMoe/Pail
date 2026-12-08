@@ -653,3 +653,29 @@ func (h *harness) hasExactText(s string) bool {
 	h.tt.Frame()
 	return slices.Contains(h.tt.Texts(), s)
 }
+
+// busy reports whether a save or a test is running.
+func (f *acctForm) busy() bool { return f.now().busy() }
+
+// pop takes the oldest closure alone (tests choose the order of completions).
+func (q *uiQueue) pop() (func(), bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.fns) == 0 {
+		return nil, false
+	}
+	fn := q.fns[0]
+	q.fns[0] = nil
+	q.fns = q.fns[1:]
+	if len(q.fns) == 0 {
+		q.fns = nil
+	}
+	return fn, true
+}
+
+// len is how many closures wait.
+func (q *uiQueue) len() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.fns)
+}
