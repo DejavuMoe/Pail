@@ -448,7 +448,7 @@ func TestSyncRunKeepsANewerPreview(t *testing.T) {
 	h.waitFor("the preview again", func() bool { return s.pv.Peek() != nil })
 	h.settle()
 	h.a.syncAskRun()
-	nextCompletion(t, h.a)()
+	h.settle()
 	if s.pv.Peek() != nil {
 		t.Fatal("the accepted run left its own preview on screen")
 	}
