@@ -477,3 +477,15 @@ func TestWaitGroupBacklogCountsQueuedAndPausedFiles(t *testing.T) {
 	}
 	wait(t, s, c)
 }
+
+// GroupProgress returns the progress of a group while any member is running
+// or retained (like TaskGroup).
+func (s *Service) GroupProgress(id string) (GroupProgress, bool) {
+	s.q.mu.Lock()
+	defer s.q.mu.Unlock()
+	g := s.q.groups[id]
+	if g == nil {
+		return GroupProgress{}, false
+	}
+	return s.groupProgressLocked(id, g, time.Now()), true
+}

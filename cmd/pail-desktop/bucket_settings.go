@@ -295,13 +295,6 @@ func (a *app) openBucketSettings(name string) {
 	a.ensureVersioning(a.accountIDSig.Peek(), name)
 }
 
-// cur is the chosen section and a copy of its state as it stands.
-func (bs *bucketSettings) cur() (bsSection, *cfgState) {
-	sec := bsSections[bs.st().Peek().section]
-	v := bs.sec(sec.cfg).Peek()
-	return sec, &v
-}
-
 // ---- loading -----------------------------------------------------------------------------
 
 // cfgReq is what the read of the open dialog is for: this opening, this

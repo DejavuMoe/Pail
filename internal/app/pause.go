@@ -92,21 +92,6 @@ type savedScanFailure struct {
 	Unit      *scanUnit `json:"unit,omitempty"`
 }
 
-// Pausable reports whether Pause accepts id: a per-file transfer or a scan
-// that is queued or running, or a group with such a task.
-func (s *Service) Pausable(id string) bool {
-	q := &s.q
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if t := q.tasks[id]; t != nil {
-		return canPause(t.spec) && (t.pub.Status == StatusQueued || t.pub.Status == StatusRunning)
-	}
-	if g := q.groups[id]; g != nil {
-		return g.pausable > 0 || g.scans > g.scansPaused
-	}
-	return false
-}
-
 // membersLocked returns the task id or the members of group id, in
 // submission order. Caller holds q.mu.
 func (s *Service) membersLocked(id string) []*task {

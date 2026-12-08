@@ -71,9 +71,6 @@ func (u *updateUI) st() *formStore[updState] {
 	return u.form
 }
 
-// now is where the update stands.
-func (u *updateUI) now() updState { return u.st().Peek() }
-
 // updater is the selfupdate.Updater for the saved source and proxy.
 func (a *app) updater(ctx context.Context) (*selfupdate.Updater, error) {
 	proxy, err := a.svc.ProxyURL(ctx)
@@ -425,9 +422,6 @@ func (a *app) updateStatusRow(u updState, last time.Time) {
 		}
 	}, notes...)
 }
-
-// update edits where the update stands.
-func (u *updateUI) update(fn func(*updState)) { u.st().Update(fn) }
 
 // quitAccepted is the moment a quit can no longer be canceled (OnWillQuit):
 // no update begins to replace the files of the installation from here on, so
