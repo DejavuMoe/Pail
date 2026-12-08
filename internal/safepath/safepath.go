@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// ErrExists is returned by Publish when the target exists and overwrite is false.
+// ErrExists is returned by Move when the target exists and overwrite is false.
 var ErrExists = errors.New("safepath: target already exists")
 
 // ErrUnsafe wraps every rejection made by Join.
@@ -161,21 +161,12 @@ func Seal(f *os.File, mtime time.Time) error {
 	return f.Sync()
 }
 
-// Publish moves the finished temporary file tmp to final. The file is fsynced
-// first; the caller must have closed its own handle (Windows cannot rename an
-// open file). With overwrite the target is replaced; without it the move is
+// Move moves the finished temporary file tmp to final. The file is on disk
+// already (Seal) and the caller has closed its handle (Windows cannot rename
+// an open file). With overwrite the target is replaced; without it the move is
 // atomic where the OS and file system allow and falls back to Lstat+rename on
 // file systems that cannot (exFAT, SMB, FUSE). ErrExists is returned (wrapped)
 // when the target exists and overwrite is false. tmp is left in place on error.
-func Publish(tmp, final string, overwrite bool) error {
-	if err := syncFile(tmp); err != nil {
-		return err
-	}
-	return Move(tmp, final, overwrite)
-}
-
-// Move is Publish for a temporary file that is on disk already (Seal): it
-// only moves the file.
 func Move(tmp, final string, overwrite bool) error {
 	// A temporary file next to its target (every download) proves that the
 	// directory exists.
@@ -195,15 +186,6 @@ func Move(tmp, final string, overwrite bool) error {
 	}
 	SyncDir(filepath.Dir(final))
 	return nil
-}
-
-func syncFile(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 // publishLstat is the non-atomic fallback: it narrows but does not close the
