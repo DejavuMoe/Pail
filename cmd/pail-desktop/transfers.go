@@ -257,18 +257,14 @@ func (a *app) transfersPanel() {
 	})
 }
 
-// progressBar is the fixed 160x4 bar; frac is 0..1, danger paints it Danger.
+// progressBar is the fixed 160x4 bar; frac is 0..1.
 // The fill snaps to the whole pixel of each new fraction. It does not ease: a
 // task reports about ten times a second and the bar is 160 px wide, so a
 // report moves it by a pixel or two at most, while an ease that its next
 // target interrupts never settles, and the window would draw (and rebuild its
 // view) at the display's rate for as long as a transfer runs. Given a
 // function, the width is a binding: a report re-runs it, and builds nothing.
-func progressBar[F float64 | func() float64](frac F, danger bool) {
-	fill := style.Palette.Accent
-	if danger {
-		fill = style.Palette.Danger
-	}
+func progressBar[F float64 | func() float64](frac F) {
 	width := func(f float64) float32 { return float32(math.Round(max(0, min(1, f)) * colProgress)) }
 	var w style.Attr
 	switch f := any(frac).(type) {
@@ -278,7 +274,7 @@ func progressBar[F float64 | func() float64](frac F, danger bool) {
 		w = style.Width(func() float32 { return width(f()) })
 	}
 	ui.Box().Style(style.Width(colProgress), style.Height(4), style.Radius(RadiusBar), style.Background(style.Palette.Border), style.NoShrink(true), style.Overflow(style.Clip)).Children(func() {
-		ui.Box().Style(style.Height(4), style.Radius(RadiusBar), w, style.Background(fill))
+		ui.Box().Style(style.Height(4), style.Radius(RadiusBar), w, style.Background(style.Palette.Accent))
 	})
 }
 
@@ -386,7 +382,7 @@ func (a *app) taskRow(r *ui.Store[trRow]) {
 					gap()
 				} else {
 					frac := r.Select(func(r *trRow) float64 { f, _ := taskProgress(r.t); return f })
-					progressBar(frac.Get, false)
+					progressBar(frac.Get)
 					bytesCell(text(func(t *Task) string { _, s := taskProgress(*t); return s }))
 					speedCell(text(func(t *Task) string {
 						switch {
@@ -547,7 +543,7 @@ func (a *app) groupRow(r *ui.Store[trRow]) {
 					ui.Text(locales.TransfersPaused).Style(style.FontSize(sizeSecondary), style.TextColor(style.Palette.TextMuted))
 				})
 			} else {
-				progressBar(frac.Get, false) // empty while nothing is known
+				progressBar(frac.Get) // empty while nothing is known
 			}
 			cell(colBytes, true, files, bytes, mutedAttr, subtleAttr)
 			cell(colSpeed, false, speed, hint, subtleAttr, subtleAttr)

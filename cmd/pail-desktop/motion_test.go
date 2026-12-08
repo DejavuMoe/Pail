@@ -489,7 +489,7 @@ func TestProgressBarSnapsToANewFraction(t *testing.T) {
 	view := func() {
 		themedRoot(ui.NewSignal("light"), false, func() {
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background), style.Padding(20)).Children(func() {
-				ui.Dynamic(func() { progressBar(frac.Get(), false) })
+				ui.Dynamic(func() { progressBar(frac.Get()) })
 			})
 		})
 	}

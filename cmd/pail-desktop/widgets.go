@@ -98,20 +98,15 @@ func noText[V ui.StringValue](v V) bool {
 // iconButton is a 24x24 borderless icon button with hover and pressed
 // states, for places outside a ui.Toolbar (rows, headers).
 func iconButton[L ui.StringValue](icon *ui.SVG, label L) ui.Element {
-	return iconButtonOff(icon, label, false)
+	return iconButtonFull(icon, label, label)
 }
 
 // iconButtonTip is iconButton whose tooltip says more than its name.
 func iconButtonTip[L, T ui.StringValue](icon *ui.SVG, label L, tip T) ui.Element {
-	return iconButtonFull(icon, label, tip, false)
+	return iconButtonFull(icon, label, tip)
 }
 
-// iconButtonOff is iconButton that can be disabled: 0.4 opacity and no hover.
-func iconButtonOff[L ui.StringValue](icon *ui.SVG, label L, disabled bool) ui.Element {
-	return iconButtonFull(icon, label, label, disabled)
-}
-
-func iconButtonFull[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled bool) ui.Element {
+func iconButtonFull[L, T ui.StringValue](icon *ui.SVG, label L, tip T) ui.Element {
 	b := ui.ButtonBase().Label(label).Tooltip(tip).Style(
 		s.Width(24), s.Height(24), s.Radius(RadiusControl),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -119,9 +114,6 @@ func iconButtonFull[L, T ui.StringValue](icon *ui.SVG, label L, tip T, disabled 
 		s.Pressed(s.Background(s.Palette.SurfacePressed)),
 		s.Disabled(s.Opacity(0.4), s.Background(s.Transparent)),
 	)
-	if disabled {
-		b.Disabled(true)
-	}
 	return b.Children(func() {
 		ui.Icon(icon).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 	})
