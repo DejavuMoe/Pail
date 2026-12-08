@@ -229,7 +229,7 @@ func TestMultipartUploadDownloadRoundTrip(t *testing.T) {
 	if err != nil || aws.ToInt64(head.ContentLength) != int64(len(payload)) || !strings.HasSuffix(strings.Trim(aws.ToString(head.ETag), `"`), "-3") {
 		t.Fatalf("not a 3-part object: %v %v", head, err)
 	}
-	// Download through the same path the app uses: temp file next to the target, then publish.
+	// Download through the same path the app uses: temp file next to the target, then seal and move.
 	dir := t.TempDir()
 	target, err := safepath.Join(dir, "out/"+key)
 	if err != nil {
@@ -243,13 +243,16 @@ func TestMultipartUploadDownloadRoundTrip(t *testing.T) {
 	if err != nil || n != int64(len(payload)) {
 		t.Fatalf("download n=%d err=%v", n, err)
 	}
+	if err := safepath.Seal(tmp, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := tmp.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if downProgress.Load() != int64(len(payload)) {
 		t.Fatalf("download progress %d", downProgress.Load())
 	}
-	if err := safepath.Publish(tmp.Name(), target, false); err != nil {
+	if err := safepath.Move(tmp.Name(), target, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(target)
@@ -258,7 +261,7 @@ func TestMultipartUploadDownloadRoundTrip(t *testing.T) {
 	}
 	tmp2, _ := safepath.CreateTemp(filepath.Dir(target))
 	tmp2.Close()
-	if err := safepath.Publish(tmp2.Name(), target, false); !errors.Is(err, safepath.ErrExists) {
+	if err := safepath.Move(tmp2.Name(), target, false); !errors.Is(err, safepath.ErrExists) {
 		t.Fatalf("existing target must not be replaced: %v", err)
 	}
 }

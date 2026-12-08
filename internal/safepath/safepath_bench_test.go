@@ -47,7 +47,10 @@ func BenchmarkPublishSmallFile(b *testing.B) {
 						err = Move(f.Name(), final, false)
 					default:
 						_ = os.Chtimes(f.Name(), mtime, mtime)
-						if err = Publish(f.Name(), final, false); err == nil {
+						if err = flushByPath(f.Name()); err == nil {
+							err = Move(f.Name(), final, false)
+						}
+						if err == nil {
 							_ = os.Remove(f.Name()) // the cleanup that ran after every download
 						}
 					}
@@ -59,4 +62,15 @@ func BenchmarkPublishSmallFile(b *testing.B) {
 			})
 		})
 	}
+}
+
+// flushByPath reopens the closed file at path to flush it, as a download did
+// before Seal flushed through the handle that wrote the file.
+func flushByPath(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
 }

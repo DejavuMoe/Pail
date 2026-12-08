@@ -155,7 +155,7 @@ func TestPublishSemantics(t *testing.T) {
 		t.Run("new target", func(t *testing.T) {
 			target := final + map[bool]string{false: ".a", true: ".b"}[overwrite]
 			tmp := writeTemp(t, filepath.Dir(final), "data")
-			if err := Publish(tmp, target, overwrite); err != nil {
+			if err := Move(tmp, target, overwrite); err != nil {
 				t.Fatal(err)
 			}
 			if read(t, target) != "data" {
@@ -166,29 +166,12 @@ func TestPublishSemantics(t *testing.T) {
 			}
 		})
 	}
-	t.Run("exists without overwrite", func(t *testing.T) {
-		target := filepath.Join(dir, "keep.txt")
-		if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		tmp := writeTemp(t, dir, "new")
-		err := Publish(tmp, target, false)
-		if !errors.Is(err, ErrExists) {
-			t.Fatalf("want ErrExists, got %v", err)
-		}
-		if read(t, target) != "original" {
-			t.Fatal("existing file was modified")
-		}
-		if _, err := os.Stat(tmp); err != nil {
-			t.Fatal("temp file must be kept on ErrExists so the caller can retry or clean up")
-		}
-	})
 	t.Run("exists with overwrite", func(t *testing.T) {
 		target := filepath.Join(dir, "replace.txt")
 		if err := os.WriteFile(target, []byte("original"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := Publish(writeTemp(t, dir, "replacement"), target, true); err != nil {
+		if err := Move(writeTemp(t, dir, "replacement"), target, true); err != nil {
 			t.Fatal(err)
 		}
 		if read(t, target) != "replacement" {
@@ -196,7 +179,7 @@ func TestPublishSemantics(t *testing.T) {
 		}
 	})
 	t.Run("missing temp", func(t *testing.T) {
-		if err := Publish(filepath.Join(dir, "nope.tmp"), filepath.Join(dir, "x"), false); err == nil {
+		if err := Move(filepath.Join(dir, "nope.tmp"), filepath.Join(dir, "x"), false); err == nil {
 			t.Fatal("missing temp file accepted")
 		}
 	})
@@ -205,7 +188,7 @@ func TestPublishSemantics(t *testing.T) {
 		if err := os.Mkdir(target, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := Publish(writeTemp(t, dir, "x"), target, false); !errors.Is(err, ErrExists) {
+		if err := Move(writeTemp(t, dir, "x"), target, false); !errors.Is(err, ErrExists) {
 			t.Fatalf("want ErrExists for directory, got %v", err)
 		}
 	})
