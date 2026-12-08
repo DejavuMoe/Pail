@@ -107,6 +107,7 @@ jobs:
       - name: Formatting, workflow and release checks
         run: |
           test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+          go vet ./...
           go vet -tags pail_demo,pail_pprof ./cmd/pail-desktop
           # The version is the one go.mod pins, so the vet tool cannot drift from the library.
           go run "github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)" vet ./cmd/pail-desktop

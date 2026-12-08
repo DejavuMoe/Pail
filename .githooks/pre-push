@@ -1,0 +1,23 @@
+#!/bin/sh
+# Refuses a push to the GitHub mirror: GitHub (DejavuMoe/Pail) is read-only and
+# receives its commits from Forgejo. Git passes the remote's name and URL.
+# Enable with: git config core.hooksPath .githooks
+set -eu
+
+remote_name="${1:-}"
+remote_url="${2:-}"
+
+url=$(printf '%s' "$remote_url" | tr '[:upper:]' '[:lower:]')
+case "$url" in
+  *github.com[:/]dejavumoe/pail|*github.com[:/]dejavumoe/pail.git|*github.com[:/]dejavumoe/pail/)
+    cat >&2 <<MSG
+pre-push: refusing to push to $remote_name ($remote_url).
+
+GitHub (github.com/DejavuMoe/Pail) is a read-only mirror of Forgejo; it runs
+Actions, releases and issues, but takes no commits, merges or pushes from here.
+Push to Forgejo instead: ssh://git@ssh.via.moe/dejavu/Pail.git
+MSG
+    exit 1
+    ;;
+esac
+exit 0
