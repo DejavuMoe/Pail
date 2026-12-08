@@ -308,7 +308,6 @@ type appListing struct {
 	// of it) are replaced: what is derived from them is kept until then.
 	rawGen, rowsGen uint64
 	vc              viewCache   // build counters, and edit_props.go's selection signature (selection.go)
-	clipIdx         clipIndex   // the clipboard's keys as a set (inClip)
 	texts           rowTexts    // the cell texts of the rows made (objects.go)
 	rebuiltAt       time.Time   // when the rows were last rebuilt
 	rebuildWake     bool        // a timer is set to bring the next rebuild about

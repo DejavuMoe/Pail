@@ -54,14 +54,6 @@ func (a *app) copySelection(cut bool) {
 	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), keys: keys, cut: cut, gen: clipSeq})
 }
 
-// isCutRow reports whether key waits to be moved from the open folder.
-func (a *app) isCutRow(key string) bool {
-	c := a.mg.clip.Peek()
-	return c.cut && c.loc == a.scopeSig.Peek() && a.keyInClip(key)
-}
-
-func (a *app) keyInClip(key string) bool { return a.inClip(key) }
-
 // paste copies or moves the clipboard into the open folder, also from
 // another account (the objects then stream through Pail).
 func (a *app) paste() {
