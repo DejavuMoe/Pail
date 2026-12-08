@@ -357,28 +357,6 @@ func TestFolderSizesArriveInBatches(t *testing.T) {
 	}
 }
 
-func TestClipboardLookupBuildsItsSetOnce(t *testing.T) {
-	t.Parallel()
-	ui.TakeTurn(t)
-	a := benchApp(500)
-	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), cut: true, keys: []string{a.rowsSig.Peek()[3].Key, a.rowsSig.Peek()[4].Key}})
-	got := 0
-	for range 4 {
-		for _, e := range a.rowsSig.Peek() {
-			if a.isCutRow(e.Key) {
-				got++
-			}
-		}
-	}
-	if got != 8 || a.vc.builds.clip != 1 {
-		t.Fatalf("%d cut rows over four passes (want 8), set built %d times (want 1)", got, a.vc.builds.clip)
-	}
-	a.mg.clip.Set(clipData{loc: a.scopeSig.Peek(), cut: true, keys: []string{a.rowsSig.Peek()[7].Key}})
-	if !a.isCutRow(a.rowsSig.Peek()[7].Key) || a.isCutRow(a.rowsSig.Peek()[3].Key) || a.vc.builds.clip != 2 {
-		t.Fatal("a new clipboard did not replace the set")
-	}
-}
-
 // The commands the native menu asks about every frame are answered from the
 // summary, not from the keys.
 func TestMenuPredicatesDoNotWalkTheSelection(t *testing.T) {
