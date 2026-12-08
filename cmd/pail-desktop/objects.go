@@ -528,6 +528,7 @@ func (a *app) table() {
 			})
 
 			quietRows(tb.Rows.Element)
+			tb.Rows.RowStyle(rowHover())
 			tb.HeaderCell(func(cell ui.Element, _ int) { ringInside(cell) })
 			a.rowsTable = tb
 			a.drag.syncBounds = func() { syncBounds(tb) }
@@ -613,10 +614,7 @@ func (a *app) dropHintRoom() float32 {
 	if a.bodyHMemo != nil {
 		bh = a.bodyHMemo.Get()
 	}
-	rows := a.rowsSig.Peek()
-	if a.rowsSig != nil {
-		rows = a.rowsSig.Get()
-	}
+	rows := a.rowsSig.Get()
 	room := bh - topBarH - pathBarH - tableBodyTop - float32(len(rows))*tableRowH
 	if a.selectedCount() >= 2 {
 		room -= selBarH
@@ -678,17 +676,13 @@ func (a *app) rowCheck(e Entry, everyBox *ui.Memo[bool], hoverSel *ui.Selector[s
 		}
 	})
 	hit.OnPointer(func(ev ui.PointerEvent) {
-		a.dragSelCheckPointer(e.Key, ev)
+		over := ev.Kind == ui.PointerRelease && hit.Bounds().Contains(ev.Window)
+		a.dragSelCheckPointer(e.Key, ev, over)
 	})
-	// Assistive-technology click (mouse clicks are handled on PointerRelease in
-	// dragSelCheckPointer, which sets skipClick so OnClick does not double-fire).
-	hit.OnClick(func() {
-		if a.drag.skipClick {
-			a.drag.skipClick = false
-			return
-		}
-		a.toggleCheckRow(e.Key, ui.Current().Modifiers())
-	})
+	// Assistive-technology and keyboard click (mouse clicks are handled on
+	// PointerRelease in dragSelCheckPointer, which arms skipClick for the
+	// click MyGo fires right after it so OnClick does not double-fire).
+	hit.OnClick(func() { a.checkBoxClicked(e.Key, ui.Current().Modifiers()) })
 	hit.Children(func() {
 		ui.Themed(realTheme).Style(style.Background(style.Transparent)).Children(func() {
 			box := checkBox(func() checkState {

@@ -109,7 +109,7 @@ func main() {
 	a.themeSet = mygo.Theme.SetSource
 	// The language choice ("" follows the system) is read before the first frame.
 	a.lang = loadLanguageChoice()
-	// MyGo v1.0.0-beta.2 has no setter that only shows a language:
+	// MyGo v1.0.0-beta.5 has no setter that only shows a language:
 	// App.SetLocale applies it on the main thread and keeps it there too
 	// (saveLocale: a small file in the user data folder, or the macOS
 	// defaults), unless MYGO_LOCALE chose the language at start. That
@@ -238,8 +238,8 @@ func main() {
 		// With the tray icon, closing the window destroys it and Pail keeps
 		// running: its transfers finish. A quit (the tray's Quit Pail, the
 		// app's Quit, ⌘Q, logging out) closes it for real (window.go).
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.quitting = true })
-		mygo.App.OnQuitCanceled(func() { w.quitting = false })
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { w.beforeQuit() })
+		mygo.App.OnQuitCanceled(w.quitCanceled)
 		// Once the quit is accepted no update may begin to replace files, and
 		// the one that has finishes before the process can end: OnQuit is the
 		// last hook of every exit, a session ending and mygo's forced stop

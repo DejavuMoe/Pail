@@ -70,10 +70,10 @@ func TestResolveRemoteConflict(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if d.Key != tc.wantKey || d.Skip != tc.skip || d.CreateOnly != tc.create || (d.IfMatch != "") != tc.ifMatch {
+		if d.Key != tc.wantKey || d.skip() != tc.skip || d.createOnly() != tc.create || (d.ifMatch() != "") != tc.ifMatch {
 			t.Errorf("%s: got %+v", tc.name, d)
 		}
-		if d.Skip && d.Reason == "" {
+		if d.skip() && d.reason() == "" {
 			t.Errorf("%s: skip without reason", tc.name)
 		}
 	}
@@ -93,7 +93,7 @@ func TestWriteConditionalFallsBackWhenHeaderRejected(t *testing.T) {
 		}
 		return nil
 	}
-	if err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", CreateOnly: true}, write); err != nil {
+	if err := e.s.writeConditional(e.acc.ID, createOnlyKey("k"), write); err != nil {
 		t.Fatal(err)
 	}
 	if len(calls) != 2 || calls[0] != [2]string{"*", ""} || calls[1] != [2]string{"", ""} {
@@ -104,7 +104,7 @@ func TestWriteConditionalFallsBackWhenHeaderRejected(t *testing.T) {
 	}
 	// Known-unsupported: no conditional attempt at all.
 	calls = nil
-	if err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", IfMatch: `"e"`}, write); err != nil || len(calls) != 1 || calls[0] != [2]string{"", ""} {
+	if err := e.s.writeConditional(e.acc.ID, ifMatchKey("k", `"e"`), write); err != nil || len(calls) != 1 || calls[0] != [2]string{"", ""} {
 		t.Fatalf("second write calls %v err %v", calls, err)
 	}
 	// Saving the account clears the flag.
@@ -120,7 +120,7 @@ func TestWriteConditionalKeepsRealConflicts(t *testing.T) {
 	e := newS3Env(t)
 	precondition := &smithy.GenericAPIError{Code: "PreconditionFailed", Message: "At least one of the pre-conditions you specified did not hold"}
 	n := 0
-	err := e.s.writeConditional(e.acc.ID, conflictDecision{CreateOnly: true}, func(string, string) error { n++; return precondition })
+	err := e.s.writeConditional(e.acc.ID, createOnlyKey(""), func(string, string) error { n++; return precondition })
 	if !errors.Is(err, error(precondition)) || n != 1 || e.s.condWritesUnsupported(e.acc.ID) {
 		t.Fatalf("412 must surface once and not mark the provider: n=%d err=%v", n, err)
 	}
@@ -142,7 +142,7 @@ func TestCreateOnlyAgainstServer(t *testing.T) {
 		_, err := c.S3().PutObject(testCtx(t), in)
 		return classify("PutObject", err)
 	}
-	err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", CreateOnly: true}, put)
+	err := e.s.writeConditional(e.acc.ID, createOnlyKey("k"), put)
 	if !IsKind(err, ErrConflict) || e.s.condWritesUnsupported(e.acc.ID) {
 		t.Fatalf("want Conflict without marking provider, got %v", err)
 	}
@@ -156,7 +156,7 @@ func TestCreateOnlyAgainstServer(t *testing.T) {
 		}
 		return nil
 	})
-	if err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", CreateOnly: true}, put); err != nil {
+	if err := e.s.writeConditional(e.acc.ID, createOnlyKey("k"), put); err != nil {
 		t.Fatalf("fallback write: %v", err)
 	}
 	if !e.s.condWritesUnsupported(e.acc.ID) {
@@ -250,7 +250,7 @@ func TestFxPutObject501MarksAccount(t *testing.T) {
 				_, err := c.S3().PutObject(testCtx(t), in)
 				return classify("PutObject", err)
 			}
-			if err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", CreateOnly: true}, put); err != nil {
+			if err := e.s.writeConditional(e.acc.ID, createOnlyKey("k"), put); err != nil {
 				t.Fatalf("fallback write: %v", err)
 			}
 			if !e.s.condWritesUnsupported(e.acc.ID) {
@@ -280,7 +280,7 @@ func TestFxUploadManager501MarksAccount(t *testing.T) {
 		_, err := c.Upload(testCtx(t), in, storage.TransferOptions{})
 		return err
 	}
-	if err := e.s.writeConditional(e.acc.ID, conflictDecision{Key: "k", CreateOnly: true}, put); err != nil {
+	if err := e.s.writeConditional(e.acc.ID, createOnlyKey("k"), put); err != nil {
 		t.Fatalf("fallback write: %v", err)
 	}
 	if !e.s.condWritesUnsupported(e.acc.ID) {

@@ -81,7 +81,7 @@ func TestUploadBeyondTaskRetention(t *testing.T) {
 	seen := map[string]int{}
 	for _, l := range jsonLines(t, r.out) {
 		if l["type"] == "item" {
-			if l["status"] != app.ItemSucceeded {
+			if l["status"] != string(app.ItemSucceeded) { // JSON decodes it as a plain string
 				t.Fatalf("item %v", l)
 			}
 			seen[l["key"].(string)]++

@@ -563,7 +563,9 @@ func (s *Service) submitWith(spec taskSpec, registered func()) string {
 		q.active[spec.Group] = g
 		g.members = append(g.members, t)
 		t.grouped = true
-		if t.file = spec.Kind != KindOther; t.file {
+		// A scan is never a file of its group (taskSpec.Scan), whatever its
+		// kind: count keeps it out of the file counters, so files must too.
+		if t.file = spec.Kind != KindOther && !spec.Scan; t.file {
 			if !g.hasKind {
 				g.kind, g.hasKind = spec.Kind, true
 			}
@@ -817,7 +819,7 @@ func (s *Service) completeLocked(t *task) {
 		}
 		switch t.pub.Status {
 		case StatusSucceeded:
-			if t.pub.Kind != KindOther {
+			if t.file {
 				g.result.Succeeded += t.pub.ItemsDone - t.pub.ItemsFailed - t.pub.ItemsSkipped
 			}
 		case StatusCanceled:
@@ -1184,11 +1186,11 @@ func (s *Service) Retry(id string) (string, error) {
 		q.mu.Unlock()
 		return "", opErr(op, ErrNotFound, "no task %q", id)
 	}
-	switch t.pub.Status {
+	switch st := t.pub.Status; st { // read under q.mu: the task may be running
 	case StatusFailed, StatusPartiallyFailed, StatusCanceled:
 	default:
 		q.mu.Unlock()
-		return "", invalid(op, "task is %s; only failed, partially failed or canceled tasks can be retried", t.pub.Status)
+		return "", invalid(op, "task is %s; only failed, partially failed or canceled tasks can be retried", st)
 	}
 	spec := t.spec
 	var retry []ItemResult

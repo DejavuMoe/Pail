@@ -175,7 +175,7 @@ func TestDownloadAbsentThenAppears(t *testing.T) {
 		policy  ConflictPolicy
 		racer   string
 		want    string
-		item    string
+		item    ItemStatus
 		reason  string
 		mtimeFn func() time.Time
 	}{

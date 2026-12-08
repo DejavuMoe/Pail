@@ -4,6 +4,21 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.2] - 2026-12-08
+
+### Changed
+
+- Sorting large object tables and previewing sync jobs allocate less memory.
+- Cross-origin S3 redirects no longer forward session tokens or customer encryption keys; oversized listing and download responses are rejected before exhausting memory or disk; repeated pagination tokens stop bulk listings with an error; CDN templates reject invalid bucket hostnames and non-HTTP(S) links; and locking the vault clears the master password from diagnostic redaction memory.
+
+### Fixed
+
+- Moving the pointer over an unselected row in the object table or a tool table showed no background highlight. Hovered rows now show the neutral hover highlight, while selected rows keep their active highlight whether hovered or not.
+- Pressing `Esc` in an empty path-bar filter box left the filter box open instead of folding it back. It now folds as expected.
+- Canceling a drag or releasing the pointer away from a row's checkbox could cause the next click on a checkbox to be ignored. The next click now works immediately.
+- Switching away from and back to an object's **Permissions** tab while a permission change was saving could allow an earlier response to overwrite the newer access level. The tab now keeps the latest saved permission and refreshes from S3 if an older save finishes late.
+- Canceling a quit after the window closed to the tray could stop background updates from reaching the reopened window. Background work now stays connected until Pail actually exits.
+
 ## [0.9.1] - 2026-12-08
 
 ### Fixed

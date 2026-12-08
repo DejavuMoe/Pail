@@ -116,18 +116,16 @@ type aclAnswer struct {
 	acl    core.ACL
 }
 
-// aclData is what the Permissions tab shows: the permissions of key once ready,
-// or why they could not be read (failed); until either they are on their way.
-// key is "" while no single object is chosen.
+// aclData is what the Permissions tab shows: the permissions of key once
+// loadReady, or why they could not be read (loadFailed); until either they are
+// on their way. key is "" while no single object is chosen.
 type aclData struct {
-	key      string
-	ready    bool
-	failed   bool
-	acl      core.ACL
-	err      string
-	unsupp   bool // the bucket or provider has no ACLs
-	canned   string
-	applying bool
+	key    string
+	phase  loadPhase
+	acl    core.ACL
+	err    string
+	unsupp bool // the bucket or provider has no ACLs
+	canned string
 }
 
 // aclSource is the target of the permissions read, read tracked.
@@ -151,7 +149,23 @@ type aclForm struct {
 	cannedSig *ui.Signal[string]
 	read      viewRead[aclAnswer]
 	live      bool
+	// ep numbers the reads; a change of the ACL that lands fences those
+	// already started (applyCanned).
+	ep readEpoch
+	// saveGen numbers the saves, and saves holds those on their way for each
+	// object. They belong to the app, not to the tab: a tab made again for the
+	// object shows that its save is still on its way, and only the newest save
+	// of an object puts its answer on the tab.
+	saveGen int
+	saves   map[aclTarget]*aclSaves
 }
+
+// aclSaves are the saves of one object that are on their way: how many, and
+// the number of the newest.
+type aclSaves struct{ n, latest int }
+
+// saving reports whether a save of t is on its way.
+func (f *aclForm) saving(t aclTarget) bool { return f.saves[t] != nil }
 
 func (f *aclForm) s() *formStore[aclData] {
 	if f.st == nil {
@@ -177,6 +191,12 @@ func (f *aclForm) again() {
 	if !f.live || f.data().key == "" {
 		return
 	}
+	f.reread()
+}
+
+// reread starts the read of the tab again.
+func (f *aclForm) reread() {
+	f.ep.start()
 	f.read.refresh()
 }
 
@@ -193,12 +213,14 @@ func (f *aclForm) mount(a *app) {
 		return aclAnswer{target: t, acl: acl}, err
 	})
 	f.read, f.live = r, true
+	f.ep.start()
 	ui.OnCleanup(func() {
 		f.live = false
 		f.read = viewRead[aclAnswer]{}
 		f.cannedSig = nil
 	})
 	ui.Watch(a.aclSource, func(t, _ aclTarget) {
+		f.ep.start() // the read follows the key (viewAsync)
 		f.update(func(d *aclData) {
 			*d = aclData{key: t.key}
 		})
@@ -208,15 +230,19 @@ func (f *aclForm) mount(a *app) {
 		if cur.key == "" || (err == nil && ans.target != cur) {
 			return // an answer for an object that is not the one chosen now
 		}
+		if f.ep.stale() {
+			f.reread() // read before a change of the ACL landed
+			return
+		}
 		if err != nil {
 			f.update(func(d *aclData) {
-				d.ready, d.failed, d.unsupp = false, true, core.KindOf(err) == core.ErrUnsupported
+				d.phase, d.unsupp = loadFailed, core.KindOf(err) == core.ErrUnsupported
 				d.err = plainError(err, locales.EditAclReadWhat())
 			})
 			return
 		}
 		f.update(func(d *aclData) {
-			d.ready, d.failed, d.acl, d.canned, d.err, d.unsupp = true, false, ans.acl, cannedOf(ans.acl), "", false
+			d.phase, d.acl, d.canned, d.err, d.unsupp = loadReady, ans.acl, cannedOf(ans.acl), "", false
 		})
 	})
 }
@@ -226,23 +252,22 @@ func (a *app) permissionsTab() {
 	f := &a.mg.acl
 	f.mount(a)
 	st := f.s()
-	// shape is which of its three the tab shows: on its way, failed, or read.
-	type shape struct{ ready, failed bool }
-	sh := st.Select(func(d *aclData) shape { return shape{d.ready, d.failed} })
-	ui.DynamicOn(sh.Get, func(k shape) {
-		switch {
-		case k.failed:
+	// Which of its three the tab shows: on its way, failed, or read.
+	sh := st.Select(func(d *aclData) loadPhase { return d.phase })
+	ui.DynamicOn(sh.Get, func(k loadPhase) {
+		switch k {
+		case loadFailed:
 			ui.Show(st.Select(func(d *aclData) bool { return d.unsupp }), func() {
 				emptyBound("shield", locales.EditAclDisabled, 200)
 			}, func() {
 				errorLine(st.Select(func(d *aclData) string { return d.err }).Get)
 				retry := ghostButton(iconOf("refresh-cw"), locales.CommonRetry, locales.CommonRetry, false).Style(s.AlignSelf(s.Start))
 				retry.OnClick(func() {
-					f.update(func(d *aclData) { d.failed = false })
-					f.read.refresh()
+					f.update(func(d *aclData) { d.phase = loadPending })
+					f.reread()
 				})
 			})
-		case !k.ready:
+		case loadPending:
 			loadingLine(locales.EditAclLoading)
 		default:
 			a.aclBody(f)
@@ -306,7 +331,7 @@ func grantID(g core.Grant) string { return g.Type + "|" + g.Grantee + "|" + g.Pe
 func (a *app) chooseCanned(canned string) {
 	f := &a.mg.acl
 	t := ui.Untrack(a.aclSource)
-	if canned == "" || f.data().applying || t.key == "" {
+	if canned == "" || f.saving(t) || t.key == "" {
 		return
 	}
 	loc, key := t.scope, t.key
@@ -325,10 +350,29 @@ func (a *app) chooseCanned(canned string) {
 	apply()
 }
 
+// applyCanned saves a canned ACL. Saves of one object may overlap (the tab is
+// left and made again while one is on its way): each is numbered, and only the
+// newest puts its answer on the tab. The busy state lasts until none is left on
+// its way. A save that lands after a newer one cannot tell which of the two
+// the store holds, so the tab reads the ACL anew.
 func (a *app) applyCanned(loc Scope, key, canned string) {
 	f := &a.mg.acl
-	f.update(func(d *aclData) { d.applying, d.err = true, "" })
 	target := aclTarget{scope: loc, key: key}
+	f.saveGen++
+	gen := f.saveGen
+	if f.saves == nil {
+		f.saves = map[aclTarget]*aclSaves{}
+	}
+	sv := f.saves[target]
+	if sv == nil {
+		sv = &aclSaves{}
+		f.saves[target] = sv
+	}
+	sv.n++
+	sv.latest = gen
+	if ui.Untrack(a.aclSource) == target {
+		f.update(func(d *aclData) { d.err = "" })
+	}
 	a.bg(func() func() {
 		ctx, cancel := a.shortCtx()
 		defer cancel()
@@ -339,12 +383,27 @@ func (a *app) applyCanned(loc Scope, key, canned string) {
 			acl, rerr = a.svc.ACL(ctx, loc, core.ObjectRef{Key: key})
 		}
 		return func() {
-			f.update(func(d *aclData) { d.applying = false })
-			if ui.Untrack(a.aclSource) != target || !f.live {
-				if err == nil {
-					a.toast(locales.EditAclUpdated())
-				}
+			sv.n--
+			newest := sv.latest == gen
+			if sv.n == 0 {
+				delete(f.saves, target)
+			}
+			shown := f.live && ui.Untrack(a.aclSource) == target
+			if err == nil {
+				a.toast(locales.EditAclUpdated())
+			}
+			if !shown {
 				return // the tab is for another object now (or gone)
+			}
+			if !newest {
+				// A newer save of this object was made meanwhile: this answer
+				// is not the tab's. When the last of them lands, the store
+				// holds what it holds: read it.
+				if err == nil && !f.saving(target) {
+					f.ep.saved()
+					f.reread()
+				}
+				return
 			}
 			if err != nil {
 				f.update(func(d *aclData) {
@@ -353,10 +412,12 @@ func (a *app) applyCanned(loc Scope, key, canned string) {
 				})
 				return
 			}
+			// A read that began before the change may answer with the ACL from
+			// before it: it is not taken (aclForm.ep).
+			f.ep.saved()
 			if rerr == nil {
 				f.update(func(d *aclData) { d.acl, d.canned = acl, cannedOf(acl) })
 			}
-			a.toast(locales.EditAclUpdated())
 		}
 	})
 }

@@ -74,3 +74,31 @@ func flushByPath(path string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+// BenchmarkValidKey checks a typical nested key for each OS's rules; Join runs
+// it once per downloaded file.
+func BenchmarkValidKey(b *testing.B) {
+	const key = "photos/2024/trip to the coast/IMG_0001.final.jpg"
+	for _, windows := range []bool{false, true} {
+		b.Run(fmt.Sprint("windows=", windows), func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if err := validKey(key, windows); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+// BenchmarkJoin maps the same key under a root that exists, with Lstat of each
+// missing component, as a download of a new file does.
+func BenchmarkJoin(b *testing.B) {
+	root := b.TempDir()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		if _, err := Join(root, "photos/2024/trip to the coast/IMG_0001.final.jpg"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

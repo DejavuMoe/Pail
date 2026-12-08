@@ -277,7 +277,7 @@ func (c *cli) printRec(r *rec) {
 		return
 	}
 	for _, it := range r.items {
-		label := map[string]string{
+		label := map[app.ItemStatus]string{
 			app.ItemSucceeded: "done", app.ItemSkipped: "skipped", app.ItemFailed: "FAILED",
 			app.ItemUnknown: "UNKNOWN", app.ItemUnprocessed: "unprocessed",
 		}[it.Status]

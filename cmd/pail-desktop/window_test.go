@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -102,7 +103,7 @@ func TestClosingToTheTrayDestroysTheWindowAndKeepsPail(t *testing.T) {
 
 	// Opening Pail makes a new window, and opening it again shows that one.
 	w.open()
-	if len(*made) != 2 || a.windowHidden() || w.inTray {
+	if len(*made) != 2 || a.windowHidden() || w.phase != winOpen {
 		t.Fatalf("reopened: %d windows made, hidden %v", len(*made), a.windowHidden())
 	}
 	win := (*made)[1]
@@ -113,9 +114,10 @@ func TestClosingToTheTrayDestroysTheWindowAndKeepsPail(t *testing.T) {
 	}
 
 	// A quit closes it for real, tray or not.
-	w.quitting = true
+	w.beforeQuit()
 	w.closing()
 	w.closed()
+	a.quitEnded() // OnQuit, past the point where a quit can be vetoed
 	if a.ctx.Err() == nil || *gone != 1 {
 		t.Fatalf("a quit left Pail running: ctx %v, rewired %d", a.ctx.Err(), *gone)
 	}
@@ -135,6 +137,7 @@ func TestClosingWithoutTheTrayQuits(t *testing.T) {
 	w.closing()
 	w.closed()
 	w.allClosed()
+	a.quitEnded()
 	if a.ctx.Err() == nil || *quits != 1 || *gone != 0 || len(ft.calls) != 0 {
 		t.Fatalf("closing without the tray: ctx %v, %d quits, rewired %d, timers %d", a.ctx.Err(), *quits, *gone, len(ft.calls))
 	}
@@ -353,5 +356,148 @@ func TestReopenCancelsTheTrayReleaseAndQuitStopsThem(t *testing.T) {
 	a.mem.dropped(1 << 40)
 	if len(ft.calls) != 1 {
 		t.Fatalf("a stopped policy set %d more releases", len(ft.calls)-1)
+	}
+}
+
+// windowSM is an appWindow over a bare app, for the transitions of its phase.
+func windowSM(t *testing.T, tray bool) (w *appWindow, quits, gone *int) {
+	t.Helper()
+	a := bareApp()
+	a.ctx, a.stop = context.WithCancel(context.Background())
+	t.Cleanup(a.stop)
+	a.tray.on = tray
+	a.mem, _, _, _ = testPolicy(0)
+	quits, gone = new(int), new(int)
+	w = &appWindow{a: a, quit: func() { *quits++ }}
+	w.make = func() winHandle { return &fakeWin{shown: true} }
+	w.gone = func() { *gone++ }
+	return w, quits, gone
+}
+
+// Every hook of the window and of the app moves the window's phase, and no
+// sequence of them leaves a state the old flags allowed and nothing meant: a
+// tray close overtaken by a quit, a tray that is also quitting, or a tray
+// close left armed by a canceled quit.
+func TestWindowPhaseTransitions(t *testing.T) {
+	t.Parallel()
+	type want struct {
+		phase   winPhase
+		window  bool // a window exists
+		stopped bool // the app's background work was stopped
+		quits   int  // App.Quit calls from allClosed
+		gone    int  // trips to the tray
+	}
+	cases := []struct {
+		name  string
+		tray  bool
+		steps []string
+		want  want
+	}{
+		{"start", true, nil, want{phase: winClosed}},
+		{"open", true, []string{"open"}, want{phase: winOpen, window: true}},
+		{"open twice makes one window", true, []string{"open", "open"}, want{phase: winOpen, window: true}},
+		{"close to the tray", true, []string{"open", "closing", "closed", "allClosed"}, want{phase: winInTray, gone: 1}},
+		{"tray then reopen", true, []string{"open", "closing", "closed", "allClosed", "open"}, want{phase: winOpen, window: true, gone: 1}},
+		{"close without the tray quits", false, []string{"open", "closing", "closed", "allClosed", "quitEnded"}, want{phase: winClosed, stopped: true, quits: 1}},
+		{"OnClosed without OnClose ends Pail", true, []string{"open", "closed", "allClosed", "quitEnded"}, want{phase: winClosed, stopped: true, quits: 1}},
+		{"quit closes for real", true, []string{"open", "beforeQuit", "closing", "closed", "quitEnded"}, want{phase: winQuitting, stopped: true}},
+		{"quit overtakes a tray close", true, []string{"open", "closing", "beforeQuit", "closing", "closed", "quitEnded"}, want{phase: winQuitting, stopped: true}},
+		{"quit overtakes a tray close without a second OnClose", true, []string{"open", "closing", "beforeQuit", "closed", "quitEnded"}, want{phase: winQuitting, stopped: true}},
+		{"quit canceled before the windows close", true, []string{"open", "beforeQuit", "quitCanceled"}, want{phase: winOpen, window: true}},
+		{"quit canceled after it closed the window keeps Pail alive", true, []string{"open", "beforeQuit", "closing", "closed", "quitCanceled"}, want{phase: winClosed}},
+		{"quit canceled during a tray close: it lands in the tray", true, []string{"open", "closing", "beforeQuit", "quitCanceled", "closed"}, want{phase: winInTray, gone: 1}},
+		{"quit from the tray, canceled", true, []string{"open", "closing", "closed", "beforeQuit", "quitCanceled"}, want{phase: winInTray, gone: 1}},
+		{"quit from the tray", true, []string{"open", "closing", "closed", "beforeQuit"}, want{phase: winQuitting, gone: 1}},
+		{"a second OnBeforeQuit keeps the first resume", true, []string{"open", "closing", "closed", "beforeQuit", "beforeQuit", "quitCanceled"}, want{phase: winInTray, gone: 1}},
+		{"reopened during a quit, canceled", true, []string{"open", "closing", "closed", "beforeQuit", "open", "quitCanceled"}, want{phase: winOpen, window: true, gone: 1}},
+		{"a cancel without a quit does nothing", true, []string{"open", "quitCanceled"}, want{phase: winOpen, window: true}},
+		{"a prevented close decides again", true, []string{"open", "closing", "notray", "closing", "closed", "allClosed", "quitEnded"}, want{phase: winClosed, stopped: true, quits: 1}},
+		{"a prevented close then the tray", false, []string{"open", "closing", "tray", "closing", "closed", "allClosed"}, want{phase: winInTray, gone: 1}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			w, quits, gone := windowSM(t, c.tray)
+			for _, step := range c.steps {
+				switch step {
+				case "open":
+					w.open()
+				case "closing":
+					w.closing()
+				case "closed":
+					w.closed()
+				case "allClosed":
+					w.allClosed()
+				case "beforeQuit":
+					w.beforeQuit()
+				case "quitEnded":
+					w.a.quitEnded()
+				case "quitCanceled":
+					w.quitCanceled()
+				case "tray":
+					w.a.tray.on = true
+				case "notray":
+					w.a.tray.on = false
+				default:
+					t.Fatalf("unknown step %q", step)
+				}
+				// The phase and the handle agree after every hook.
+				switch w.phase {
+				case winOpen, winHiding:
+					if w.win == nil {
+						t.Fatalf("after %s: phase %d without a window", step, w.phase)
+					}
+				case winClosed, winInTray:
+					if w.win != nil {
+						t.Fatalf("after %s: phase %d with a window", step, w.phase)
+					}
+				}
+				if w.phase == winQuitting && w.resume == winQuitting {
+					t.Fatalf("after %s: a quit resumes to quitting", step)
+				}
+			}
+			got := want{phase: w.phase, window: w.win != nil, stopped: w.a.ctx.Err() != nil, quits: *quits, gone: *gone}
+			if got != c.want {
+				t.Fatalf("%v: got %+v, want %+v", c.steps, got, c.want)
+			}
+		})
+	}
+}
+
+// A quit can be vetoed (OnWillQuit) after it closed the window. Closing the
+// window must not end the app's context or its dispatcher, or the window made
+// again would be dead: background completions would be dropped.
+func TestQuitCanceledAfterTheWindowClosedLeavesALiveApp(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	a := h.a
+	a.tray.on = false
+	m, _, _, _ := testPolicy(0)
+	a.mem = m
+	w, made, _, _ := windowFor(h)
+	w.open()
+	w.beforeQuit()
+	w.closing()
+	w.closed() // the quit closed the window for real
+	w.quitCanceled()
+	if a.ctx.Err() != nil || w.phase != winClosed || w.win != nil {
+		t.Fatalf("after the cancel: ctx %v, phase %d, window %v", a.ctx.Err(), w.phase, w.win)
+	}
+	w.open()
+	if len(*made) != 2 || w.phase != winOpen {
+		t.Fatalf("reopened: %d windows made, phase %d", len(*made), w.phase)
+	}
+	applied := false
+	a.post(func() { applied = true })
+	h.turn()
+	if !applied {
+		t.Fatal("a background completion was dropped after the quit was canceled")
+	}
+	// The quit that goes through ends it for good.
+	a.quitEnded()
+	late := false
+	a.post(func() { late = true })
+	h.turn()
+	if late || a.ctx.Err() == nil {
+		t.Fatalf("after OnQuit: late completion ran %v, ctx %v", late, a.ctx.Err())
 	}
 }

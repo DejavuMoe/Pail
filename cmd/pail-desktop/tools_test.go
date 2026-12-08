@@ -1375,3 +1375,29 @@ func TestRulesDraftSurvivesLeavingTheTool(t *testing.T) {
 		t.Errorf("the draft is gone: %d rules, dirty %v", len(d.items), d.dirty())
 	}
 }
+
+// The answer of a MIME save is taken only by the tool it was made in, the
+// save numbered saveGen: entered again meanwhile, the tool keeps what it
+// loaded and the answer only toasts.
+func TestMIMESaveAnswerGoesToItsOwnTool(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.a.mimeEnter()
+	old := h.a.tl.mime.st
+	old.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".audit", "text/plain"}} })
+	h.a.mimeSave()
+	if h.a.tl.mime.saveGen == 0 || !old.Peek().saving {
+		t.Fatalf("the save is not numbered: gen %d, saving %v", h.a.tl.mime.saveGen, old.Peek().saving)
+	}
+	land := nextCompletion(t, h.a)
+	h.a.mimeEnter() // the tool again, before the answer
+	cur := h.a.tl.mime.st
+	cur.Update(func(t *mimeTool) { t.rows = []mimeRow{{1, ".draft", "text/csv"}} })
+	land()
+	if m := cur.Peek(); m.saving || len(m.rows) != 1 || m.rows[0].ext != ".draft" {
+		t.Fatalf("an answer for the last tool reached the new one: %+v", m)
+	}
+	if h.a.svc.MIMETypes()[".audit"] != "text/plain" {
+		t.Fatal("the save itself was lost")
+	}
+}

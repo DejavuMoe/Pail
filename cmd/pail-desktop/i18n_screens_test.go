@@ -251,7 +251,7 @@ func (h *harness) bucketOpenRewrite(enc bool) {
 	h.t.Helper()
 	h.a.openRewrite(enc, rewriteScope{loc: h.a.bucketRoot(bkt), all: true})
 	h.settle()
-	h.waitFor("counted", func() bool { return h.a.objOps.rw.data().est.state == delReady })
+	h.waitFor("counted", func() bool { return h.a.objOps.rw.data().est.state == countReady })
 	h.settle()
 }
 
@@ -303,7 +303,7 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.settle()
 	h.expectTranslated("empty bucket dialog", plain...)
 	h.a.mg.eb.setOpen(false)
@@ -364,7 +364,7 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	h.a.openEmptyBucket(bkt)
-	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == delReady })
+	h.waitFor("counted", func() bool { return h.a.mg.eb.st().Peek().state == countReady })
 	h.settle()
 	h.mustHave("清空存储桶？", "个对象")
 	h.a.mg.eb.setOpen(false)
@@ -381,13 +381,13 @@ func TestI18NBucket(t *testing.T) {
 	h.settle()
 
 	// Plural messages: one object, five thousand objects.
-	if got := (emptyBucketState{state: delReady, est: core.Estimate{Objects: 1, Bytes: 10}}).summary(); got != "1 个对象 · 10 B" {
+	if got := (emptyBucketState{state: countReady, est: core.Estimate{Objects: 1, Bytes: 10}}).summary(); got != "1 个对象 · 10 B" {
 		t.Errorf("zh summary = %q", got)
 	}
 
 	// 3. Help icons, in English.
 	h.setLocale("en")
-	if got := (emptyBucketState{state: delReady, est: core.Estimate{Objects: 5000, Bytes: 10, Truncated: true}}).summary(); got != "at least 5,000 objects · 10 B" {
+	if got := (emptyBucketState{state: countReady, est: core.Estimate{Objects: 5000, Bytes: 10, Truncated: true}}).summary(); got != "at least 5,000 objects · 10 B" {
 		t.Errorf("en summary = %q", got)
 	}
 	h.a.openBucketSettings(bkt)
@@ -574,7 +574,7 @@ func TestI18NObjects(t *testing.T) {
 	h4.chrome()
 	h4.mustClick("manifest.json")
 	h4.mustClick("Permissions")
-	h4.waitFor("acl loaded", func() bool { return h4.a.mg.acl.data().ready })
+	h4.waitFor("acl loaded", func() bool { return h4.a.mg.acl.data().phase == loadReady })
 	h4.pseudo("permissions")
 	h4.zh("预设 ACL", "私有", "所有者", "完全控制", "授权")
 	h4.hoverHelp("A canned ACL is a ready-made set of grants for this object. Private keeps it to the owner; the public options let anyone read it, or read and write it.")
@@ -596,7 +596,7 @@ func TestI18NObjectsVersions(t *testing.T) {
 	h.chrome()
 	h.mustClick("notes.txt")
 	h.mustClick("Versions")
-	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().ready })
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().phase == loadReady })
 	h.pseudo("versions")
 	h.zh("版本", "最新", "恢复此版本")
 	ask := func() {

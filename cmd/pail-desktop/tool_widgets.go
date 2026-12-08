@@ -110,6 +110,7 @@ func anyTable(rows func() []any, key func(any) string, cols []ui.TableColumn, ce
 		tb = ui.Table(rows, key, cols, cell).RowHeight(tableRowH)
 		tb.Style(s.Grow(1), s.MinHeight(0), s.MinWidth(0))
 		quietRows(tb.Rows.Element)
+		tb.Rows.RowStyle(rowHover())
 		tb.HeaderCell(func(cell ui.Element, _ int) { ringInside(cell) })
 	})
 	return tb
@@ -118,6 +119,17 @@ func anyTable(rows func() []any, key func(any) string, cols []ui.TableColumn, ce
 // quietRows turns off the focus ring of a table's rows: the table clips it to
 // a stray line under the header, and the chosen rows say where the keys are.
 func quietRows(rows ui.Element) { rows.FocusRing(false) }
+
+// rowHover is the RowStyle of a table: the row under the pointer fills with
+// SurfaceHover (MyGo 1.0 paints no hover fill of its own). A chosen row is
+// ActiveFill, the pointer over it or not and the table focused or not: Checked,
+// declared after Hover, takes over from both Hover and MyGo's SurfacePressed.
+func rowHover() s.Attr {
+	return s.Of(
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Checked(s.Background(s.Palette.Accent)),
+	)
+}
 
 // tableHeaderLine is the 1px line under a table's header, for a table built
 // without the theme's Border (themedTable(false, ...)): it spans the table's
@@ -163,12 +175,6 @@ func textAreaBox(value *ui.Signal[string], label, placeholder string, height flo
 		}
 	})
 	return in
-}
-
-// selectNone is selectBox for a value that may be "" (the none choice).
-// MyGo 1.0 SelectBase handles "" natively as a comparable string option.
-func selectNone(label string, value *ui.Signal[string], opts []choice, width float32) ui.Element {
-	return selectBox(label, value, opts, width)
 }
 
 // paneBar is the 40px strip above a list or table: ghost buttons on the left.

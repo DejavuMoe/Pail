@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	core "github.com/DejavuMoe/Pail/internal/app"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -296,4 +297,26 @@ func keysOf(rows []Entry) []string {
 		keys[i] = e.Key
 	}
 	return keys
+}
+
+// BenchmarkRebuildRowsBySize sorts 10 000 entries, half of them folders with a
+// known size, by the Size column: each folder comparison asks for a size.
+func BenchmarkRebuildRowsBySize(b *testing.B) {
+	a := bareApp()
+	by := map[string]folderSize{}
+	for i := 0; i < 5000; i++ {
+		name := fmt.Sprintf("dir-%05d/", i)
+		a.raw = append(a.raw, Entry{Key: name, Name: name, Folder: true})
+		by[sizeKey("", "", name)] = folderSize{state: sizeReady, est: core.Estimate{Bytes: int64(i*7919) % 5000}}
+		file := fmt.Sprintf("file-%05d", i)
+		a.raw = append(a.raw, Entry{Key: file, Name: file, Size: int64(i)})
+	}
+	a.sizes = ui.NewStore(folderSizes{by: by, ver: 1})
+	desc := false
+	b.ReportAllocs()
+	for b.Loop() {
+		desc = !desc
+		a.sortBySig.Set([]ui.SortOrder{{Column: "size", Descending: desc}})
+		a.rebuildRows()
+	}
 }

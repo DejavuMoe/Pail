@@ -42,6 +42,10 @@ type mimeState struct {
 	addExt   *ui.Signal[string]
 	addType  *ui.Signal[string]
 	testName *ui.Signal[string]
+	// saveGen numbers the save on its way (nextFormID): its answer is taken
+	// only while it is the tool's newest, in the tool it was made in; a tool
+	// entered again starts at 0, so an answer for the last one only toasts.
+	saveGen int
 }
 
 func mimeColumns() []ui.TableColumn {
@@ -168,10 +172,12 @@ func (a *app) mimeSave() {
 		return
 	}
 	st.Update(func(t *mimeTool) { t.saving, t.err = true, "" })
+	gen := nextFormID()
+	m.saveGen = gen
 	a.bg(func() func() {
 		err := a.svc.SaveMIMETypes(table)
 		return func() {
-			if a.tl.mime.st != st {
+			if a.tl.mime.saveGen != gen {
 				// The tool was left and entered again: its draft is not this one.
 				if err != nil {
 					a.toast(humanError(err))

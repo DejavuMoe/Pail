@@ -288,7 +288,7 @@ func (a *app) rewriteDialog() {
 		}
 		ui.Column().Style(style.Gap(2)).Children(func() {
 			countRow(est)
-			ui.Show(func() bool { return est().state == delFailed }, func() {
+			ui.Show(func() bool { return est().state == countFailed }, func() {
 				mutedText(func() string { return est().err })
 			})
 			mutedText(locales.RewriteNote)

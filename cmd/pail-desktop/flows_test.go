@@ -386,7 +386,7 @@ func TestDeleteFolderCountsFirst(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	h.mustHave("Delete 1 item?", "Counting…")
-	if h.a.del.st.Peek().state != delCounting {
+	if h.a.del.st.Peek().state != countPending {
 		t.Fatalf("state = %d while counting", h.a.del.st.Peek().state)
 	}
 	// The danger button waits for the count: clicking it must not delete.
@@ -422,7 +422,7 @@ func TestDeleteWithFailedCountStaysPossible(t *testing.T) {
 	h.tt.Key(0, ui.KeyDelete)
 	h.settle()
 	h.mustHave("Count unavailable")
-	if h.a.del.st.Peek().state != delFailed {
+	if h.a.del.st.Peek().state != countFailed {
 		t.Fatalf("state = %d", h.a.del.st.Peek().state)
 	}
 	h.env.Srv.Inject(nil)

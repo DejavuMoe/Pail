@@ -436,14 +436,15 @@ type emptyBucketForm struct {
 
 // emptyBucketState is one opening of the empty dialog.
 type emptyBucketState struct {
-	id        int
-	target    bucketTarget
-	est       core.Estimate
-	state     int // delCounting, delReady, delFailed
+	id     int
+	target bucketTarget
+	est    core.Estimate
+	// state is the count, and whether emptying is on its way (countPhase):
+	// it cannot be sent while the count is.
+	state     countPhase
 	versioned bool
 	all       bool
 	err       string
-	busy      bool
 }
 
 func (d *emptyBucketForm) st() *formStore[emptyBucketState] {
@@ -466,16 +467,16 @@ type emptyRead struct {
 // openEmptyBucket opens the dialog; the open dialog counts what is in the
 // bucket (emptyBucketDialog), and that read ends with the dialog.
 func (a *app) openEmptyBucket(name string) {
-	a.mg.eb.st().Set(emptyBucketState{id: nextFormID(), target: a.targetOf(name), state: delCounting})
+	a.mg.eb.st().Set(emptyBucketState{id: nextFormID(), target: a.targetOf(name), state: countPending})
 	a.mg.eb.setOpen(true)
 	a.ensureVersioning(a.accountIDSig.Peek(), name) // the toolbar and the other dialogs share this answer
 }
 
 func (f emptyBucketState) summary() string {
-	switch f.state {
-	case delCounting:
+	switch f.state.counted() {
+	case countPending:
 		return locales.BucketDialogsCounting()
-	case delFailed:
+	case countFailed:
 		return locales.BucketDialogsCountFailed()
 	}
 	n := locales.CommonObjects(f.est.Objects)
@@ -489,7 +490,8 @@ func (a *app) emptyBucket() {
 	st := a.mg.eb.st()
 	f := st.Peek()
 	t := f.target
-	if f.busy || f.state == delCounting {
+	sending, ok := f.state.send()
+	if !ok {
 		return
 	}
 	if !a.live(t) { // another account is selected than the one the dialog opened on
@@ -497,13 +499,13 @@ func (a *app) emptyBucket() {
 		return
 	}
 	all, id := f.all && f.versioned, f.id
-	st.Update(func(f *emptyBucketState) { f.busy = true })
+	st.Update(func(f *emptyBucketState) { f.state = sending })
 	a.bg(func() func() {
 		taskID, err := a.svc.EmptyBucket(t.acct, t.bucket, all)
 		return func() {
 			mine := st.Peek().id == id // not another bucket's dialog opened meanwhile
 			if mine {
-				st.Update(func(f *emptyBucketState) { f.busy = false })
+				st.Update(func(f *emptyBucketState) { f.state = f.state.counted() })
 			}
 			if err != nil {
 				if mine {
@@ -573,7 +575,7 @@ func (a *app) emptyBucketDialog() {
 	}, func(x, y emptyBucketState) bool { return x.state == y.state && x.est == y.est })
 	errMsg := st.Select(func(f *emptyBucketState) string { return f.err })
 	versioned := st.Select(func(f *emptyBucketState) bool { return f.versioned })
-	off := st.Select(func(f *emptyBucketState) bool { return f.state == delCounting || f.busy })
+	off := st.Select(func(f *emptyBucketState) bool { return f.state.counting() || f.state.busy() })
 	dialogW(openSig, func() string {
 		return locales.BucketDialogsEmptyTitle()
 	}, 440, func() {
@@ -591,11 +593,12 @@ func (a *app) emptyBucketDialog() {
 				return
 			}
 			st.Update(func(f *emptyBucketState) {
+				f.state = landCount(f.state, r.err == nil)
 				if r.err != nil {
-					f.state, f.err = delFailed, humanError(r.err)
+					f.err = humanError(r.err)
 					return
 				}
-				f.est, f.state, f.versioned = r.est, delReady, r.versioned
+				f.est, f.versioned = r.est, r.versioned
 			})
 		})
 		allSig := storeSig(st, func(f *emptyBucketState) *bool { return &f.all })
@@ -605,7 +608,7 @@ func (a *app) emptyBucketDialog() {
 			v := view.Get()
 			ui.Column().Style(s.Gap(8)).Children(func() {
 				fieldRow(locales.CommonBucket(), t.bucket, true)
-				countLine(v.state == delCounting, v.summary())
+				countLine(v.state.counting(), v.summary())
 			})
 		})
 		ui.Show(versioned, func() {
