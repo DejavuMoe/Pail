@@ -18,6 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - On Windows, two-finger scrolling on a precision touchpad moved lists in mouse-wheel steps. It now scrolls smoothly.
 - On Windows, the candidate window of an input method, such as Chinese Pinyin, could open away from the text being typed. It now stays next to that text.
 - On Linux laptops with both Intel and NVIDIA graphics, Pail could quit unexpectedly at launch or when the window was resized. It now starts and resizes normally.
+- Pail needs macOS 13 or later, but it could be opened on macOS 11 and 12. On those versions, macOS now says that Pail needs a newer macOS.
 - Fast mouse-wheel scrolling in long lists started slowly and then kept coasting. Each notch now scrolls right away.
 - The scroll bars of multi-line text boxes, such as **Excludes** of a sync job and **Invalidation paths** of a CloudFront invalidation, could not be dragged. They can be dragged again.
 

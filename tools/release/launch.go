@@ -94,6 +94,9 @@ func launchAssets(root, dir, version, osName, arch string) error {
 			return err
 		}
 		plistVersion := strings.FieldsFunc(version, func(r rune) bool { return r == '-' || r == '+' })[0]
+		// LSMinimumSystemVersion is the macOS Go's linker builds for (13.0
+		// with Go 1.27), so that an older macOS says the app needs a newer
+		// one instead of opening it.
 		plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -106,7 +109,7 @@ func launchAssets(root, dir, version, osName, arch string) error {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>%s</string>
   <key>CFBundleShortVersionString</key><string>%s</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>CFBundleURLTypes</key>
   <array>

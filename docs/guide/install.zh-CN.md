@@ -17,7 +17,7 @@ Pail 在 Windows 上提供安装程序，在 macOS 上提供磁盘映像，在 L
 | Linux | `Pail-v<version>-linux-<arch>.rpm` | Fedora、RHEL 和 openSUSE 的软件包 |
 | Linux | `Pail-v<version>-linux-<arch>-cli.tar.gz` | 只有命令行工具 |
 
-`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 11 或更高版本。不提供 32 位版本。
+`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 13 或更高版本。不提供 32 位版本。
 
 ### 压缩包里有什么
 

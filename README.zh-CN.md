@@ -50,7 +50,7 @@
 | Linux | 带 `install.sh` 的 `Pail-v<version>-linux-<arch>.tar.gz`，或 `.deb`、`.rpm` 软件包 |
 | Linux，仅命令行 | `Pail-v<version>-linux-<arch>-cli.tar.gz` |
 
-`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 11 或更高版本。不提供 32 位版本。
+`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 13 或更高版本。不提供 32 位版本。
 
 每个下载里只有一个程序，提供 `pail-desktop` 和 `pail` 两个入口。macOS 上的桌面应用是 `Pail.app`，`pail` 在它里面：`Pail.app/Contents/MacOS/pail`。Linux 上仅命令行的压缩包只有 `pail`。各种下载的用法、`pail` 命令和卸载方法见 [安装指南](docs/guide/install.zh-CN.md)。
 

@@ -16,7 +16,7 @@ Windows has an installer, macOS a disk image, and Linux an archive with `install
 | System | Builds |
 | --- | --- |
 | Windows | x64 and Arm |
-| macOS | Apple silicon and Intel, macOS 11 or later |
+| macOS | Apple silicon and Intel, macOS 13 or later |
 | Linux | x64 and Arm |
 
 There are no 32-bit builds.
