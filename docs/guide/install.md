@@ -17,7 +17,7 @@ Download the file for your system from the [latest release](https://github.com/D
 | Linux | `Pail-v<version>-linux-<arch>.rpm` | Package for Fedora, RHEL and openSUSE |
 | Linux | `Pail-v<version>-linux-<arch>-cli.tar.gz` | The command-line tool alone |
 
-`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 11 or later is needed. There are no 32-bit builds.
+`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 13 or later is needed. There are no 32-bit builds.
 
 ### What the archive holds
 

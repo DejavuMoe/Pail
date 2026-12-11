@@ -50,7 +50,7 @@ Download the file for your system from the [latest release](https://github.com/D
 | Linux | `Pail-v<version>-linux-<arch>.tar.gz` with `install.sh`, or the `.deb` or `.rpm` package |
 | Linux, command line only | `Pail-v<version>-linux-<arch>-cli.tar.gz` |
 
-`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 11 or later is needed. There are no 32-bit builds.
+`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 13 or later is needed. There are no 32-bit builds.
 
 Every download holds one program with two entry points, `pail-desktop` and `pail`. On macOS the desktop app is `Pail.app`, and `pail` is inside it at `Pail.app/Contents/MacOS/pail`. The Linux command-line-only archive holds `pail` alone. The [install guide](docs/guide/install.md) covers each download, the `pail` command and uninstalling.
 
