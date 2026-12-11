@@ -31,6 +31,7 @@ var checksumRequired = map[string]bool{
 	"DeleteObjects":                                    true,
 	"PutBucketAcl":                                     true,
 	"PutBucketCors":                                    true,
+	"PutBucketDefaultStorageClass":                     true,
 	"PutBucketEncryption":                              true,
 	"PutBucketLifecycleConfiguration":                  true,
 	"PutBucketLogging":                                 true,
