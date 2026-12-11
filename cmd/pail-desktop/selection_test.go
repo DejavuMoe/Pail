@@ -589,11 +589,11 @@ func TestChosenRowsKeepFillWithoutTheFocus(t *testing.T) {
 		h.expectChosen("README.txt", "manifest.json")
 		k := tokensFor(theme == "dark")
 		fill := func() color.Color {
-			r, ok := h.tt.Find("README.txt")
+			r, ok := h.a.rowRects["README.txt"]
 			if !ok {
 				t.Fatalf("%s: no README.txt row", theme)
 			}
-			return px(h.tt.Image(), r.X+r.W/2, r.Y+r.H/2) // between its texts
+			return px(h.tt.Image(), r.X+r.W/2, r.Y+2) // clear of its texts and box
 		}
 		if got := fill(); !near(got, k.ActiveFill, 3) {
 			t.Errorf("%s: chosen row fill %v with the focus, want ActiveFill %v", theme, got, k.ActiveFill)
