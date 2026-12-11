@@ -109,42 +109,63 @@ func segmented(sel *ui.Signal[int], label string, labels ...func() string) ui.El
 }
 
 // The segmented track is as high as the inputs and selects beside it
-// (controlH, RadiusControl). Its 1px hairline and 2px padding sit inside that
-// height, so a segment is controlH - 2*(border + padding) high, and its radius
-// is the track's less that inset: the two corners are concentric.
+// (controlH, RadiusControl). Its 3px padding sits inside that height, so a
+// segment is controlH - 2*padding high, and its radius is the track's less
+// that inset: the two corners are concentric. Between two segments stands a
+// 1px hairline segDividerH high.
 const (
-	segBorder    = 1
-	segPad       = 2
-	segmentH     = controlH - 2*(segBorder+segPad)
-	segmentRadii = RadiusControl - segBorder - segPad
+	segPad       = 3
+	segmentH     = controlH - 2*segPad
+	segmentRadii = RadiusControl - segPad
+	segDividerH  = 12
 )
+
+// segTrack is the look of a segmented control's track: a recessed Track well
+// with no outline of its own.
+func segTrack() s.Attr {
+	return s.Of(
+		s.Height(controlH), s.Padding(segPad), s.Radius(RadiusControl),
+		bgTok(func(k tokens) s.Color { return k.Track }),
+		s.NoShrink(true),
+	)
+}
 
 // segmentedOff is segmented with some segments switched off (dimmed, not
 // choosable); off may be shorter than labels.
 //
-// The track is a recessed Track well, its border in its own colour so that the
-// control has one outline, not two; the current segment is lifted out of it
-// and looks like the outlined button it is: Raised fill, BorderStrong outline,
-// Text at weight 500. Fill alone would differ by about 1.2:1, so the outline
-// and the contrast carry the state.
+// The track is a recessed Track well; the current segment is lifted out of it
+// on a soft shadow (raisedShadow): Raised fill, Text at weight 500, where the
+// others are TextMuted at 400. Fill alone would differ by about 1.2:1, so the
+// shadow and the text carry the state. A hairline parts two segments neither
+// of which is chosen.
 func segmentedOff(sel *ui.Signal[int], label string, off []bool, labels ...func() string) ui.Element {
 	seg := ui.SegmentedBase(sel)
-	seg.Group.Key("seg:"+label).Label(label).Style(
-		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
-		bgTok(func(k tokens) s.Color { return k.Track }),
-		borderTok(segBorder, func(k tokens) s.Color { return k.Track }),
-		s.NoShrink(true),
-	)
+	seg.Group.Key("seg:" + label).Label(label).Style(segTrack())
 	thumb := newMarkGroup()
+	width := segWidth(labels)
 	seg.Group.Children(func() {
+		actives := make([]func() bool, len(labels))
 		for i, l := range labels {
 			idx := i
 			disabled := idx < len(off) && off[idx]
-			active := func() bool { return !disabled && sel.Get() == idx }
-			segmentFace(thumb, seg.Segment(), l, idx, active, disabled)
+			actives[idx] = func() bool { return !disabled && sel.Get() == idx }
+			if idx > 0 {
+				segDivider(actives[idx-1], actives[idx])
+			}
+			segmentFace(thumb, seg.Segment(), l, width, idx, actives[idx], disabled)
 		}
 	})
 	return seg.Group
+}
+
+// segDivider is the hairline between two segments, shown while neither of
+// them is the chosen one: beside the thumb, its lift parts them already.
+func segDivider(left, right func() bool) {
+	ui.Box().PassThrough(true).Style(
+		s.Width(1), s.Height(segDividerH), s.NoShrink(true), s.AlignSelf(s.Center),
+		s.Background(s.Palette.BorderStrong),
+		s.When(func() bool { return left() || right() }, s.Opacity(0)),
+	)
 }
 
 // labelWidth estimates the width of a 13px label at weight 600: Latin letters
@@ -161,14 +182,28 @@ func labelWidth(text string) float32 {
 	return w
 }
 
-// segmentFace styles one segment: see segmentedOff for the look. The raised
+// segWidth is the width of each segment of a track: that of its widest label,
+// so that the segments are alike also where the track is only as wide as they
+// need, and no label is ever cut.
+func segWidth(labels []func() string) func() float32 {
+	return func() float32 {
+		var w float32
+		for _, l := range labels {
+			w = max(w, labelWidth(l()))
+		}
+		return w + 34
+	}
+}
+
+// segmentFace styles one segment, width wide (segWidth) or as wide as its
+// share of a track set wider: see segmentedOff for the look. The raised
 // thumb of the chosen one is its first child, and comes from the segment that
 // was chosen before (arrive); g is the control's mark.
-func segmentFace(g *markGroup, item ui.Element, label func() string, id int, active func() bool, disabled bool) {
+func segmentFace(g *markGroup, item ui.Element, label func() string, width func() float32, id int, active func() bool, disabled bool) {
 	item.Label(label).Group().Style(
 		s.Grow(1), s.NoShrink(true), s.Height(segmentH), s.Padding(0, 14),
 		s.Radius(segmentRadii), s.Align(s.Center), s.Justify(s.Center),
-		s.MinWidth(func() float32 { return labelWidth(label()) + 34 }), // never ellipsize a short label
+		s.MinWidth(width),
 		s.When(active, s.ZIndex(-1)),
 		s.Hover(s.Background(s.Palette.SurfaceHover)),
 		s.Checked(s.Background(s.Transparent)),
@@ -182,14 +217,14 @@ func segmentFace(g *markGroup, item ui.Element, label func() string, id int, act
 			thumb.Style(
 				s.ZIndex(-1), s.Radius(segmentRadii),
 				bgTok(func(k tokens) s.Color { return k.Raised }),
-				s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+				raisedShadow,
 			)
 		})
 		ui.Text(label).Style(
-			s.FontSize(sizeBody), s.FontWeight(500), s.SingleLine(true),
+			s.FontSize(sizeBody), s.FontWeight(400), s.SingleLine(true),
 			s.TextColor(s.Palette.TextMuted),
 			s.GroupHover(s.TextColor(s.Palette.Text)),
-			s.When(active, s.TextColor(s.Palette.Text)),
+			s.When(active, s.FontWeight(500), s.TextColor(s.Palette.Text)),
 		)
 	})
 }
@@ -203,19 +238,20 @@ func segmentFace(g *markGroup, item ui.Element, label func() string, id int, act
 // the action without anyone having asked for it. Here only a click, Enter or
 // Space on a segment does.
 func segmentedAction(cur func() int, label string, onPick func(int), labels ...func() string) ui.Element {
-	track := ui.Row().Key("segact:"+label).Label(label).Style(
-		s.Height(controlH), s.Padding(segPad), s.Gap(segPad), s.Radius(RadiusControl),
-		bgTok(func(k tokens) s.Color { return k.Track }),
-		borderTok(segBorder, func(k tokens) s.Color { return k.Track }),
-		s.NoShrink(true),
-	)
+	track := ui.Row().Key("segact:" + label).Label(label).Style(segTrack())
 	thumb := newMarkGroup()
+	width := segWidth(labels)
 	track.Children(func() {
+		actives := make([]func() bool, len(labels))
 		for i, l := range labels {
 			idx := i
-			active := func() bool { return cur() == idx }
+			actives[idx] = func() bool { return cur() == idx }
+			active := actives[idx]
+			if idx > 0 {
+				segDivider(actives[idx-1], active)
+			}
 			btn := ui.ButtonBase().Key("segact:" + label + ":" + strconv.Itoa(idx)).Checked(active)
-			segmentFace(thumb, btn, l, idx, active, false)
+			segmentFace(thumb, btn, l, width, idx, active, false)
 			btn.OnClick(func() {
 				if ui.Untrack(cur) != idx && onPick != nil {
 					onPick(idx)

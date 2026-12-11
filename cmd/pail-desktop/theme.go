@@ -23,7 +23,7 @@ import (
 //
 // State discipline: a selected or "on" state never relies
 // on a fill alone. Neutral fills differ by too little (about 1.2:1), so every
-// on-state adds a second cue: a raised segment with a border, an Accent mark,
+// on-state adds a second cue: a raised segment on its shadow, an Accent mark,
 // or Text (and a heavier weight) instead of TextMuted.
 // theme_test.go enforces the contrast floors for both palettes.
 type tokens struct {
@@ -51,6 +51,10 @@ type tokens struct {
 	Inverse, InverseText s.Color
 	// Knob and KnobShadow are the thumb of a switch and its shadow.
 	Knob, KnobShadow s.Color
+	// RaisedShadow lifts the chosen segment off its Track (a soft drop and a
+	// hairline around it); RaisedSheen is the light along its top edge, where
+	// a drop does not show (the dark theme). Their geometry is raisedShadow's.
+	RaisedShadow, RaisedSheen s.Color
 }
 
 // Radii: 6 controls, 8 panels (select popups,
@@ -99,6 +103,7 @@ var lightTokens = tokens{
 	ShadowPopover: s.Hex("#2E2413").Alpha(0.16), ShadowDialog: s.Hex("#2E2413").Alpha(0.22),
 	Inverse: s.Hex("#2A2926"), InverseText: s.Hex("#F5F3EE"),
 	Knob: s.Hex("#FFFFFF"), KnobShadow: s.RGBA(0, 0, 0, 0.3),
+	RaisedShadow: s.Hex("#2E2413").Alpha(0.1), RaisedSheen: s.Hex("#FFFFFF").Alpha(0),
 }
 
 var darkTokens = tokens{
@@ -116,19 +121,22 @@ var darkTokens = tokens{
 	ShadowPopover: s.Transparent, ShadowDialog: s.Transparent,
 	Inverse: s.Hex("#EAE8E3"), InverseText: s.Hex("#1A1A18"),
 	Knob: s.Hex("#FFFFFF"), KnobShadow: s.RGBA(0, 0, 0, 0.3),
+	RaisedShadow: s.Hex("#000000").Alpha(0.4), RaisedSheen: s.Hex("#FFFFFF").Alpha(0.07),
 }
 
 // Static LightDark pairs for Pail-specific tokens not in style.Palette. Safe
 // inside static styles and state pseudo-classes (s.Hover, s.Pressed, s.Focused,
 // s.Checked, s.Disabled).
 var (
-	ldActiveFill = s.LightDark(lightTokens.ActiveFill, darkTokens.ActiveFill)
-	ldTextSubtle = s.LightDark(lightTokens.TextSubtle, darkTokens.TextSubtle)
-	ldDangerText = s.LightDark(lightTokens.DangerText, darkTokens.DangerText)
-	ldScrim      = s.LightDark(lightTokens.Scrim, darkTokens.Scrim)
-	ldScrimSoft  = s.LightDark(lightTokens.ScrimSoft, darkTokens.ScrimSoft)
-	ldKnob       = s.LightDark(lightTokens.Knob, darkTokens.Knob)
-	ldKnobShadow = s.LightDark(lightTokens.KnobShadow, darkTokens.KnobShadow)
+	ldActiveFill   = s.LightDark(lightTokens.ActiveFill, darkTokens.ActiveFill)
+	ldTextSubtle   = s.LightDark(lightTokens.TextSubtle, darkTokens.TextSubtle)
+	ldDangerText   = s.LightDark(lightTokens.DangerText, darkTokens.DangerText)
+	ldScrim        = s.LightDark(lightTokens.Scrim, darkTokens.Scrim)
+	ldScrimSoft    = s.LightDark(lightTokens.ScrimSoft, darkTokens.ScrimSoft)
+	ldKnob         = s.LightDark(lightTokens.Knob, darkTokens.Knob)
+	ldKnobShadow   = s.LightDark(lightTokens.KnobShadow, darkTokens.KnobShadow)
+	ldRaisedShadow = s.LightDark(lightTokens.RaisedShadow, darkTokens.RaisedShadow)
+	ldRaisedSheen  = s.LightDark(lightTokens.RaisedSheen, darkTokens.RaisedSheen)
 )
 
 // tokensFor returns the palette of a theme.
@@ -148,6 +156,7 @@ func (k *tokens) each(fn func(i int, c *s.Color)) {
 		&k.Accent, &k.AccentHover, &k.AccentPressed, &k.AccentText, &k.Selection, &k.Focus, &k.FolderIcon,
 		&k.Danger, &k.DangerText, &k.Warning, &k.Success, &k.Scrim, &k.ScrimSoft,
 		&k.ShadowPopover, &k.ShadowDialog, &k.Inverse, &k.InverseText, &k.Knob, &k.KnobShadow,
+		&k.RaisedShadow, &k.RaisedSheen,
 	} {
 		fn(i, c)
 	}
@@ -363,11 +372,4 @@ func bgTok(fn func(tokens) s.Color) s.Attr {
 func fgTok(fn func(tokens) s.Color) s.Attr {
 	read := tokensReader()
 	return s.TextColor(func() s.Color { return fn(read()) })
-}
-
-// borderTok binds a reactive border width and colour derived from Pail's
-// blended tokens.
-func borderTok(w float32, fn func(tokens) s.Color) s.Attr {
-	read := tokensReader()
-	return s.Of(s.BorderWidth(w), s.BorderColor(func() s.Color { return fn(read()) }))
 }

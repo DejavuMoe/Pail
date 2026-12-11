@@ -15,6 +15,15 @@ const (
 	checkSize        = 16
 )
 
+// raisedShadow lifts the thumb of a segmented control off its track, as the
+// knob of a switch is lifted: a soft drop, a hairline around it, and the light
+// along its top edge (RaisedShadow, RaisedSheen).
+var raisedShadow = s.Shadow(
+	s.BoxShadow{Y: 0.5, Blur: 1, Color: ldRaisedShadow},
+	s.BoxShadow{Spread: 0.5, Color: ldRaisedShadow},
+	s.BoxShadow{Y: 1, Inset: true, Color: ldRaisedSheen},
+)
+
 // switchControl is a 36x20 switch: ControlOff track while off, Accent while
 // on, a white knob at the side of its state. on changes in the frame of the
 // click; the knob slides to its side and the Accent fades over the track

@@ -984,16 +984,16 @@ func TestRulesTestKeyFillsTheStrip(t *testing.T) {
 
 // Segmented controls are as high as the inputs and selects beside them, and a
 // segment's corner is concentric with the track's: the control radius less the
-// track's border and padding.
+// track's padding.
 func TestSegmentedControlMatchesTheControlHeight(t *testing.T) {
 	t.Parallel()
 	if controlH != 28 {
 		t.Errorf("controlH = %d, want 28 (controls are 28 high)", controlH)
 	}
-	if got := segmentH + 2*(segBorder+segPad); got != controlH {
+	if got := segmentH + 2*segPad; got != controlH {
 		t.Errorf("a segmented track is %d high, controls %d", got, controlH)
 	}
-	if want := RadiusControl - segBorder - segPad; segmentRadii != want {
+	if want := RadiusControl - segPad; segmentRadii != want {
 		t.Errorf("segment radius %d, want %d", segmentRadii, want)
 	}
 	if RadiusRow != RadiusPopover-popoverPad {
