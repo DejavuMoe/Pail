@@ -84,7 +84,7 @@
   "dlAlt_macos": "ZIP archive~darwin-arm64.zip~Apple silicon~darwin-amd64.zip~Intel",
   "dlAlt_linux": "Debian and Ubuntu (.deb)~linux-amd64.deb~x64~linux-arm64.deb~Arm64|Fedora, RHEL and openSUSE (.rpm)~linux-amd64.rpm~x64~linux-arm64.rpm~Arm64|Command line only, static~linux-amd64-cli.tar.gz~x64~linux-arm64-cli.tar.gz~Arm64",
   "dlNote_windows": "Not code-signed. If SmartScreen stops the app, choose More info, then Run anyway.",
-  "dlNote_macos": "macOS 11 or later. Not notarized: macOS refuses to open the app until you clear its quarantine flag.",
+  "dlNote_macos": "macOS 13 or later. Not notarized: macOS refuses to open the app until you clear its quarantine flag.",
   "dlMacCmd": "Move Pail.app to Applications, then run this once in Terminal:",
   "dlNote_linux": "Includes a .desktop entry and an icon.",
   "verifyTitle": "Check the archive",

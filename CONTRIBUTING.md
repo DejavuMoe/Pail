@@ -4,8 +4,8 @@ The canonical source is on Forgejo: branch, commit and push to `ssh://git@ssh.vi
 
 ## Prerequisites
 
-- Go 1.27.4 (`mise.toml` pins Go and Node.js; run `mise trust` and `mise install go node`, then prefix with `mise exec --` if mise is not activated).
-- Node.js 26.13.1 is used only by CI scripts. Building and testing the application needs only Go.
+- Go 1.27.5 (`mise.toml` pins Go and Node.js; run `mise trust` and `mise install go node`, then prefix with `mise exec --` if mise is not activated).
+- Node.js 26.15.0 is used only by CI scripts. Building and testing the application needs only Go.
 - No cgo and no C compiler, except for race tests (`go test -race ./...`).
 
 ## Build

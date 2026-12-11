@@ -16,7 +16,7 @@ Windows 有安装程序，macOS 有磁盘映像，Linux 有带 `install.sh` 的�
 | 系统 | 版本 |
 | --- | --- |
 | Windows | x64 和 Arm |
-| macOS | Apple 芯片和 Intel，需要 macOS 11 或更高版本 |
+| macOS | Apple 芯片和 Intel，需要 macOS 13 或更高版本 |
 | Linux | x64 和 Arm |
 
 不提供 32 位版本。
