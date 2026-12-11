@@ -137,7 +137,9 @@ func TestThrottleTurnsStayShortWithManyStreams(t *testing.T) {
 		t.Fatalf("active bodies after close: %d", l.active.Load())
 	}
 	// A fixed 32 KiB read would make the last of 40 readers wait about 1.25 s.
-	if d := time.Duration(longest.Load()); d > 450*time.Millisecond {
+	// A turn takes about 250 ms; a busy runner adds its own delay to that (a
+	// macOS amd64 runner measured 642 ms), so the bound sits between the two.
+	if d := time.Duration(longest.Load()); d > 900*time.Millisecond {
 		t.Fatalf("a throttled read waited %v", d)
 	}
 	// Long-run accuracy: 1.5 s at 1 MiB/s plus the burst, with slack.
