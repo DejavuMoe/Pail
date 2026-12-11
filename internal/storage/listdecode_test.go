@@ -302,8 +302,12 @@ var listCases = []struct {
 	{"text between elements", false, v2Doc(`x<Contents>y<Key>a</Key>z</Contents>`), false},
 
 	// Numbers, booleans and times.
-	{"numbers", false, v2Doc(`<KeyCount>007</KeyCount><MaxKeys>999999999999999999</MaxKeys><Contents><Size>0</Size></Contents><Contents><Size>9223372036854775807</Size></Contents><Contents><Size>-5</Size></Contents><Contents><Size>+5</Size></Contents>`), true},
-	{"KeyCount is truncated to 32 bits", false, v2Doc(`<KeyCount>4294967297</KeyCount><MaxKeys>-4294967295</MaxKeys>`), true},
+	{"numbers", false, v2Doc(`<KeyCount>007</KeyCount><MaxKeys>2147483647</MaxKeys><Contents><Size>0</Size></Contents><Contents><Size>999999999999999999</Size></Contents><Contents><Size>9223372036854775807</Size></Contents><Contents><Size>-5</Size></Contents><Contents><Size>+5</Size></Contents>`), true},
+	{"KeyCount at the 32-bit minimum", false, v2Doc(`<KeyCount>-2147483648</KeyCount>`), true},
+	{"KeyCount past 32 bits", false, v2Doc(`<KeyCount>2147483648</KeyCount>`), false},
+	{"MaxKeys past 32 bits", false, v2Doc(`<MaxKeys>-2147483649</MaxKeys>`), false},
+	{"counts the SDK truncates to 32 bits", false, v2Doc(`<KeyCount>4294967297</KeyCount><MaxKeys>-4294967295</MaxKeys>`), false},
+	{"versions MaxKeys past 32 bits", true, versionsDoc(`<MaxKeys>4294967297</MaxKeys>`), false},
 	{"size out of range", false, v2Doc(`<Contents><Size>9223372036854775808</Size></Contents>`), false},
 	{"size with a space", false, v2Doc(`<Contents><Size> 5</Size></Contents>`), false},
 	{"size with an underscore", false, v2Doc(`<Contents><Size>1_000</Size></Contents>`), false},
