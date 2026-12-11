@@ -1,6 +1,6 @@
 [tools]
-go = "1.27.4"
-node = "26.13.1"
+go = "1.27.5"
+node = "26.15.0"
 
 [env]
 GOTOOLCHAIN = "local"

@@ -4,6 +4,24 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.3] - 2026-12-11
+
+### Security
+
+- With an `https://` proxy, an HTTPS request to a server that had just been reached over plain HTTP could be sent to the proxy in a form the proxy could read. HTTPS requests now always use their own encrypted connection.
+- A very long, invalid host name or a crafted JSON document could make Pail use excessive processor time or memory. Both are now rejected early.
+
+### Fixed
+
+- On Windows, the window flashed white when Pail started. It now opens in the colors of the theme.
+- On Windows 10, a thin white line could show along the left, right and bottom edges of the active window. It no longer appears.
+- On Windows, two-finger scrolling on a precision touchpad moved lists in mouse-wheel steps. It now scrolls smoothly.
+- On Windows, the candidate window of an input method, such as Chinese Pinyin, could open away from the text being typed. It now stays next to that text.
+- On Linux laptops with both Intel and NVIDIA graphics, Pail could quit unexpectedly at launch or when the window was resized. It now starts and resizes normally.
+- Pail needs macOS 13 or later, but it could be opened on macOS 11 and 12. On those versions, macOS now says that Pail needs a newer macOS.
+- Fast mouse-wheel scrolling in long lists started slowly and then kept coasting. Each notch now scrolls right away.
+- The scroll bars of multi-line text boxes, such as **Excludes** of a sync job and **Invalidation paths** of a CloudFront invalidation, could not be dragged. They can be dragged again.
+
 ## [0.9.2] - 2026-12-08
 
 ### Changed

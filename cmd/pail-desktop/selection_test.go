@@ -878,12 +878,12 @@ func TestMarqueeDragCancelsOnListingReorder(t *testing.T) {
 	h.expectChosen(baseKey)
 }
 
-// The object table header is 32px (MyGo 1.0's fixed header height), while data
-// rows remain 30px; selectAllBox and bodyTop match the 32px header + 1px line.
+// The object table's header is as high as its rows, 30px (8 units of the
+// table's Spacing); selectAllBox and bodyTop match the header + 1px line.
 func TestObjectTableHeaderAlignment(t *testing.T) {
 	t.Parallel()
-	if tableHeaderH != 32 || tableRowH != 30 || tableBodyTop != 33 {
-		t.Fatalf("metrics = header %v, row %v, bodyTop %v; want 32, 30, 33", tableHeaderH, tableRowH, tableBodyTop)
+	if tableHeaderH != 30 || tableRowH != 30 || tableBodyTop != 31 {
+		t.Fatalf("metrics = header %v, row %v, bodyTop %v; want 30, 30, 31", tableHeaderH, tableRowH, tableBodyTop)
 	}
 	h := newHarness(t, "light")
 	h.settle()
@@ -892,10 +892,10 @@ func TestObjectTableHeaderAlignment(t *testing.T) {
 		t.Fatal("Select all box not found")
 	}
 	if sa.H != tableHeaderH {
-		t.Fatalf("Select all height = %.1f, want %d", sa.H, tableHeaderH)
+		t.Fatalf("Select all height = %.1f, want %v", sa.H, tableHeaderH)
 	}
 	if bt := h.a.bodyTop(); bt != tableBodyTop {
-		t.Fatalf("bodyTop() = %.1f, want %d", bt, tableBodyTop)
+		t.Fatalf("bodyTop() = %.1f, want %v", bt, tableBodyTop)
 	}
 }
 

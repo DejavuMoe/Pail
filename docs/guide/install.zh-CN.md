@@ -17,7 +17,7 @@ Pail 在 Windows 上提供安装程序，在 macOS 上提供磁盘映像，在 L
 | Linux | `Pail-v<version>-linux-<arch>.rpm` | Fedora、RHEL 和 openSUSE 的软件包 |
 | Linux | `Pail-v<version>-linux-<arch>-cli.tar.gz` | 只有命令行工具 |
 
-`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 11 或更高版本。不提供 32 位版本。
+`<arch>` 是 `amd64`（x64 和 Intel 处理器）或 `arm64`（Arm 处理器和 Apple 芯片）。需要 macOS 13 或更高版本。不提供 32 位版本。
 
 ### 压缩包里有什么
 
@@ -43,9 +43,9 @@ Windows 的压缩包里是 `pail-desktop.exe`、`pail.exe`、`.mygo-files` 和�
 每个版本都有一个 `SHA256SUMS` 文件，每个文件占一行。计算下载文件的 SHA-256，与对应的那一行比较：
 
 ```sh
-sha256sum Pail-v0.9.2-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.9.2-darwin-arm64.dmg         # macOS
-Get-FileHash Pail-v0.9.2-windows-amd64-setup.exe   # Windows PowerShell
+sha256sum Pail-v0.9.3-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.9.3-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.9.3-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
 在 Linux 上，把 `SHA256SUMS` 和下载的文件放在同一个文件夹里，`sha256sum` 可以直接比较，一致时输出 `OK`：
@@ -93,9 +93,9 @@ xattr -dr com.apple.quarantine /Applications/Pail.app
 软件包把 Pail 安装到 `/opt/pail`，所有用户都能使用，`pail` 和 `pail-desktop` 命令在 `/usr/bin` 里，应用列表里也有 Pail：
 
 ```sh
-sudo apt install ./Pail-v0.9.2-linux-amd64.deb     # Debian、Ubuntu
-sudo dnf install ./Pail-v0.9.2-linux-amd64.rpm     # Fedora、RHEL
-sudo zypper install ./Pail-v0.9.2-linux-amd64.rpm  # openSUSE
+sudo apt install ./Pail-v0.9.3-linux-amd64.deb     # Debian、Ubuntu
+sudo dnf install ./Pail-v0.9.3-linux-amd64.rpm     # Fedora、RHEL
+sudo zypper install ./Pail-v0.9.3-linux-amd64.rpm  # openSUSE
 ```
 
 软件包没有签名，`zypper` 安装前会询问。从软件包安装的副本不会自动更新，需要安装新版本的软件包。
@@ -105,7 +105,7 @@ sudo zypper install ./Pail-v0.9.2-linux-amd64.rpm  # openSUSE
 在服务器或容器里，可以用 `Pail-v<version>-linux-<arch>-cli.tar.gz`。里面的 `pail` 是一个静态链接的程序，不依赖任何库，在 Alpine Linux 上也能运行。解压后把 `pail` 放进 `PATH` 里的某个文件夹：
 
 ```sh
-tar -xzf Pail-v0.9.2-linux-amd64-cli.tar.gz pail
+tar -xzf Pail-v0.9.3-linux-amd64-cli.tar.gz pail
 sudo install -m 755 pail /usr/local/bin/pail
 ```
 
@@ -174,7 +174,7 @@ Pail 用显卡绘制窗口。如果窗口显示不正常，或者想让 Pail 少
 
 ## 从源码构建
 
-需要 Go 1.27.4，不需要 C 编译器。
+需要 Go 1.27.5，不需要 C 编译器。
 
 ```sh
 go build -o build/ ./cmd/pail-desktop ./cmd/pail

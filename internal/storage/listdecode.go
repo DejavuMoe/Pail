@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -845,11 +846,13 @@ func (d *listDecoder) int32Ptr(dst **int32, name []byte, empty bool) bool {
 		return false
 	}
 	x, ok := listInt(v)
-	if ok {
-		y := int32(x) // the SDK truncates the same way
-		*dst = &y
+	// A number past 32 bits is left to the SDK, which truncates it.
+	if !ok || x < math.MinInt32 || x > math.MaxInt32 {
+		return false
 	}
-	return ok
+	y := int32(x)
+	*dst = &y
+	return true
 }
 
 func (d *listDecoder) repeatedStr(last *string, name []byte, empty bool) (string, bool) {

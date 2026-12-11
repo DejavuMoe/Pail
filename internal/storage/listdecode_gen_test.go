@@ -60,6 +60,12 @@ var (
 		ok:  []string{"0", "123", "5368709120", "9223372036854775807", "-1", "+5", "007", "999999999999999999", "&#49;"},
 		bad: []string{"9223372036854775808", "1_000", "", " 1", "1.0", "12345678901234567890", "1e3", "a.txt"},
 	}
+	// genCounts are the 32-bit numbers (KeyCount, MaxKeys): one past 32 bits
+	// is left to the SDK, which truncates it.
+	genCounts = genValues{
+		ok:  []string{"0", "123", "1000", "-1", "+5", "007", "2147483647", "-2147483648", "&#49;"},
+		bad: append([]string{"2147483648", "-2147483649", "5368709120"}, genInts.bad...),
+	}
 	genBools = genValues{
 		ok:  []string{"true", "false", "true", "false", "TRUE", "True", "1", "0", "t", "F", "tru&#101;"},
 		bad: []string{"yes", "", " true", "a.txt"},
@@ -274,9 +280,9 @@ func genListDoc(r *rand.Rand, versions bool) []byte {
 		case 1:
 			g.text("Prefix")
 		case 2:
-			g.scalar("KeyCount", genInts, false)
+			g.scalar("KeyCount", genCounts, false)
 		case 3:
-			g.scalar("MaxKeys", genInts, false)
+			g.scalar("MaxKeys", genCounts, false)
 		case 4:
 			g.text("Delimiter")
 		case 5:

@@ -17,7 +17,7 @@ Download the file for your system from the [latest release](https://github.com/D
 | Linux | `Pail-v<version>-linux-<arch>.rpm` | Package for Fedora, RHEL and openSUSE |
 | Linux | `Pail-v<version>-linux-<arch>-cli.tar.gz` | The command-line tool alone |
 
-`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 11 or later is needed. There are no 32-bit builds.
+`<arch>` is `amd64` for x64 and Intel processors, and `arm64` for Arm processors and Apple silicon. macOS 13 or later is needed. There are no 32-bit builds.
 
 ### What the archive holds
 
@@ -43,9 +43,9 @@ The Windows archives hold `pail-desktop.exe`, `pail.exe`, `.mygo-files` and the 
 Each release has a `SHA256SUMS` file with one line per file. Compute the SHA-256 hash of your download and compare it with its line:
 
 ```sh
-sha256sum Pail-v0.9.2-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.9.2-darwin-arm64.dmg         # macOS
-Get-FileHash Pail-v0.9.2-windows-amd64-setup.exe   # Windows PowerShell
+sha256sum Pail-v0.9.3-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.9.3-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.9.3-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
 On Linux, with `SHA256SUMS` in the same folder as the download, `sha256sum` can do the comparison and print `OK`:
@@ -93,9 +93,9 @@ It copies Pail to `~/.local/share/pail`, links `pail-desktop` and `pail` into `~
 The packages install Pail for every user in `/opt/pail`, with the commands `pail` and `pail-desktop` in `/usr/bin` and an entry in your applications:
 
 ```sh
-sudo apt install ./Pail-v0.9.2-linux-amd64.deb     # Debian, Ubuntu
-sudo dnf install ./Pail-v0.9.2-linux-amd64.rpm     # Fedora, RHEL
-sudo zypper install ./Pail-v0.9.2-linux-amd64.rpm  # openSUSE
+sudo apt install ./Pail-v0.9.3-linux-amd64.deb     # Debian, Ubuntu
+sudo dnf install ./Pail-v0.9.3-linux-amd64.rpm     # Fedora, RHEL
+sudo zypper install ./Pail-v0.9.3-linux-amd64.rpm  # openSUSE
 ```
 
 The packages are not signed; `zypper` asks before it installs one. A copy installed from a package does not update itself: install the package of the newer version.
@@ -105,7 +105,7 @@ The packages are not signed; `zypper` asks before it installs one. A copy instal
 For a server or a container, `Pail-v<version>-linux-<arch>-cli.tar.gz` holds `pail` as one static program that needs no libraries, so it also runs on Alpine Linux. Unpack it and put `pail` in a folder on your `PATH`:
 
 ```sh
-tar -xzf Pail-v0.9.2-linux-amd64-cli.tar.gz pail
+tar -xzf Pail-v0.9.3-linux-amd64-cli.tar.gz pail
 sudo install -m 755 pail /usr/local/bin/pail
 ```
 
@@ -174,7 +174,7 @@ Accounts, settings and sync jobs live in the configuration folder, not next to t
 
 ## Build from source
 
-You need Go 1.27.4. No C compiler is required.
+You need Go 1.27.5. No C compiler is required.
 
 ```sh
 go build -o build/ ./cmd/pail-desktop ./cmd/pail
