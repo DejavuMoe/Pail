@@ -290,8 +290,11 @@ func TestViewRemountsCleanlyOnSameApp(t *testing.T) {
 	}
 
 	// Locale switch on the second mount remounts cleanly and renders Chinese text.
+	// A Tester's language is the process's until the next Tester, so a parallel
+	// test without one would read Chinese: put English back.
 	testLocale.Store("zh-Hans")
 	tt2.SetLocale("zh-Hans")
+	t.Cleanup(func() { tt2.SetLocale("en") })
 	h2.settle()
 	if a.uiCtx == nil || a.uiCtxAtomic.Load() != a.uiCtx {
 		t.Fatalf("after SetLocale uiCtx=%v atomic=%v", a.uiCtx, a.uiCtxAtomic.Load())
