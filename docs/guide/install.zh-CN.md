@@ -174,7 +174,7 @@ Pail 用显卡绘制窗口。如果窗口显示不正常，或者想让 Pail 少
 
 ## 从源码构建
 
-需要 Go 1.27.4，不需要 C 编译器。
+需要 Go 1.27.5，不需要 C 编译器。
 
 ```sh
 go build -o build/ ./cmd/pail-desktop ./cmd/pail
