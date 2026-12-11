@@ -22,28 +22,36 @@ func newTrEnv(t *testing.T) *trEnv {
 }
 
 // trWaitGroup waits until the scan task of group and every task it submitted
-// are final, and returns them in submission order.
+// are final, and returns them in submission order. Writing and flushing a
+// folder of files can take a busy CI runner well over ten seconds, so it waits
+// up to two minutes, as watchGroup does.
 func trWaitGroup(t testing.TB, s *Service, group string) []Task {
 	t.Helper()
+	const limit = 2 * time.Minute
+	deadline := time.Now().Add(limit)
 	var out []Task
-	eventually(t, "group "+group+" to finish", func() bool {
+	for {
 		out = out[:0]
-		scanDone := false
+		finished, scanDone := 0, false
 		for _, tk := range s.Tasks() {
 			if tk.GroupID != group {
 				continue
 			}
 			out = append(out, tk)
-			if !tk.Status.Finished() {
-				return false
-			}
-			if tk.Kind == KindOther {
-				scanDone = true
+			if tk.Status.Finished() {
+				finished++
+				scanDone = scanDone || tk.Kind == KindOther
 			}
 		}
-		return scanDone
-	})
-	return out
+		if scanDone && finished == len(out) {
+			return out
+		}
+		if time.Now().After(deadline) {
+			// Slow or stuck: the counts tell which.
+			t.Fatalf("group %s did not finish within %v: the queue holds %d finished and %d unfinished tasks of it", group, limit, finished, len(out)-finished)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // trItems collects the items of all tasks of a group, keyed by Key.
