@@ -4,6 +4,12 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.4] - 2026-12-11
+
+### Changed
+
+- Segmented controls, such as **Provider** in the account form and **Credential storage** in Settings, have a new look: the chosen option sits on a raised face with a soft shadow instead of an outline, and every option is as wide as the widest.
+
 ## [0.9.3] - 2026-12-11
 
 ### Security

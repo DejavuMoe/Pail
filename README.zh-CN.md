@@ -59,9 +59,9 @@
 计算下载文件的 SHA-256，与同一版本 `SHA256SUMS` 中对应的那一行比较：
 
 ```sh
-sha256sum Pail-v0.9.3-linux-amd64.tar.gz           # Linux
-shasum -a 256 Pail-v0.9.3-darwin-arm64.dmg         # macOS
-Get-FileHash Pail-v0.9.3-windows-amd64-setup.exe   # Windows PowerShell
+sha256sum Pail-v0.9.4-linux-amd64.tar.gz           # Linux
+shasum -a 256 Pail-v0.9.4-darwin-arm64.dmg         # macOS
+Get-FileHash Pail-v0.9.4-windows-amd64-setup.exe   # Windows PowerShell
 ```
 
 ### Windows
