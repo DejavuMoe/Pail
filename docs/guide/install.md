@@ -174,7 +174,7 @@ Accounts, settings and sync jobs live in the configuration folder, not next to t
 
 ## Build from source
 
-You need Go 1.27.4. No C compiler is required.
+You need Go 1.27.5. No C compiler is required.
 
 ```sh
 go build -o build/ ./cmd/pail-desktop ./cmd/pail

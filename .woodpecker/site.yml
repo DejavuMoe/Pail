@@ -15,7 +15,7 @@ clone:
 
 steps:
   - name: build-site
-    image: golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+    image: golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
     environment:
       GOTOOLCHAIN: local
       GOFLAGS: -mod=readonly
@@ -30,7 +30,7 @@ steps:
       - sh scripts/build-site.sh
 
   - name: publish-site
-    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     volumes:
       - /var/www/pail.download:/deploy
     commands:
@@ -38,7 +38,7 @@ steps:
       - sh scripts/publish-site.sh public "$CI_COMMIT_SHA-$CI_PIPELINE_NUMBER-${CI_PIPELINE_RERUNS:-0}"
 
   - name: notify-search-engines
-    image: alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+    image: alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
     failure: ignore
     commands:
       - sh scripts/indexnow-site.sh public
