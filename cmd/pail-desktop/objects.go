@@ -11,13 +11,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// The object table's metrics. MyGo's table header is fixed at tableHeaderH
-// (32px), while data rows are built at tableRowH (30px) under a theme whose
-// Spacing is tableSpacing.
+// The object table's metrics. Its rows are built under a theme whose Spacing
+// is tableSpacing, which makes MyGo's header and rows 8 units high (30px).
 const (
 	tableSpacing = 3.75
-	tableHeaderH = 32
 	tableRowH    = 8 * tableSpacing
+	tableHeaderH = tableRowH
 	cellPadX     = 2.5 * tableSpacing
 	checkColW    = 32
 )

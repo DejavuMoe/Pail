@@ -213,20 +213,23 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 	}
 	// mygo finds which element a right-click is for, opening on the button's
 	// release on Windows and its press elsewhere. Leaving the system menu empty
-	// shows nothing so our in-window menu draws at the pointer.
+	// shows nothing so our in-window menu draws at the pointer. mygo builds a
+	// menu as a computation that follows what it reads, where no signal may be
+	// written, so the in-window menu opens in the next turn.
 	el.ContextMenu(func(*ui.Menu) {
-		if hasAt {
-			at := lastAt
-			hasAt = false
-			a.openContextMenu(spec.title(), build, at.X, at.Y, false)
-			return
-		}
-		if !spec.noKeys {
-			openKey()
-			return
-		}
-		b := el.Bounds()
-		a.openContextMenu(spec.title(), build, b.X, b.Y+min(b.H, 32), false)
+		at, pointer := lastAt, hasAt
+		hasAt = false
+		a.post(func() {
+			switch {
+			case pointer:
+				a.openContextMenu(spec.title(), build, at.X, at.Y, false)
+			case !spec.noKeys:
+				openKey()
+			default:
+				b := el.Bounds()
+				a.openContextMenu(spec.title(), build, b.X, b.Y+min(b.H, 32), false)
+			}
+		})
 	})
 	if spec.noKeys {
 		return
