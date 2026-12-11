@@ -364,6 +364,22 @@ func TestRecentOperationsAndAccountSwitch(t *testing.T) {
 		if len(old) == 0 {
 			t.Fatal("nothing recorded before the switch")
 		}
+		// The second account's answers wait until the status bar has been
+		// read: a listing that lands first puts its own time there.
+		release, released := make(chan struct{}), false
+		free := func() {
+			if !released {
+				released = true
+				close(release)
+			}
+		}
+		t.Cleanup(free)
+		h.env.Srv.Inject(func(r *http.Request) *s3test.Fault {
+			if !strings.Contains(r.Header.Get("Authorization"), "Credential=x/") {
+				return nil
+			}
+			return &s3test.Fault{AfterHandle: func() { <-release }}
+		})
 		h.a.selectAccount(second.ID)
 		if h.a.took.what != "" {
 			t.Errorf("the time of another account's operation stayed in the status bar: %+v", h.a.took)
@@ -374,6 +390,8 @@ func TestRecentOperationsAndAccountSwitch(t *testing.T) {
 		// The list can still be opened, from the timer without a time.
 		h.tt.Frame()
 		h.mustHave("Recent operations")
+		h.env.Srv.Inject(nil)
+		free()
 		h.settle()
 		h.a.noteOp(opEntry{what: tookUpload, ran: true, account: h.env.Account.ID, accountName: "Demo", n: 1, where: "acme-assets/"})
 		h.openRecentOps()
