@@ -78,8 +78,10 @@ func watchGroup(t testing.TB, s *Service, group string, limit time.Duration) (ma
 	t.Helper()
 	deadline := time.Now().Add(limit)
 	scan := false // sticky: finished tasks (the old scan first) are evicted after 1000
+	finished, unfinished := 0, 0
 	for time.Now().Before(deadline) {
-		queued, unfinished := 0, false
+		queued := 0
+		finished, unfinished = 0, 0
 		for _, tk := range s.Tasks() {
 			if tk.GroupID != group {
 				continue
@@ -87,8 +89,10 @@ func watchGroup(t testing.TB, s *Service, group string, limit time.Duration) (ma
 			if tk.Status == StatusQueued {
 				queued++
 			}
-			if !tk.Status.Finished() {
-				unfinished = true
+			if tk.Status.Finished() {
+				finished++
+			} else {
+				unfinished++
 			}
 			if tk.Kind == KindOther {
 				scan = true
@@ -97,12 +101,13 @@ func watchGroup(t testing.TB, s *Service, group string, limit time.Duration) (ma
 		if queued > maxQueued {
 			maxQueued = queued
 		}
-		if scan && !unfinished {
+		if scan && unfinished == 0 {
 			return maxQueued
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	t.Fatalf("group %s did not finish within %v", group, limit)
+	// Slow or stuck: the counts tell which.
+	t.Fatalf("group %s did not finish within %v: the queue holds %d finished and %d unfinished tasks of it", group, limit, finished, unfinished)
 	return
 }
 
@@ -232,7 +237,9 @@ func TestUploadScanBackpressure(t *testing.T) {
 func TestDownloadScanBackpressure(t *testing.T) {
 	e := newTrEnv(t)
 	setLimits(t, e.s, 2, 8, 2)
-	const n = 2000
+	// Every file is flushed to disk before it takes its name: 2000 of them
+	// took a busy Windows runner over two minutes. 500 fill the backlog as well.
+	const n = 500
 	for i := 0; i < n; i++ {
 		e.srv.PutObject("b", fmt.Sprintf("many/f%04d.txt", i), []byte("x"), "", nil)
 	}

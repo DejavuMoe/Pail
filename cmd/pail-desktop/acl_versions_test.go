@@ -204,6 +204,11 @@ func TestVersionsMultiSelectDeleteAndDownload(t *testing.T) {
 		t.Errorf("oldest version file: %q %v", oldest, err)
 	}
 
+	// The transfers opened as the downloads appeared, which made the tab
+	// again: it reads the versions anew, keeps what is chosen, and shows the
+	// actions once they are in. The downloads can end before that read.
+	h.waitToast("Downloaded 2 files")
+	h.waitFor("the versions read again", func() bool { return h.a.mg.vers.data().phase == loadReady })
 	h.mustClick("Delete chosen versions permanently")
 	h.mustHave("Delete versions permanently?", "2 versions")
 	h.mustClick("Delete versions")
