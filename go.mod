@@ -10,7 +10,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.118.1
 	github.com/aws/aws-sdk-go-v2/service/sts v1.56.1
 	github.com/aws/smithy-go v1.29.0
-	github.com/egoist/mygo v1.0.0-beta.5
+	github.com/egoist/mygo v1.0.0-beta.11
 	github.com/tc-hib/winres v0.3.1
 	github.com/yuin/goldmark v1.8.7
 	github.com/zalando/go-keyring v0.2.8
