@@ -161,6 +161,63 @@ func TestMarkIsThereAtOnceWithAnimationsOff(t *testing.T) {
 	}
 }
 
+// Between items of unlike widths the mark takes the width of the new one on its
+// way, and comes to rest with it.
+func TestMarkTakesTheWidthOfTheNewItem(t *testing.T) {
+	t.Parallel()
+	ui.TakeTurn(t)
+	cur := ui.NewSignal(0)
+	items := []struct{ x, w float32 }{{20, 40}, {120, 120}}
+	view := func() {
+		themedRoot(ui.NewSignal("light"), false, func() {
+			strip := ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.Palette.Background))
+			g := newMarkGroup()
+			strip.Children(func() {
+				for i, it := range items {
+					idx := i
+					item := ui.Box().Key(idx).Style(style.Position(style.Absolute), style.Left(it.x), style.Top(20), style.Width(it.w), style.Height(20))
+					item.Children(func() {
+						arrive(g, idx, func() bool { return cur.Get() == idx }, item, func(m ui.Element) {
+							m.Children(func() {
+								ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0), style.Height(4), style.Background(style.Palette.Accent))
+							})
+						})
+					})
+				}
+			})
+		})
+	}
+	const winW = 300
+	tt := ui.NewTester(view, winW, 60)
+	tt.Frame()
+	span := func() (x0, x1 float32) {
+		t.Helper()
+		img, accent := tt.Image(), tokensFor(false).Accent
+		x0, ok := leftOf(img, 38, 0, winW, accent, 8)
+		if !ok {
+			t.Fatal("no mark is drawn")
+		}
+		for x := winW - 1; x >= 0; x-- {
+			if near(img.RGBAAt(x, 38), accent, 8) {
+				return x0, float32(x + 1)
+			}
+		}
+		return x0, x0
+	}
+	cur.Set(1)
+	tt.Frame()
+	tt.Advance(durMove / 4)
+	tt.Frame()
+	if x0, x1 := span(); !(x0 > 21 && x0 < 119) || !(x1-x0 > 41 && x1-x0 < 119) {
+		t.Errorf("on its way the mark is %.1f to %.1f: want it between the items, and its width between 40 and 120", x0, x1)
+	}
+	tt.Advance(time.Second)
+	tt.Frame()
+	if x0, x1 := span(); !near32(x0, 120, 0.5) || !near32(x1, 240, 0.5) {
+		t.Errorf("the mark rests at %.1f to %.1f, want 120 to 240", x0, x1)
+	}
+}
+
 // The inspector's underline goes from tab to tab; the tab itself is the new
 // one in the frame of the click, and no tab moves.
 func TestTabUnderlineTravels(t *testing.T) {
@@ -263,8 +320,8 @@ func TestSidebarFillTravels(t *testing.T) {
 }
 
 // A segmented control's value and labels change in the frame of the click; the
-// raised thumb travels under them, and between segments of unlike widths it
-// takes the width of the new one on the way.
+// raised thumb travels under them. The segments are alike in width whatever
+// their labels say, so the thumb keeps its width on the way.
 func TestSegmentedThumbTravels(t *testing.T) {
 	t.Parallel()
 	ui.TakeTurn(t)
@@ -277,7 +334,8 @@ func TestSegmentedThumbTravels(t *testing.T) {
 			})
 		})
 	}
-	tt := ui.NewTester(view, 420, 80)
+	const winW = 480
+	tt := ui.NewTester(view, winW, 80)
 	tt.Frame()
 	k := tokensFor(false)
 	rects := func() map[string]ui.Rect {
@@ -293,16 +351,19 @@ func TestSegmentedThumbTravels(t *testing.T) {
 		return m
 	}
 	labels := rects()
-	if w0, w1 := labels["On"].W, labels["Now and then"].W; w1-w0 < 40 {
-		t.Fatalf("the segments are %.0f and %.0f wide: the test needs unlike widths", w0, w1)
+	for _, n := range names {
+		if w, want := labels[n].W, labels["Now and then"].W; !near32(w, want, 0.5) {
+			t.Errorf("the segment %q is %.1f wide, the widest label's %.1f: segments are alike", n, w, want)
+		}
 	}
 	// The thumb's fill, on a row between its edge and the labels.
 	y := int(labels["On"].Y) + 2
 	thumb := func() (x0, x1 float32) {
 		t.Helper()
 		x0 = -1
-		for x := 0; x < 420; x++ {
-			if near(tt.Image().RGBAAt(x, y), k.Raised, 2) {
+		img := tt.Image()
+		for x := 0; x < winW; x++ {
+			if near(img.RGBAAt(x, y), k.Raised, 2) {
 				if x0 < 0 {
 					x0 = float32(x)
 				}
@@ -314,7 +375,7 @@ func TestSegmentedThumbTravels(t *testing.T) {
 		}
 		return x0, x1
 	}
-	on := func(s string) (x0, x1 float32) { r := labels[s]; return r.X + 1, r.X + r.W - 1 } // inside its 1px edge
+	on := func(s string) (x0, x1 float32) { r := labels[s]; return r.X, r.X + r.W } // the thumb fills its segment
 	check := func(what, s string) {
 		t.Helper()
 		x0, x1 := thumb()
@@ -335,8 +396,8 @@ func TestSegmentedThumbTravels(t *testing.T) {
 	tt.Advance(durMove / 4)
 	tt.Frame()
 	x0, x1 := thumb()
-	if !(x0 > f0+1 && x0 < t0-1) || !(x1-x0 > f1-f0+1 && x1-x0 < t1-t0-1) {
-		t.Errorf("on its way the thumb is %.1f to %.1f: want it between %.1f-%.1f and %.1f-%.1f, and its width between theirs", x0, x1, f0, f1, t0, t1)
+	if !(x0 > f0+1 && x0 < t0-1) || !near32(x1-x0, t1-t0, 1.5) {
+		t.Errorf("on its way the thumb is %.1f to %.1f: want it between %.1f-%.1f and %.1f-%.1f, as wide as a segment", x0, x1, f0, f1, t0, t1)
 	}
 	for s, r := range rects() {
 		if r != labels[s] {

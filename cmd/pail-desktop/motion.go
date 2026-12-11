@@ -228,8 +228,8 @@ func abs32(v float32) float32 {
 //
 // Between items of equal size, travel runs purely at paint time via LivePose
 // (zero layout, zero restyle, zero frames at rest). Between items of unlike
-// sizes (such as segmented control options of different widths), the box eases
-// both position and size smoothly over moveAnim. Jumps exceeding markReach,
+// sizes, the box eases both position and size smoothly over moveAnim (see
+// TestMarkTakesTheWidthOfTheNewItem). Jumps exceeding markReach,
 // transitions from an empty group, ReduceMotion, and still mode snap at once.
 func arrive(g *markGroup, id any, active func() bool, item ui.Element, styleFn func(mark ui.Element)) {
 	c := ui.Current()
