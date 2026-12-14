@@ -219,9 +219,12 @@ func (a *app) up() bool {
 		return false
 	}
 	parts := splitPrefix(a.scopeSig.Peek().Prefix)
-	p := strings.Join(parts[:len(parts)-1], "/")
-	if p != "" {
-		p += "/"
+	if len(parts) == 0 {
+		return false
+	}
+	p := ""
+	if parent := parts[:len(parts)-1]; len(parent) > 0 {
+		p = strings.Join(parent, "/") + "/"
 	}
 	a.openPrefix(p)
 	return true

@@ -205,6 +205,9 @@ func (a *app) currentFolderSummary() {
 		title := a.bucketLabel(sc.Bucket)
 		if parts := splitPrefix(sc.Prefix); len(parts) > 0 {
 			title = parts[len(parts)-1]
+			if title == "" {
+				title = "."
+			}
 		}
 		return title
 	}, locales.InspectorCurrentFolder)
