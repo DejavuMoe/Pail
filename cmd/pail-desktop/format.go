@@ -139,11 +139,11 @@ func classChoices(ids ...string) []choice {
 var s3Classes = []string{"STANDARD", "STANDARD_IA", "ONEZONE_IA", "INTELLIGENT_TIERING",
 	"GLACIER_IR", "GLACIER", "DEEP_ARCHIVE", "REDUCED_REDUNDANCY"}
 
-// splitPrefix turns "a/b/" into ["a", "b"].
+// splitPrefix turns "a/b/" into ["a", "b"], preserving empty segments for
+// leading or consecutive slashes ("/" -> [""], "a//" -> ["a", ""]).
 func splitPrefix(prefix string) []string {
-	prefix = strings.Trim(prefix, "/")
 	if prefix == "" {
 		return nil
 	}
-	return strings.Split(prefix, "/")
+	return strings.Split(strings.TrimSuffix(prefix, "/"), "/")
 }
