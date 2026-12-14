@@ -484,6 +484,35 @@ func TestAccountCompletionPreservesReopenedDialog(t *testing.T) {
 	}
 }
 
+// Closing the account dialog (Cancel) while saving edits to the currently
+// selected account must still reload the sidebar buckets and listing once the
+// save finishes and rebuilds the service client.
+func TestAccountSaveReloadsCurrentAccountAfterCancel(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	srv2 := s3test.New()
+	t.Cleanup(srv2.Close)
+	srv2.CreateBucket("reloaded-endpoint-bucket", false)
+
+	h.a.openAccountForm(true)
+	h.a.af.update(func(f *acctState) {
+		f.provider = 1
+		f.endpoint = srv2.URL
+		f.path = true
+	})
+	h.a.saveAccount()
+	done := nextCompletion(t, h.a)
+	// User clicks Cancel while SaveAccount is still running.
+	h.a.setAfOpen(false)
+	done()
+	h.settle()
+
+	got := h.a.bucketsSig.Peek()
+	if !slices.ContainsFunc(got, func(b Bucket) bool { return b.Name == "reloaded-endpoint-bucket" }) {
+		t.Fatalf("current account was not reloaded after save with closed dialog; buckets=%+v", got)
+	}
+}
+
 // An account that lost its secret kept showing its bucket list beside the
 // "enter the secret" message.
 func TestMissingSecretClearsTheBucketList(t *testing.T) {

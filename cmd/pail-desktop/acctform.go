@@ -478,8 +478,9 @@ func (a *app) saveAccount() {
 	a.bg(func() func() {
 		saved, err := a.svc.SaveAccount(ac, sec)
 		return func() {
-			current := a.afOpenSig.Peek() && st.Peek().id == id
-			if current {
+			sameForm := st.Peek().id == id
+			current := a.afOpenSig.Peek() && sameForm
+			if sameForm {
 				st.Update(func(s *acctState) { s.saving = false })
 			}
 			if saved.ID == "" && err != nil {
@@ -509,14 +510,13 @@ func (a *app) saveAccount() {
 			} else {
 				a.toast(locales.AcctSavedAccount(saved.Name))
 			}
-			if !current {
+			if editing != "" && editing == a.accountIDSig.Peek() {
+				a.reloadAccount() // the current account changed: its client was rebuilt
 				return
 			}
-			if editing == "" || editing != a.accountIDSig.Peek() {
+			if current {
 				a.selectAccount(saved.ID)
-				return
 			}
-			a.reloadAccount() // the current account changed: its client was rebuilt
 		}
 	})
 }
