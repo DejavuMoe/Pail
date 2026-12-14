@@ -4,6 +4,24 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.5] - 2026-12-14
+
+### Added
+
+- In text boxes, `Ctrl+Up` and `Ctrl+Down` move the caret by paragraph (`Option+Up` and `Option+Down` on macOS).
+- On Linux, text you select in Pail goes to the primary selection, and a middle click pastes the primary selection into a text box. Password fields are left out.
+
+### Changed
+
+- On Windows, **Show in folder** selects the file in the File Explorer window that already shows its folder, instead of opening a new window each time.
+
+### Fixed
+
+- On macOS, the window could stop drawing after an external display was unplugged and plugged back in, or after it was reopened from the Dock. It keeps drawing now.
+- On Linux, with **Theme** set to **System**, Pail could start dark on a desktop set to light, as on KDE Plasma. It now follows the desktop's setting.
+- On Linux, files dragged from GNOME Files, or from Dolphin under Hyprland, could not be dropped on Pail to upload them. They are accepted now.
+- Pressing `Esc` with nothing to close took the keyboard focus away, so the next `Tab` started from the top of the window. The focus now stays where it was.
+
 ## [0.9.4] - 2026-12-11
 
 ### Changed
