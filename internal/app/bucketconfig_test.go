@@ -2,6 +2,7 @@ package app
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -159,5 +160,49 @@ func TestBucketConfigUnsupportedAndAccessDenied(t *testing.T) {
 		if !IsKind(err, ErrAccessDenied) || js != "" {
 			t.Fatalf("%s: 403 must be AccessDenied, got %q %v", c, js, err)
 		}
+	}
+}
+
+// Saving a bucket's lifecycle configuration must preserve its
+// x-amz-transition-default-minimum-object-size setting instead of silently
+// resetting varies_by_storage_class to AWS's all_storage_classes_128K default.
+func TestBucketConfigLifecyclePreservesTransitionDefaultMinimumObjectSize(t *testing.T) {
+	var putHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/xml")
+			w.Header().Set("x-amz-transition-default-minimum-object-size", "varies_by_storage_class")
+			_, _ = w.Write([]byte(`<LifecycleConfiguration><Rule><ID>r</ID><Status>Enabled</Status><Filter><Prefix>logs/</Prefix></Filter><Expiration><Days>30</Days></Expiration></Rule></LifecycleConfiguration>`))
+		case http.MethodPut:
+			putHeader = r.Header.Get("x-amz-transition-default-minimum-object-size")
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	defer srv.Close()
+
+	s := newTestService(t, nil)
+	acc, err := s.SaveAccount(Account{
+		Name: "lc", Provider: ProviderS3, Endpoint: srv.URL, Region: "us-east-1",
+		PathStyle: true, Credentials: CredAnonymous,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := testCtx(t)
+	js, err := s.GetBucketConfig(ctx, acc.ID, "cfg", ConfigLifecycle)
+	if err != nil {
+		t.Fatalf("get lifecycle: %v", err)
+	}
+	if !strings.Contains(js, "varies_by_storage_class") {
+		t.Fatalf("GetBucketConfig dropped TransitionDefaultMinimumObjectSize:\n%s", js)
+	}
+	if err := s.PutBucketConfig(ctx, acc.ID, "cfg", ConfigLifecycle, js); err != nil {
+		t.Fatalf("put lifecycle: %v", err)
+	}
+	if putHeader != "varies_by_storage_class" {
+		t.Fatalf("PUT x-amz-transition-default-minimum-object-size = %q, want varies_by_storage_class", putHeader)
 	}
 }
