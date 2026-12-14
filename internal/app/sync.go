@@ -355,6 +355,18 @@ func (p *syPlanner) planUpload() ([]syItem, error) {
 	items := make([]syItem, 0, len(p.local.files))
 	for i := range p.local.files {
 		l := &p.local.files[i]
+		if !p.local.plain(l.Rel, l) {
+			if l.link {
+				protect(l.Rel)
+				p.skip(l.Rel, "reparse point or irregular file (not followed)", l.Size)
+				continue
+			}
+			if _, err := safepath.Join(p.job.LocalDir, l.Rel); err != nil {
+				protect(l.Rel)
+				p.skip(l.Rel, "cannot be read safely: "+err.Error(), l.Size)
+				continue
+			}
+		}
 		key := prefix + l.Rel
 		if len(key) > maxKeyBytes {
 			protect(l.Rel)
