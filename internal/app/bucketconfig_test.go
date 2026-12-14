@@ -186,8 +186,8 @@ func TestBucketConfigLifecyclePreservesTransitionDefaultMinimumObjectSize(t *tes
 	s := newTestService(t, nil)
 	acc, err := s.SaveAccount(Account{
 		Name: "lc", Provider: ProviderS3, Endpoint: srv.URL, Region: "us-east-1",
-		PathStyle: true, Credentials: CredStatic, AccessKeyID: "AKIA",
-	}, &Secrets{SecretAccessKey: "secret"})
+		PathStyle: true, Credentials: CredAnonymous,
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
