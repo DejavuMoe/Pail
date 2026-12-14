@@ -706,11 +706,11 @@ func (a *app) accountFields(st *formStore[acctState]) {
 			inputBox(endpointSig, locales.AcctEndpoint(), "https://s3.example.com", inputOpts{
 				invalidFn: hasErr("endpoint"),
 				mono:      true,
-			}).OnChange(storeSet(st, endpointSig, func(f *acctState) *string { return &f.endpoint }, nil))
+			}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, endpointSig, func(f *acctState) *string { return &f.endpoint }, nil))
 		})
 	})
 	formFieldHelp(locales.CommonRegion(), locales.AcctRegionHelp(), "", func() {
-		in := inputBox(regionSig, locales.CommonRegion(), "", inputOpts{})
+		in := inputBox(regionSig, locales.CommonRegion(), "", inputOpts{}).Keyboard(ui.KeyboardASCII)
 		in.Placeholder(regionPh.Get)
 		in.OnChange(storeSet(st, regionSig, func(f *acctState) *string { return &f.region }, func(f *acctState) { f.regionEdited = true }))
 	})
@@ -722,19 +722,19 @@ func (a *app) accountFields(st *formStore[acctState]) {
 		inputBox(bucketsSig, locales.AcctBuckets(), locales.AcctBucketsAll(), inputOpts{
 			invalidFn: hasErr("buckets"),
 			mono:      true,
-		}).OnChange(storeSet(st, bucketsSig, func(f *acctState) *string { return &f.buckets }, nil))
+		}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, bucketsSig, func(f *acctState) *string { return &f.buckets }, nil))
 	})
 	formFieldHelp(locales.AcctCDNURL(), locales.AcctCDNURLHelp(), errOf("cdn"), func() {
 		inputBox(cdnURLSig, locales.AcctCDNURL(), "https://cdn.example.com", inputOpts{
 			invalidFn: hasErr("cdn"),
 			mono:      true,
-		}).OnChange(storeSet(st, cdnURLSig, func(f *acctState) *string { return &f.cdnURL }, nil))
+		}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, cdnURLSig, func(f *acctState) *string { return &f.cdnURL }, nil))
 	})
 	formFieldHelp(locales.AcctCDNBuckets(), locales.AcctCDNBucketsHelp(), errOf("cdnBuckets"), func() {
 		inputBox(cdnBucketsSig, locales.AcctCDNBuckets(), locales.AcctAllBuckets(), inputOpts{
 			invalidFn: hasErr("cdnBuckets"),
 			mono:      true,
-		}).OnChange(storeSet(st, cdnBucketsSig, func(f *acctState) *string { return &f.cdnBuckets }, nil))
+		}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, cdnBucketsSig, func(f *acctState) *string { return &f.cdnBuckets }, nil))
 	})
 	formFieldHelp(locales.AcctCredentials(), locales.AcctCredentialsHelp(), "", func() {
 		selectBox(locales.AcctCredentials(), credsSig, credChoices(), 0).OnChange(
@@ -759,7 +759,7 @@ func (a *app) accountFields(st *formStore[acctState]) {
 			inputBox(accessSig, locales.AcctAccessKeyID(), "AKIA…", inputOpts{
 				invalidFn: hasErr("access"),
 				mono:      true,
-			}).OnChange(storeSet(st, accessSig, func(f *acctState) *string { return &f.access }, nil))
+			}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, accessSig, func(f *acctState) *string { return &f.access }, nil))
 		})
 		formField(locales.AcctSecretKey(), errOf("secret"), func() {
 			in := inputBox(secretSig, locales.AcctSecretKey(), "", inputOpts{
@@ -779,7 +779,7 @@ func (a *app) accountFields(st *formStore[acctState]) {
 			inputBox(sessionSig, locales.AcctSessionTokenLabel(), "", inputOpts{
 				invalidFn: hasErr("session"),
 				mono:      true,
-			}).OnChange(storeSet(st, sessionSig, func(f *acctState) *string { return &f.session }, nil))
+			}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, sessionSig, func(f *acctState) *string { return &f.session }, nil))
 		})
 	})
 	ui.Show(func() bool { return credsSig.Get() == core.CredProfile }, func() {
@@ -799,12 +799,12 @@ func (a *app) accountFields(st *formStore[acctState]) {
 					inputBox(profileSig, locales.AcctProfileCustom(), "default", inputOpts{
 						invalidFn: hasErr("profile"),
 						focus:     true,
-					}).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
+					}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
 				})
 			}, func() {
 				inputBox(profileSig, locales.AcctProfile(), "default", inputOpts{
 					invalidFn: hasErr("profile"),
-				}).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
+				}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, profileSig, func(f *acctState) *string { return &f.profile }, nil))
 			})
 		})
 	})
@@ -830,14 +830,14 @@ func (a *app) accountFields(st *formStore[acctState]) {
 			inputBox(roleARNSig, locales.AcctRoleARN(), "arn:aws:iam::123456789012:role/…", inputOpts{
 				invalidFn: hasErr("role"),
 				mono:      true,
-			}).OnChange(storeSet(st, roleARNSig, func(f *acctState) *string { return &f.roleARN }, nil))
+			}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, roleARNSig, func(f *acctState) *string { return &f.roleARN }, nil))
 		})
 		formFieldHelp(locales.AcctExternalID(), locales.AcctExternalIDHelp(), "", func() {
-			inputBox(externalIDSig, locales.AcctExternalID(), "", inputOpts{mono: true}).OnChange(
+			inputBox(externalIDSig, locales.AcctExternalID(), "", inputOpts{mono: true}).Keyboard(ui.KeyboardASCII).OnChange(
 				storeSet(st, externalIDSig, func(f *acctState) *string { return &f.externalID }, nil))
 		})
 		formFieldHelp(locales.AcctSessionName(), locales.AcctSessionNameHelp(), "", func() {
-			inputBox(roleNameSig, locales.AcctSessionName(), "Pail", inputOpts{}).OnChange(
+			inputBox(roleNameSig, locales.AcctSessionName(), "Pail", inputOpts{}).Keyboard(ui.KeyboardASCII).OnChange(
 				storeSet(st, roleNameSig, func(f *acctState) *string { return &f.roleName }, nil))
 		})
 		formFieldHelp(locales.AcctChecksumMode(), locales.AcctChecksumModeHelp(), "", func() {
@@ -855,7 +855,7 @@ func (a *app) accountFields(st *formStore[acctState]) {
 				inputBox(proxyURLSig, locales.AcctProxyAddress(), "socks5://127.0.0.1:1080", inputOpts{
 					invalidFn: hasErr("proxy"),
 					mono:      true,
-				}).OnChange(storeSet(st, proxyURLSig, func(f *acctState) *string { return &f.proxyURL }, nil))
+				}).Keyboard(ui.KeyboardASCII).OnChange(storeSet(st, proxyURLSig, func(f *acctState) *string { return &f.proxyURL }, nil))
 			})
 		})
 	})

@@ -148,22 +148,25 @@ func (a *app) view() {
 		return a.hasAccount()
 	})
 	hasTasksMemo := ui.NewMemo(func() bool { return taskCount.Get() > 0 })
+	transfersCollapsed := ui.NewMemo(func() bool { return !a.transfersOpenSig.Get() })
+	barShown := ui.NewMemo(func() bool { return !a.transfersOpenSig.Get() && hasTasksMemo.Get() })
 
 	themedRoot(a.themeSig, a.opts.still, func() {
 		root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background))
 		root.Children(func() {
 			ui.Show(hasAccountMemo, func() {
-				ui.Show(a.transfersOpenSig, func() {
-					// Through a.split like the other two dividers, so it takes their
-					// neutral colours, not the Accent.
-					a.split(true, a.transHSig, func() { a.body() }, func() { a.transfersPanel() }).
-						Second().
-						Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 96})
-				}, func() {
-					ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() { a.body() })
-					ui.Show(hasTasksMemo, func() {
-						a.transfersBar()
-					})
+				// Keep the vertical split mounted and collapse its second pane
+				// when closed so toggling transfers never rebuilds the sidebar
+				// or object table; Show inside the second pane still unmounts
+				// transfersPanel while hidden.
+				a.split(true, a.transHSig, func() { a.body() }, func() {
+					ui.Show(a.transfersOpenSig, func() { a.transfersPanel() })
+				}).
+					Second().
+					Collapsed(transfersCollapsed).
+					Limits(ui.SplitLimits{FirstMin: 200, SecondMin: 96})
+				ui.Show(barShown, func() {
+					a.transfersBar()
 				})
 			}, func() {
 				ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -218,15 +221,21 @@ func (a *app) mainColumn() {
 	inspShown := ui.NewMemo(func() bool {
 		return a.layout().inspW > 0
 	})
+	inspCollapsed := ui.NewMemo(func() bool {
+		return !inspShown.Get()
+	})
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0)).Children(func() {
 		a.topBar()
-		ui.Show(inspShown, func() {
-			a.split(false, a.inspWSig, func() { a.mainArea() }, func() { a.inspector() }).
-				Second().
-				Limits(ui.SplitLimits{SecondMin: 260, SecondMax: 520})
-		}, func() {
-			ui.Column().Style(s.Grow(1), s.MinHeight(0)).Children(func() { a.mainArea() })
-		})
+		// Keep the horizontal split mounted and collapse its second pane so
+		// toggling the inspector keeps mainArea (and the object table) mounted;
+		// Show inside the second pane keeps a closed inspector from running
+		// hidden HEAD reads.
+		a.split(false, a.inspWSig, func() { a.mainArea() }, func() {
+			ui.Show(inspShown, func() { a.inspector() })
+		}).
+			Second().
+			Collapsed(inspCollapsed).
+			Limits(ui.SplitLimits{SecondMin: 260, SecondMax: 520})
 	})
 }
 

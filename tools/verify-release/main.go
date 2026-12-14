@@ -157,9 +157,15 @@ func checkBuildInfo(info *debug.BuildInfo, body []byte, rel string, desktop bool
 	if settings["GOOS"] != osName || settings["GOARCH"] != arch || settings["CGO_ENABLED"] != "0" || info.Path != pkg {
 		return fmt.Errorf("%s: incorrect platform, cgo or executable package", rel)
 	}
-	// The desktop app is a production build of mygo: without its inspector.
-	if desktop && !slices.Contains(strings.Split(settings["-tags"], ","), "mygo_noinspector") {
-		return fmt.Errorf("%s: not built with the tag mygo_noinspector", rel)
+	// The desktop app is a production build of mygo: without its inspector,
+	// library downloader, or embedded web view.
+	if desktop {
+		tags := strings.Split(settings["-tags"], ",")
+		for _, want := range []string{"mygo_noinspector", "mygo_nodownload", "mygo_nowebview"} {
+			if !slices.Contains(tags, want) {
+				return fmt.Errorf("%s: not built with the tag %s", rel, want)
+			}
+		}
 	}
 	ldflags, recorded := settings["-ldflags"]
 	if recorded || settings["-trimpath"] != "true" {

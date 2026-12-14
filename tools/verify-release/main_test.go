@@ -145,3 +145,32 @@ func TestTrimpathBuildInfoFallsBackToBinaryContents(t *testing.T) {
 		t.Fatalf("trimpath build without the version accepted: %v", err)
 	}
 }
+
+func TestDesktopBuildRequiresMyGoProductionTags(t *testing.T) {
+	t.Parallel()
+	body := versionFixture(t, "linux/amd64", "1.2.3", "-s -w")
+	desktopInfo := func(tags string) *debug.BuildInfo {
+		info := releaseInfo(debug.BuildSetting{Key: "-trimpath", Value: "true"})
+		info.Path = "github.com/DejavuMoe/Pail/cmd/pail-desktop"
+		if tags != "" {
+			info.Settings = append(info.Settings, debug.BuildSetting{Key: "-tags", Value: tags})
+		}
+		return info
+	}
+	all := "mygo_noinspector,mygo_nodownload,mygo_nowebview"
+	if err := checkBuildInfo(desktopInfo(all), body, "pail-desktop", true, "1.2.3", "linux", "amd64"); err != nil {
+		t.Fatalf("desktop build with all required tags rejected: %v", err)
+	}
+	for _, tc := range []struct {
+		tags, missing string
+	}{
+		{"", "mygo_noinspector"},
+		{"mygo_noinspector,mygo_nowebview", "mygo_nodownload"},
+		{"mygo_noinspector,mygo_nodownload", "mygo_nowebview"},
+	} {
+		err := checkBuildInfo(desktopInfo(tc.tags), body, "pail-desktop", true, "1.2.3", "linux", "amd64")
+		if err == nil || !strings.Contains(err.Error(), tc.missing) {
+			t.Errorf("tags %q: want error naming %s, got %v", tc.tags, tc.missing, err)
+		}
+	}
+}
