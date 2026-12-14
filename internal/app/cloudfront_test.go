@@ -140,22 +140,12 @@ func TestCloudFrontDistributionsAndInvalidation(t *testing.T) {
 		t.Fatalf("caller references must be unique: %+v %v", inv2, err)
 	}
 
-	got1, err := s.Invalidation(ctx, acc.ID, "EDIST1", "INV1")
-	if err != nil || got1.Status != "InProgress" || !reflect.DeepEqual(got1.Paths, want) {
-		t.Fatalf("%+v %v", got1, err)
-	}
 	f.mu.Lock()
 	f.status = "Completed"
 	f.mu.Unlock()
-	if got1, _ = s.Invalidation(ctx, acc.ID, "EDIST1", "INV1"); got1.Status != "Completed" {
-		t.Fatalf("%+v", got1)
-	}
 	list, err := s.Invalidations(ctx, acc.ID, "EDIST1")
 	if err != nil || len(list) != 2 || list[0].Status != "Completed" {
 		t.Fatalf("%+v %v", list, err)
-	}
-	if _, err := s.Invalidation(ctx, acc.ID, "EDIST1", "INV99"); !IsKind(err, ErrNotFound) {
-		t.Fatalf("want NotFound, got %v", err)
 	}
 	if _, err := s.Invalidations(ctx, acc.ID, "EOTHER"); !IsKind(err, ErrAccessDenied) {
 		t.Fatalf("want AccessDenied, got %v", err)
@@ -178,7 +168,6 @@ func TestCloudFrontInvalidateRejectsBadInputBeforeNetwork(t *testing.T) {
 		"bad wild":   func() error { _, err := s.Invalidate(ctx, acc.ID, "EDIST1", []string{"/a*b"}); return err },
 		"empty dist": func() error { _, err := s.Invalidate(ctx, acc.ID, "", []string{"/a"}); return err },
 		"bad dist":   func() error { _, err := s.Invalidate(ctx, acc.ID, "../x", []string{"/a"}); return err },
-		"empty inv":  func() error { _, err := s.Invalidation(ctx, acc.ID, "EDIST1", ""); return err },
 		"list dist":  func() error { _, err := s.Invalidations(ctx, acc.ID, "a b"); return err },
 		"bucket":     func() error { _, err := s.DistributionsForBucket(ctx, acc.ID, ""); return err },
 		"no account": func() error { _, err := s.Distributions(ctx, ""); return err },
@@ -216,8 +205,6 @@ func TestCloudFrontRejectsNonAWSProvider(t *testing.T) {
 	check("DistributionsForBucket", err)
 	_, err = e.s.Invalidate(ctx, e.acc.ID, "EDIST1", []string{"/a"})
 	check("Invalidate", err)
-	_, err = e.s.Invalidation(ctx, e.acc.ID, "EDIST1", "INV1")
-	check("Invalidation", err)
 	_, err = e.s.Invalidations(ctx, e.acc.ID, "EDIST1")
 	check("Invalidations", err)
 	if f.calls != 0 {

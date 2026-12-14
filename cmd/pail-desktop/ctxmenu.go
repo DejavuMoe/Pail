@@ -169,9 +169,6 @@ type menuSpec struct {
 	// keyAt is where Shift+F10 or the menu key opens it, in window DIPs; nil
 	// opens it below the top of the element.
 	keyAt func() (x, y float32, ok bool)
-	// noKeys leaves Shift+F10 and the menu key to what has the focus inside the
-	// element, as a text input with its own editing menu.
-	noKeys bool
 }
 
 // title is the menu's accessible name as it opens.
@@ -220,20 +217,13 @@ func (a *app) contextMenu(el ui.Element, spec menuSpec, build func(m *menuBuilde
 		at, pointer := lastAt, hasAt
 		hasAt = false
 		a.post(func() {
-			switch {
-			case pointer:
+			if pointer {
 				a.openContextMenu(spec.title(), build, at.X, at.Y, false)
-			case !spec.noKeys:
+			} else {
 				openKey()
-			default:
-				b := el.Bounds()
-				a.openContextMenu(spec.title(), build, b.X, b.Y+min(b.H, 32), false)
 			}
 		})
 	})
-	if spec.noKeys {
-		return
-	}
 	el.OnShortcut(ui.Shift, ui.KeyF10, openKey)
 	el.OnShortcut(0, ui.KeyContextMenu, openKey)
 }

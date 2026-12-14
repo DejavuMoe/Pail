@@ -251,7 +251,7 @@ func (a *app) applySetting(key string, mutate func(*core.Settings), revert func(
 	prev, done := a.settingsTail, make(chan struct{})
 	a.settingsTail, a.settingsPending[key] = done, done
 	w := a.writer()
-	pend := w.accept(key, mutate)
+	pend := w.accept(mutate)
 	a.busyOps.Add(1)
 	go func() {
 		if prev != nil {
@@ -832,7 +832,6 @@ type settingsWriter struct {
 
 // pendingSetting is a save that was accepted and has not landed yet.
 type pendingSetting struct {
-	key    string
 	mutate func(*core.Settings)
 }
 
@@ -845,8 +844,8 @@ func (a *app) writer() *settingsWriter {
 }
 
 // accept records a save that is about to be queued.
-func (w *settingsWriter) accept(key string, mutate func(*core.Settings)) *pendingSetting {
-	p := &pendingSetting{key: key, mutate: mutate}
+func (w *settingsWriter) accept(mutate func(*core.Settings)) *pendingSetting {
+	p := &pendingSetting{mutate: mutate}
 	w.mu.Lock()
 	w.pending = append(w.pending, p)
 	w.mu.Unlock()

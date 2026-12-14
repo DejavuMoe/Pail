@@ -141,11 +141,11 @@ func TestBucketsAndLocation(t *testing.T) {
 	if err != nil || len(bs) != 2 || bs[0].Name != "alpha-bucket" {
 		t.Fatalf("ListBuckets = %+v, %v", bs, err)
 	}
-	if r, err := cl.BucketRegion(ctx, "eu-bucket"); err != nil || r != "eu-west-1" {
-		t.Fatalf("region = %q, %v", r, err)
+	if loc, err := c.GetBucketLocation(ctx, &s3.GetBucketLocationInput{Bucket: s("eu-bucket")}); err != nil || loc.LocationConstraint != "eu-west-1" {
+		t.Fatalf("region = %+v, %v", loc, err)
 	}
-	if r, _ := cl.BucketRegion(ctx, "alpha-bucket"); r != "us-east-1" {
-		t.Fatalf("region = %q", r)
+	if loc, err := c.GetBucketLocation(ctx, &s3.GetBucketLocationInput{Bucket: s("alpha-bucket")}); err != nil || loc.LocationConstraint != "" {
+		t.Fatalf("region = %+v, %v", loc, err)
 	}
 	if _, err := c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: s("alpha-bucket")}); err != nil {
 		t.Fatal(err)

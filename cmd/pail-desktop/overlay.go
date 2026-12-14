@@ -90,13 +90,11 @@ type rowSpec struct {
 	Secondary string  // 12px TextMuted after the label (a group, a region)
 	Shortcut  string  // "Ctrl+Shift+P" or "⌘⇧P": 12px text, TextSubtle (TextMuted on the cursor row)
 	Checked   bool    // the current value: an Accent check
-	CheckedFn func() bool
-	Disabled  bool // opacity 0.4, no hover, not clickable
-	// Highlighted is the cursor: the row the keyboard is on or the pointer is
+	Disabled  bool    // opacity 0.4, no hover, not clickable
+	// HighlightedFn is the cursor: the row the keyboard is on or the pointer is
 	// over, one look for both (ActiveFill, a step deeper than a hover, so the
 	// keyboard's cursor is easy to find), as native menus do. It is not the
 	// current value (Checked) and does not use Selection.
-	Highlighted    bool
 	HighlightedFn  func() bool
 	FocusHighlight bool // highlight while row has Focused state (e.g. SelectBase.Item)
 	Submenu        bool // a trailing chevron: activating the row opens a submenu
@@ -120,8 +118,6 @@ func listRow(row ui.Element, spec rowSpec) ui.Element {
 		attrs = append(attrs, s.Focused(s.Background(ldActiveFill)))
 	case spec.HighlightedFn != nil:
 		attrs = append(attrs, s.When(spec.HighlightedFn, s.Background(ldActiveFill)))
-	case spec.Highlighted:
-		attrs = append(attrs, s.Background(ldActiveFill))
 	}
 	row.Style(attrs...)
 	if spec.Disabled {
@@ -147,22 +143,15 @@ func listRow(row ui.Element, spec rowSpec) ui.Element {
 		}
 		if spec.Shortcut != "" {
 			scAttrs := []s.Attr{s.FontSize(sizeSecondary), s.SingleLine(true), s.NoShrink(true), s.FontFeatures("tnum")}
-			switch {
-			case spec.HighlightedFn != nil:
+			if spec.HighlightedFn != nil {
 				// TextSubtle on ActiveFill falls under its 3.5:1 floor, so the cursor row uses TextMuted.
 				scAttrs = append(scAttrs, s.TextColor(ldTextSubtle), s.When(spec.HighlightedFn, s.TextColor(s.Palette.TextMuted)))
-			case spec.Highlighted:
-				scAttrs = append(scAttrs, s.TextColor(s.Palette.TextMuted))
-			default:
+			} else {
 				scAttrs = append(scAttrs, s.TextColor(ldTextSubtle))
 			}
 			ui.Text(spec.Shortcut).Style(scAttrs...)
 		}
-		if spec.CheckedFn != nil {
-			ui.Show(spec.CheckedFn, func() {
-				ui.Icon(icons.Get("check")).Style(s.FontSize(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
-			})
-		} else if spec.Checked {
+		if spec.Checked {
 			ui.Icon(icons.Get("check")).Style(s.FontSize(14), s.TextColor(s.Palette.Accent), s.NoShrink(true))
 		}
 		if spec.Submenu {
