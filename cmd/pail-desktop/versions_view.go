@@ -559,7 +559,6 @@ func (a *app) askDeleteVersions(loc Scope, refs []core.ObjectRef) {
 							keys = append(keys, r.Key)
 						}
 						if slices.ContainsFunc(keys, func(k string) bool { return a.versionsShow(loc, k) }) {
-							a.mg.vers.setSel(nil)
 							a.refreshVersions()
 						}
 						a.headTouched(loc, false, keys...)
