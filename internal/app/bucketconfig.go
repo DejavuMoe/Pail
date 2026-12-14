@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -31,10 +32,14 @@ var bmNotConfigured = map[string]bool{
 	"NoSuchTagSetError":                              true,
 }
 
-// bmRequestPayment and bmAccelerate are the JSON shapes of the two
-// configurations whose SDK inputs are not a plain configuration struct.
+// bmRequestPayment, bmAccelerate and bmLifecycle are the JSON shapes of the
+// configurations whose SDK inputs carry fields outside a plain struct.
 type bmRequestPayment struct{ Payer types.Payer }
 type bmAccelerate struct{ Status types.BucketAccelerateStatus }
+type bmLifecycle struct {
+	Rules                              []types.LifecycleRule
+	TransitionDefaultMinimumObjectSize types.TransitionDefaultMinimumObjectSize `json:",omitempty"`
+}
 
 func bmValidConfig(op string, c BucketConfig) error {
 	switch c {
@@ -123,7 +128,10 @@ func bmGet(ctx context.Context, c *s3.Client, bucket string, cfg BucketConfig) (
 		if err != nil || len(o.Rules) == 0 {
 			return nil, err
 		}
-		return types.BucketLifecycleConfiguration{Rules: o.Rules}, nil
+		return bmLifecycle{
+			Rules:                              o.Rules,
+			TransitionDefaultMinimumObjectSize: o.TransitionDefaultMinimumObjectSize,
+		}, nil
 	case ConfigLogging:
 		o, err := c.GetBucketLogging(ctx, &s3.GetBucketLoggingInput{Bucket: b})
 		if err != nil || o.LoggingEnabled == nil {
@@ -255,12 +263,20 @@ func (s *Service) PutBucketConfig(ctx context.Context, accountID, bucket string,
 			return err
 		}
 	case ConfigLifecycle:
-		var v types.BucketLifecycleConfiguration
+		var v bmLifecycle
 		if err := parse(&v); err != nil {
 			return err
 		}
+		if v.TransitionDefaultMinimumObjectSize != "" &&
+			!slices.Contains(types.TransitionDefaultMinimumObjectSize("").Values(), v.TransitionDefaultMinimumObjectSize) {
+			return invalid(op, "invalid TransitionDefaultMinimumObjectSize %q", v.TransitionDefaultMinimumObjectSize)
+		}
 		call = func(cl *s3.Client) error {
-			_, err := cl.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{Bucket: b, LifecycleConfiguration: &v})
+			_, err := cl.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{
+				Bucket:                             b,
+				LifecycleConfiguration:             &types.BucketLifecycleConfiguration{Rules: v.Rules},
+				TransitionDefaultMinimumObjectSize: v.TransitionDefaultMinimumObjectSize,
+			})
 			return err
 		}
 	case ConfigLogging:
