@@ -153,22 +153,10 @@ func textAreaBox(value *ui.Signal[string], label, placeholder string, height flo
 	)
 	if o.invalidFn != nil {
 		box.Invalid(o.invalidFn)
-	} else if o.invalid {
-		box.Invalid(true)
-	}
-	if o.disabledFn != nil {
-		box.Disabled(o.disabledFn)
-	} else if o.disabled {
-		box.Disabled(true)
 	}
 	var in *ui.TextAreaElement
 	box.Children(func() {
 		in = ui.TextAreaBase(value).Placeholder(placeholder)
-		if o.disabledFn != nil {
-			in.Disabled(o.disabledFn).DimDisabled(false)
-		} else if o.disabled {
-			in.Disabled(true).DimDisabled(false)
-		}
 		in.Key("ta:"+label).Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinHeight(0))
 		if o.mono {
 			mono(in.Element)

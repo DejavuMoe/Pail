@@ -379,22 +379,6 @@ func (c *Client) ListBuckets(ctx context.Context) ([]Bucket, error) {
 	}
 }
 
-// BucketRegion resolves a bucket's region with GetBucketLocation.
-func (c *Client) BucketRegion(ctx context.Context, bucket string) (string, error) {
-	out, err := c.sdk.GetBucketLocation(ctx, &s3.GetBucketLocationInput{Bucket: aws.String(bucket)})
-	if err != nil {
-		return "", err
-	}
-	switch r := string(out.LocationConstraint); r {
-	case "":
-		return "us-east-1", nil
-	case "EU":
-		return "eu-west-1", nil
-	default:
-		return r, nil
-	}
-}
-
 // CopySource builds an x-amz-copy-source value with correct escaping.
 func CopySource(bucket, key, versionID string) string {
 	source := EscapePath(bucket) + "/" + EscapePath(key)

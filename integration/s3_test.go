@@ -427,9 +427,6 @@ func TestBucketsAndRegion(t *testing.T) {
 	if !found {
 		t.Fatal("new bucket not listed")
 	}
-	if r, err := e.c.BucketRegion(e.ctx, e.bucket); err != nil || r != "us-east-1" {
-		t.Fatalf("BucketRegion=%q %v", r, err)
-	}
 }
 
 // Checksums against a real S3-compatible service in every mode, including the

@@ -132,26 +132,6 @@ func (s *Service) Invalidate(ctx context.Context, accountID, distID string, path
 	return *inv, nil
 }
 
-// Invalidation fetches one invalidation, including its paths and status.
-func (s *Service) Invalidation(ctx context.Context, accountID, distID, id string) (cloud.Invalidation, error) {
-	const op = "Invalidation"
-	if err := bmCloudID(op, "distribution", distID); err != nil {
-		return cloud.Invalidation{}, err
-	}
-	if err := bmCloudID(op, "invalidation", id); err != nil {
-		return cloud.Invalidation{}, err
-	}
-	c, err := s.cfClient(ctx, op, accountID)
-	if err != nil {
-		return cloud.Invalidation{}, err
-	}
-	inv, err := c.GetInvalidation(ctx, distID, id)
-	if err != nil {
-		return cloud.Invalidation{}, classify(op, err)
-	}
-	return *inv, nil
-}
-
 // Invalidations lists the most recent invalidations of a distribution (no paths).
 func (s *Service) Invalidations(ctx context.Context, accountID, distID string) ([]cloud.Invalidation, error) {
 	const op = "Invalidations"

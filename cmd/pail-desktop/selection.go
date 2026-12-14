@@ -10,7 +10,7 @@ import (
 // derive and make (tests pin that unchanged turns build nothing), and the
 // selection's signature edit_props.go compares (selectionSig).
 type viewCache struct {
-	builds struct{ keys, selSum, folderSum, shown, sorted, folded, rowText, bucketRows int }
+	builds struct{ keys, selSum, sorted, folded, rowText, bucketRows int }
 	// bucketRowsLive is how many rows of the sidebar's bucket list are made.
 	bucketRowsLive int
 
@@ -190,7 +190,6 @@ func (a *app) folderSummary() (folders, files int, bytes int64) {
 }
 
 func (a *app) countListing() (s folderSum) {
-	a.vc.builds.folderSum++
 	for _, e := range a.raw {
 		if e.Folder {
 			s.folders++
@@ -212,7 +211,6 @@ func (a *app) shownFolders() []string {
 }
 
 func (a *app) listFolders(rows []Entry) []string {
-	a.vc.builds.shown++
 	var out []string
 	for _, e := range rows {
 		if e.Folder {

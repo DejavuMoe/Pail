@@ -23,15 +23,12 @@ func fieldLabel[V ui.StringValue](v V) ui.Element {
 
 // inputOpts tune inputBox and textAreaBox.
 type inputOpts struct {
-	password   bool
-	mono       bool
-	invalid    bool
-	invalidFn  func() bool // optional reactive invalid state
-	focus      bool        // take the keyboard when it appears
-	width      float32
-	disabled   bool
-	disabledFn func() bool // optional reactive disabled state
-	suffix     string      // a unit after the text, inside the box ("MiB")
+	password  bool
+	mono      bool
+	invalidFn func() bool // optional reactive invalid state
+	focus     bool        // take the keyboard when it appears
+	width     float32
+	suffix    string // a unit after the text, inside the box ("MiB")
 }
 
 // inputBox is a 28px single-line text field. It returns the *ui.TextInputElement
@@ -50,13 +47,6 @@ func inputBox(value *ui.Signal[string], label, placeholder string, o inputOpts) 
 	}
 	if o.invalidFn != nil {
 		row.Invalid(o.invalidFn)
-	} else if o.invalid {
-		row.Invalid(true)
-	}
-	if o.disabledFn != nil {
-		row.Disabled(o.disabledFn)
-	} else if o.disabled {
-		row.Disabled(true)
 	}
 	var in *ui.TextInputElement
 	row.Children(func() {
@@ -66,11 +56,6 @@ func inputBox(value *ui.Signal[string], label, placeholder string, o inputOpts) 
 		}
 		if o.focus {
 			in.AutoFocus()
-		}
-		if o.disabledFn != nil {
-			in.Disabled(o.disabledFn).DimDisabled(false)
-		} else if o.disabled {
-			in.Disabled(true).DimDisabled(false)
 		}
 		in.Key("in:"+label).Label(label).Style(s.FontSize(sizeBody), s.Grow(1), s.MinWidth(0))
 		if o.mono {
