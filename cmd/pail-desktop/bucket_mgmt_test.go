@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -768,6 +769,69 @@ func TestAliasDialogAndStatusBarAreTranslated(t *testing.T) {
 		h.setLocale("zh-Hans")
 		h.mustHave(want)
 		h.setLocale("en")
+	}
+}
+
+// Edits made while a bucket-setting save is in flight must not be overwritten
+// when the post-save readback lands, and the status must not claim "Saved" for
+// the newer unsaved draft.
+func TestBucketSettingsSaveReadbackPreservesInFlightEdits(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	h.a.openBucketSettings(bkt)
+	h.settle()
+	h.mustClick("Policy")
+	h.waitFor("policy read", func() bool { _, s := h.a.mg.bs.cur(); return s.ready })
+	h.mustClick("Configure")
+	h.settle()
+
+	pol := h.a.mg.bs.sec(core.ConfigPolicy)
+	first := pol.Peek().draft
+	second := strings.Replace(first, "AllowRead", "AllowReadUpdated", 1)
+	if second == first {
+		t.Fatalf("unexpected policy template: %s", first)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	unlock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unlock)
+	h.env.Srv.Inject(func(r *http.Request) *s3test.Fault {
+		if r.Method == http.MethodPut && r.URL.Query().Has("policy") {
+			startOnce.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		return nil
+	})
+	defer h.env.Srv.Inject(nil)
+
+	if err := h.tt.Click("Save"); err != nil {
+		t.Fatalf("click Save: %v", err)
+	}
+	h.tt.Frame()
+	<-started
+
+	// User continues editing while PUT ?policy is still in flight.
+	pol.Update(func(s *cfgState) { s.draft, s.msg = second, "" })
+	h.tt.Frame()
+
+	unlock()
+	h.waitFor("readback completed", func() bool {
+		s := pol.Peek()
+		return !s.saving && s.ready && s.server != ""
+	})
+	got := pol.Peek()
+	if got.draft != second {
+		t.Fatalf("in-flight edit was clobbered by readback:\ngot:  %s\nwant: %s", got.draft, second)
+	}
+	if got.msg == "Saved" {
+		t.Fatalf("status falsely shows Saved for unsaved in-flight edits")
+	}
+	if got.draft == got.server {
+		t.Fatalf("draft equals server after preserving newer edit; Save would stay disabled")
 	}
 }
 
