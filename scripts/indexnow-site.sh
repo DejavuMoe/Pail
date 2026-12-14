@@ -27,6 +27,6 @@ else
     -T 30 https://api.indexnow.org/indexnow 2>&1 | awk '/HTTP\//{c=$2} END{print c}' || true)"
 fi
 case "$code" in
-  200|202) echo "indexnow: submitted $(printf '%s' "$urls" | tr ',' '\n' | wc -l) URLs ($code)" ;;
+  200|202) echo "indexnow: submitted $(printf '%s\n' "$urls" | tr ',' '\n' | wc -l | tr -d ' ') URLs ($code)" ;;
   *) echo "indexnow: submission answered ${code:-nothing}; the deployment is not affected" >&2 ;;
 esac
