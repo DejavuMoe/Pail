@@ -152,6 +152,12 @@ type cfgState struct {
 	msg         string
 	msgOK       bool
 	saving      bool
+	// readKeep is set on the post-save readback so edits made during the save
+	// or readback (draft or small-form fields differing from snapDraft/snapForm)
+	// are preserved instead of overwritten by the server response.
+	readKeep  bool
+	snapDraft string
+	snapForm  cfgForm
 
 	// small forms
 	verStatus int // 0 Enabled, 1 Suspended
@@ -355,13 +361,23 @@ func (a *app) cfgLanded(ans *cfgAnswer) {
 		return
 	}
 	ss.Update(func(c *cfgState) {
+		preserve := c.readKeep && (c.draft != c.snapDraft || c.formNow() != c.snapForm)
+		c.readKeep = false
 		if ans.err != nil {
 			c.failed, c.unsupp = true, core.KindOf(ans.err) == core.ErrUnsupported
 			c.err = plainError(ans.err, locales.BucketSettingsReadWhat())
 			return
 		}
 		c.ready, c.err, c.unsupp = true, "", false
-		c.server, c.draft, c.configuring = ans.js, ans.js, false
+		c.server = ans.js
+		if preserve {
+			var tmp cfgState
+			tmp.parseForm(ans.req.cfg, ans.js)
+			c.loaded = tmp.loaded
+			c.msg = ""
+			return
+		}
+		c.draft, c.configuring = ans.js, false
 		c.parseForm(ans.req.cfg, ans.js)
 	})
 }
@@ -407,6 +423,8 @@ func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *formStore[cfgState], js s
 		bs.setOpen(false)
 		return
 	}
+	before := ss.Peek()
+	snapDraft, snapForm := before.draft, before.formNow()
 	ss.Update(func(c *cfgState) { c.saving, c.msg = true, "" })
 	id, cfg := d.id, sec.cfg
 	a.bg(func() func() {
@@ -432,7 +450,13 @@ func (a *app) saveCfgAs(d bsDialog, sec bsSection, ss *formStore[cfgState], js s
 					c.msg, c.msgOK = plainError(err, locales.BucketSettingsChangeWhat()), false
 					return
 				}
+				edited := c.draft != snapDraft || c.formNow() != snapForm
 				c.again() // read it back
+				c.readKeep, c.snapDraft, c.snapForm = true, snapDraft, snapForm
+				if edited {
+					c.msg = ""
+					return
+				}
 				c.msg, c.msgOK = locales.CommonSaved(), true
 				if remove {
 					c.msg = locales.BucketSettingsRemoved()
