@@ -155,7 +155,12 @@ func TestSignVerifyMirror(t *testing.T) {
 		served["/v0.7.0/"+e.Name()] = b
 	}
 	out, cache := t.TempDir(), t.TempDir()
-	if err := os.MkdirAll(filepath.Join(cache, "v0.6.9"), 0o755); err != nil {
+	for _, d := range []string{"v0.6.9", "v0.6.9.partial", "vendor"} {
+		if err := os.MkdirAll(filepath.Join(cache, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(cache, "versions.txt"), []byte("keep"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // the second time from the cache
@@ -163,8 +168,15 @@ func TestSignVerifyMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cache, "v0.6.9")); err == nil {
-		t.Error("the cache keeps an older release")
+	for _, old := range []string{"v0.6.9", "v0.6.9.partial"} {
+		if _, err := os.Stat(filepath.Join(cache, old)); err == nil {
+			t.Errorf("the cache keeps an older release %s", old)
+		}
+	}
+	for _, keep := range []string{"vendor", "versions.txt"} {
+		if _, err := os.Stat(filepath.Join(cache, keep)); err != nil {
+			t.Errorf("unrelated cache entry %s was deleted: %v", keep, err)
+		}
 	}
 	for _, name := range []string{"download/SHA256SUMS", "download/Pail-v0.7.0-linux-amd64.tar.gz", "download/Pail-v0.7.0-linux-amd64.deb", "update/pail-update-0.7.0-darwin-arm64.tar.gz", "update/pail-update-0.6.8-to-0.7.0-linux-amd64.delta"} {
 		if _, err := os.Stat(filepath.Join(out, name)); err != nil {
