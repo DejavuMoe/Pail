@@ -4,6 +4,30 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.6] - 2026-12-14
+
+### Changed
+
+- Opening or closing the **Inspector** or **Transfers** panel now keeps the object table mounted instead of rebuilding it, making panel toggles much faster in large folders.
+- Technical fields in the account and new-bucket dialogs (endpoints, regions, bucket names, keys, role ARNs, and proxy URLs) now start in ASCII keyboard mode so an active input method does not intercept typing.
+- On Windows, idle graphics memory is released back to the system when the window rests; on Linux, software-rendered frames reuse a buffer pool and copy only changed regions.
+
+### Fixed
+
+- Opening a folder created by an object key with a leading slash (such as `/file.txt`, shown as `.`) and going up could crash the desktop app, and consecutive slashes (`a//`) skipped a parent level. Going up now steps cleanly to the parent prefix.
+- Editing a bucket setting (such as a policy or CORS document) while a save was still in progress could lose the newer edits when the post-save refresh arrived, while the dialog still showed **Saved**. In-flight edits are now preserved and stay unsaved until you save again.
+- Clicking **Run** twice quickly on a large sync plan could queue duplicate transfer groups. **Run** now stays disabled while the sync plan is being queued.
+- On Windows volumes with Data Deduplication enabled, an upload sync failed completely if the local folder contained a deduplicated file. Reparse-point files are now skipped (and protected from deletion in mirror mode) so the rest of the sync completes.
+- Entering a very large number of days in the custom **Signed URL** expiry box could overflow and generate a short-lived link instead of enforcing the 7-day limit. Values over 7 days are now always rejected.
+- Saving S3 lifecycle rules in **Bucket settings** dropped the bucket's transition default minimum object size setting, silently resetting `varies_by_storage_class` buckets to AWS's 128 KB default. The setting is now preserved on save.
+- Deleting an object version on the **Versions** tab cleared any other selected versions. Surviving selections now stay selected while removed versions are deselected.
+- Clicking **Cancel** in the account dialog while edits to the active account were still saving left the sidebar buckets and object list showing the old configuration. The active account now reloads once the save finishes.
+- On Windows, disconnecting assistive-technology clients no longer leaves stale accessibility links behind.
+
+### Security
+
+- Updated the indirect `github.com/cloudflare/circl` dependency to `v1.6.3` to address `CVE-2026-1229`.
+
 ## [0.9.5] - 2026-12-14
 
 ### Added
