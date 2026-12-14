@@ -140,8 +140,8 @@ func TestFolderSizeCanBeCalculatedAgain(t *testing.T) {
 	if !h.a.enabled(h.a.cmd("foldersize")) {
 		t.Fatal("Calculate size is disabled for a sized folder")
 	}
-	if b, ok := h.a.knownFolderSize("fs/alpha/"); !ok || b != 3072 {
-		t.Fatalf("alpha before: %d %v", b, ok)
+	if fs := h.a.folderSizeOf("fs/alpha/"); fs == nil || fs.state != sizeReady || fs.est.Bytes != 3072 {
+		t.Fatalf("alpha before: %+v", fs)
 	}
 
 	// The context menu measures that folder again.

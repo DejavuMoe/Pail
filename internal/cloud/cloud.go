@@ -398,28 +398,6 @@ func (c *Client) CreateInvalidation(ctx context.Context, distID string, paths []
 	return inv, nil
 }
 
-// GetInvalidation fetches one invalidation, including its paths.
-func (c *Client) GetInvalidation(ctx context.Context, distID, id string) (*Invalidation, error) {
-	if err := validID("distribution", distID); err != nil {
-		return nil, err
-	}
-	if err := validID("invalidation", id); err != nil {
-		return nil, err
-	}
-	var out xmlInvalidation
-	if _, err := c.do(ctx, "GetInvalidation", http.MethodGet, "/distribution/"+distID+"/invalidation/"+id, nil, nil, nil, &out); err != nil {
-		return nil, err
-	}
-	inv, err := mapInvalidation(distID, &out)
-	if err != nil {
-		return nil, err
-	}
-	if inv.ID != id {
-		return nil, errors.New("invalidation response ID mismatch")
-	}
-	return inv, nil
-}
-
 func mapInvalidation(distID string, v *xmlInvalidation) (*Invalidation, error) {
 	if v.ID == "" || v.Batch == nil || v.Batch.Paths == nil {
 		return nil, errors.New("incomplete invalidation response")
