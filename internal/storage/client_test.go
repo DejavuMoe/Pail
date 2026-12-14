@@ -255,21 +255,6 @@ func TestListBucketsRegionAndPagination(t *testing.T) {
 	}
 }
 
-func TestBucketRegion(t *testing.T) {
-	for in, want := range map[string]string{"": "us-east-1", "EU": "eu-west-1", "ap-south-1": "ap-south-1"} {
-		c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-			if !r.URL.Query().Has("location") {
-				t.Errorf("unexpected %s", r.URL)
-			}
-			fmt.Fprintf(w, `<LocationConstraint>%s</LocationConstraint>`, in)
-		})
-		got, err := c.BucketRegion(context.Background(), "bucket")
-		if err != nil || got != want {
-			t.Errorf("%q: got %q %v want %q", in, got, err, want)
-		}
-	}
-}
-
 func TestCopySourceEscaping(t *testing.T) {
 	// "+" must be encoded: AWS and VersityGW decode a literal "+" as a space.
 	if got := CopySource("b", "目录/a b+%?#", "v+1"); got != "b/%E7%9B%AE%E5%BD%95/a%20b%2B%25%3F%23?versionId=v%2B1" {

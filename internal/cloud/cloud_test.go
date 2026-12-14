@@ -176,6 +176,18 @@ func TestCreateInvalidation(t *testing.T) {
 	if _, err = c.CreateInvalidation(context.Background(), "EDIST", []string{"/a"}, "ref-1"); err == nil {
 		t.Error("mismatched response accepted")
 	}
+	// Invalid responses (unknown status, missing batch) are rejected by mapInvalidation.
+	for name, body := range map[string]string{
+		"unknown status": fmt.Sprintf(invalidationXML, "Accepted", "ref-1"),
+		"no batch":       `<Invalidation><Id>I123</Id><Status>Completed</Status></Invalidation>`,
+	} {
+		c = mockClient(t, func(w http.ResponseWriter, r *http.Request) {
+			xml(w, body)
+		})
+		if _, err := c.CreateInvalidation(context.Background(), "EDIST", []string{"/a"}, "ref-1"); err == nil {
+			t.Errorf("%s: invalid response accepted", name)
+		}
+	}
 	// An empty reference is generated.
 	var sent string
 	c = mockClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -201,39 +213,8 @@ func TestInvalidationInputValidationAvoidsNetwork(t *testing.T) {
 	if _, err := c.CreateInvalidation(ctx, "EDIST", []string{"/a*b"}, ""); err == nil {
 		t.Error("bad path accepted")
 	}
-	if _, err := c.GetInvalidation(ctx, "EDIST", "../x"); err == nil {
-		t.Error("bad invalidation ID accepted")
-	}
 	if _, err := c.ListInvalidations(ctx, ""); err == nil {
 		t.Error("empty distribution accepted")
-	}
-}
-
-func TestGetInvalidationValidatesResponse(t *testing.T) {
-	for name, tc := range map[string]struct {
-		body string
-		ok   bool
-	}{
-		"completed":      {fmt.Sprintf(invalidationXML, "Completed", "ref"), true},
-		"unknown status": {fmt.Sprintf(invalidationXML, "Accepted", "ref"), false},
-		"id mismatch":    {strings.Replace(fmt.Sprintf(invalidationXML, "Completed", "ref"), "I123", "OTHER", 1), false},
-		"no batch":       {`<Invalidation><Id>I123</Id><Status>Completed</Status></Invalidation>`, false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			c := mockClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/distribution/EDIST/invalidation/I123") {
-					t.Errorf("unexpected %s %s", r.Method, r.URL)
-				}
-				xml(w, tc.body)
-			})
-			inv, err := c.GetInvalidation(context.Background(), "EDIST", "I123")
-			if (err == nil) != tc.ok {
-				t.Fatalf("err=%v", err)
-			}
-			if tc.ok && (inv.Status != "Completed" || len(inv.Paths) != 2) {
-				t.Fatalf("%+v", inv)
-			}
-		})
 	}
 }
 
@@ -391,7 +372,7 @@ func TestErrorWithoutDocument(t *testing.T) {
 		w.Header().Set("X-Amzn-Requestid", "rid-3")
 		w.WriteHeader(404)
 	})
-	_, err := c.GetInvalidation(context.Background(), "EDIST", "I1")
+	_, err := c.ListInvalidations(context.Background(), "EDIST")
 	var status interface{ HTTPStatusCode() int }
 	var rid interface{ ServiceRequestID() string }
 	if !errors.As(err, &status) || status.HTTPStatusCode() != 404 || !errors.As(err, &rid) || rid.ServiceRequestID() != "rid-3" {

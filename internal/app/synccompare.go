@@ -122,8 +122,12 @@ func syDecide(c syCmp, l *syLocalInfo, r *syRemoteInfo) (copy bool, reason strin
 
 func syDecideUp(c syCmp, l *syLocalInfo, r *syRemoteInfo) (bool, string) {
 	rsize := r.Size
-	if v, err := strconv.ParseInt(r.Meta[syMetaSize], 10, 64); err == nil && v >= 0 {
-		rsize = v
+	if raw := r.Meta[syMetaSize]; raw != "" {
+		if v, err := strconv.ParseInt(raw, 10, 64); err == nil && v >= 0 {
+			rsize = v
+		} else if r.Compressed {
+			return true, "no size metadata"
+		}
 	} else if r.Compressed {
 		return true, "no size metadata"
 	}

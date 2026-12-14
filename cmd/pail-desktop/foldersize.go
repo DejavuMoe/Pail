@@ -93,18 +93,8 @@ func (a *app) folderSizeOf(folderKey string) *folderSize {
 	return nil
 }
 
-// knownFolderSize is a folder's size once its walk has ended. It subscribes
-// nothing: the sort asks it, which runs in a handler or a watch.
-func (a *app) knownFolderSize(folderKey string) (int64, bool) {
-	if a.sizes == nil {
-		return 0, false
-	}
-	sizes := a.sizes.Peek()
-	return a.knownSizeIn(&sizes, a.scopeSig.Peek(), folderKey)
-}
-
-// knownSizeIn is knownFolderSize in sizes and the scope sc, which a sort reads
-// once for all its comparisons.
+// knownSizeIn is a folder's size once its walk has ended, read from sizes and
+// the scope sc once for all sort comparisons.
 func (a *app) knownSizeIn(sizes *folderSizes, sc Scope, folderKey string) (int64, bool) {
 	if fs, ok := a.sizeOf(sizes, sc, folderKey); ok && fs.state == sizeReady {
 		return fs.est.Bytes, true
