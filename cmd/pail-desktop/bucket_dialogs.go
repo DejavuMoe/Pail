@@ -264,7 +264,7 @@ func (a *app) newBucketDialog() {
 				focus:     true,
 				mono:      true,
 				invalidFn: func() bool { return nameErr() != "" },
-			})
+			}).Keyboard(ui.KeyboardASCII)
 			in.OnChange(storeSet(st, nameSig, func(f *newBucketState) *string { return &f.name }, func(f *newBucketState) { f.err = "" }))
 			in.OnSubmit(func() {
 				a.createBucket()
@@ -288,7 +288,7 @@ func (a *app) newBucketDialog() {
 					storeSet(st, regionSig, func(f *newBucketState) *string { return &f.region }, nil))
 				return
 			}
-			inputBox(regionSig, locales.CommonRegion(), "us-east-1", inputOpts{}).OnChange(
+			inputBox(regionSig, locales.CommonRegion(), "us-east-1", inputOpts{}).Keyboard(ui.KeyboardASCII).OnChange(
 				storeSet(st, regionSig, func(f *newBucketState) *string { return &f.region }, nil))
 		})
 		switchRowHelp(locales.BucketDialogsObjectLock(), locales.BucketDialogsObjectLockHelp(), lockSig).OnChange(
