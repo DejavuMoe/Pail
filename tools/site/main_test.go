@@ -322,3 +322,18 @@ func TestKeepsUnrelatedOutputDirectory(t *testing.T) {
 		t.Errorf("unrelated file removed: %v", err)
 	}
 }
+
+// scripts/build-site.sh mirrors release archives into public/download and
+// public/update right after tools/site runs; rebuilding into that same output
+// directory must succeed instead of rejecting those directories.
+func TestPrepareOutAcceptsMirrorDirsFromPriorBuild(t *testing.T) {
+	out := t.TempDir()
+	for _, d := range []string{"download", "update"} {
+		if err := os.MkdirAll(filepath.Join(out, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := prepareOut(out); err != nil {
+		t.Fatalf("prepareOut rejected prior mirror directories: %v", err)
+	}
+}
