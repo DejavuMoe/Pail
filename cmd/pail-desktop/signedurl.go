@@ -74,10 +74,11 @@ func (f signedData) ttl() (time.Duration, string) {
 	if err != nil || n < 1 {
 		return 0, locales.SignedEnterWhole()
 	}
-	if n > 10080*60 || time.Duration(n)*customUnits[f.unit] > maxSigned {
+	unit := customUnits[f.unit]
+	if int64(n) > int64(maxSigned/unit) {
 		return 0, locales.SignedAtMost()
 	}
-	return time.Duration(n) * customUnits[f.unit], ""
+	return time.Duration(n) * unit, ""
 }
 
 // humanTTL words a validity: "15 minutes", "1 hour", "7 days".
