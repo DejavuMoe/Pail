@@ -489,11 +489,24 @@ func mirror(version string, targets []string, release, cache, out, updateURL, pu
 			return err
 		}
 	}
-	// Only the latest release is kept.
-	old, _ := filepath.Glob(filepath.Join(cache, "v*"))
-	for _, p := range old {
-		if p != files {
-			os.RemoveAll(p)
+	// Only the latest release is kept. Remove only cached release directories
+	// (v<semver> or v<semver>.partial) so unrelated entries in a shared cache
+	// are untouched and glob characters in cache paths are not interpreted.
+	keep := "v" + version
+	if cached, err := os.ReadDir(cache); err == nil {
+		for _, e := range cached {
+			name := e.Name()
+			if name == keep || !e.IsDir() {
+				continue
+			}
+			v, ok := strings.CutPrefix(name, "v")
+			if !ok {
+				continue
+			}
+			v = strings.TrimSuffix(v, ".partial")
+			if versionRE.MatchString(v) {
+				os.RemoveAll(filepath.Join(cache, name))
+			}
 		}
 	}
 
