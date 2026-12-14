@@ -119,6 +119,53 @@ func TestSyncPreviewDownloadChecksPathsTheScanDidNotList(t *testing.T) {
 	}
 }
 
+// A regular file marked link=true by syScanLocal (for example a Windows Data
+// Deduplication reparse point) is rejected by RunSync via safepath.Join.
+// planUpload must skip and protect it rather than emit an upload action that
+// aborts the entire sync run.
+func TestPlanUploadSkipsAndProtectsReparsePointFiles(t *testing.T) {
+	e := syNewEnv(t)
+	e.write("plain.txt", "ok", syBase)
+	e.write("dedup.bin", "dedup", syBase)
+
+	job := e.job("upload", "mirror", "size")
+	p := &syPlanner{
+		s:   e.s,
+		job: job,
+		ex:  newSyExcluder(nil),
+		local: &syLocalScan{
+			files: []syLocal{
+				{Rel: "dedup.bin", Size: 5, link: true},
+				{Rel: "plain.txt", Size: 2},
+			},
+			protected: map[string]bool{},
+		},
+		rem: []syRemote{
+			{Rel: "dedup.bin", Key: "sync/dedup.bin", Size: 5},
+		},
+	}
+
+	items, err := p.planUpload()
+	if err != nil {
+		t.Fatalf("planUpload: %v", err)
+	}
+	if len(items) != 1 || items[0].rel != "plain.txt" {
+		t.Fatalf("upload items = %+v, want only plain.txt (dedup.bin must be skipped)", items)
+	}
+	var sawSkip bool
+	for _, a := range p.acts {
+		if a.Op == "delete" && a.Path == "dedup.bin" {
+			t.Fatalf("mirror mode scheduled delete for skipped reparse point: %+v", a)
+		}
+		if a.Op == "skip" && a.Path == "dedup.bin" {
+			sawSkip = true
+		}
+	}
+	if !sawSkip {
+		t.Fatalf("expected skip action for dedup.bin, got %+v", p.acts)
+	}
+}
+
 // The scan and safepath.Join agree about every file of a plain tree, so the
 // plan of a tree that is in place asks the disk nothing more.
 func TestSyScanLocalMarksNoPlainFileAsLink(t *testing.T) {
