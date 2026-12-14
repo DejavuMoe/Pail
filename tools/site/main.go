@@ -81,9 +81,10 @@ var assets = []asset{
 	{name: "apple-touch-icon.png", src: "assets/brand/generated/pail-256.png"},
 }
 
-// outputs are the top-level entries a build writes. An existing -out
-// directory is replaced only when it holds nothing else.
-var outputs = append([]string{"index.html", "zh", "404.html", "assets", "robots.txt", "sitemap.xml", indexNowKey + ".txt"}, docOutputs...)
+// outputs are the top-level entries a site build (including the release mirror
+// written by tools/updates under download/ and update/) writes. An existing
+// -out directory is replaced only when it holds nothing else.
+var outputs = append([]string{"index.html", "zh", "404.html", "assets", "robots.txt", "sitemap.xml", indexNowKey + ".txt", "download", "update"}, docOutputs...)
 
 // indexNowKey identifies the site to IndexNow (Bing, Yandex, Seznam, Naver):
 // the build publishes it as /<key>.txt and scripts/indexnow-site.sh submits
