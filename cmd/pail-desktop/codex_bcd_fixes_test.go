@@ -454,6 +454,56 @@ func TestSyncRunKeepsANewerPreview(t *testing.T) {
 	}
 }
 
+// Double-clicking Run while RunSync is still starting in the background must
+// not queue the same sync plan twice.
+func TestSyncAskRunIgnoresDuplicateSubmitWhileInFlight(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, "light")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	job, err := h.a.svc.SaveSyncJob(core.SyncJob{
+		Name: "Dup", LocalDir: dir, Direction: "upload", Mode: "new", Compare: "size_time",
+		Remote: Scope{AccountID: h.env.Account.ID, Bucket: "acme-website", Prefix: "dup/"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.openToolView("sync")
+	s := &h.a.tl.sync
+	h.a.syncSelect(job.ID)
+	h.settle()
+	h.a.syncPreview()
+	h.waitFor("preview ready", func() bool { return s.pv.Peek() != nil })
+	h.settle()
+
+	// Trigger Run twice before the background RunSync callback lands.
+	h.a.syncAskRun()
+	h.a.syncAskRun()
+	h.settle()
+	h.waitFor("sync finished", func() bool {
+		ts := h.a.svc.Tasks()
+		if len(ts) == 0 {
+			return false
+		}
+		for _, task := range ts {
+			if task.Status != core.StatusSucceeded {
+				return false
+			}
+		}
+		return true
+	})
+
+	groups := map[string]struct{}{}
+	for _, task := range h.a.svc.Tasks() {
+		groups[task.GroupID] = struct{}{}
+	}
+	if len(groups) != 1 {
+		t.Fatalf("duplicate sync groups queued: got %d groups (%d tasks), want 1", len(groups), len(h.a.svc.Tasks()))
+	}
+}
+
 // ---- MEDIUM 12: the HEAD fallback is the UI's, and admission checks the context -----------------
 
 func TestHeadFallbackIsSetOnlyByAnAcceptedLanding(t *testing.T) {

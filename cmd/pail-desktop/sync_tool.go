@@ -90,10 +90,11 @@ type syncTool struct {
 	bErr    map[string]string   // account id -> why its buckets could not be listed (not cached as an empty list)
 	bRetry  int                 // asks for the names again
 
-	pvReq  syncPvKey // the preview asked for; n == 0 for none
-	pvFor  string    // signature of the job the preview shown is of
-	pvBusy bool
-	pvErr  string
+	pvReq   syncPvKey // the preview asked for; n == 0 for none
+	pvFor   string    // signature of the job the preview shown is of
+	pvBusy  bool
+	running bool
+	pvErr   string
 }
 
 // syncState is the tool's store, the boxes of its form and the preview, and
@@ -581,6 +582,9 @@ func trashName() string {
 // files asks once more, with the deletes in Danger.
 func (a *app) syncAskRun() {
 	s := &a.tl.sync
+	if s.st.Peek().running {
+		return
+	}
 	p := s.pv.Peek()
 	if p == nil {
 		return
@@ -618,9 +622,18 @@ func (a *app) syncAskRun() {
 // runSyncFrom starts the plan pv, which was accepted from the preview shown in
 // the tool's store st: once the run is queued only that preview is dropped.
 func (a *app) runSyncFrom(pv core.SyncPreview, st *formStore[syncTool], shown *core.SyncPreview) {
+	if st != nil {
+		if st.Peek().running {
+			return
+		}
+		st.Update(func(t *syncTool) { t.running = true })
+	}
 	a.bg(func() func() {
 		gid, err := a.svc.RunSync(pv)
 		return func() {
+			if st != nil {
+				st.Update(func(t *syncTool) { t.running = false })
+			}
 			if err != nil {
 				a.toast(locales.SyncStartFailed(humanError(err)))
 				return
@@ -932,6 +945,7 @@ func (a *app) syncActions() {
 	dirty := ui.NewMemo(func() bool { t := st.Get(); return t.dirty(f.read()) })
 	saving := st.Select(func(t *syncTool) bool { return t.saving })
 	busy := st.Select(func(t *syncTool) bool { return t.pvBusy })
+	running := st.Select(func(t *syncTool) bool { return t.running })
 	errText := st.Select(func(t *syncTool) string { return t.err })
 	hasPV := ui.NewMemo(func() bool { return s.pv.Get() != nil })
 	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
@@ -953,7 +967,7 @@ func (a *app) syncActions() {
 		})
 		ui.Spacer()
 		primaryButton(locales.SyncRun(), false).
-			Disabled(func() bool { return !hasPV.Get() || busy.Get() }).
+			Disabled(func() bool { return !hasPV.Get() || busy.Get() || running.Get() }).
 			OnClick(a.syncAskRun)
 	})
 }
