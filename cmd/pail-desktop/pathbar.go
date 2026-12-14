@@ -29,7 +29,7 @@ func (a *app) pathBar() {
 				parts := splitPrefix(sc.Prefix)
 				// The first crumb is the bucket, or the folder the account names for it:
 				// the key may not see what is above, so that is not offered.
-				home := len(splitPrefix(a.homeFolder()))
+				home := min(len(splitPrefix(a.homeFolder())), len(parts))
 				items := append([]string{sc.Bucket}, parts[home:]...)
 				last := len(items) - 1
 				prefixAt := func(i int) string {
@@ -48,6 +48,9 @@ func (a *app) pathBar() {
 					// The first part is the bucket: it shows its alias when it has
 					// one, and the named folder it starts at.
 					shown, tip := name, name
+					if i > 0 && shown == "" {
+						shown, tip = ".", "/"
+					}
 					if i == 0 {
 						shown, tip = a.bucketLabel(name), a.bucketTip(name)
 						if home > 0 {
