@@ -458,6 +458,40 @@ func BenchmarkObjectTableFrame(b *testing.B) {
 	})
 }
 
+// BenchmarkPanelToggle measures a round-trip toggle (open + close, or close +
+// open) of the inspector and transfers panels over a 2,000-object table,
+// reporting both allocations and newly created UI nodes.
+func BenchmarkPanelToggle(b *testing.B) {
+	b.Run("inspector", func(b *testing.B) {
+		a, tt := benchTable(b, 2000)
+		b.ReportAllocs()
+		var made int64
+		for b.Loop() {
+			before := tt.Stats().Made
+			a.toggleInspector()
+			tt.Frame()
+			a.toggleInspector()
+			tt.Frame()
+			made += int64(tt.Stats().Made - before)
+		}
+		b.ReportMetric(float64(made)/float64(b.N), "nodes/op")
+	})
+	b.Run("transfers", func(b *testing.B) {
+		a, tt := benchTable(b, 2000)
+		b.ReportAllocs()
+		var made int64
+		for b.Loop() {
+			before := tt.Stats().Made
+			a.toggleTransfers()
+			tt.Frame()
+			a.toggleTransfers()
+			tt.Frame()
+			made += int64(tt.Stats().Made - before)
+		}
+		b.ReportMetric(float64(made)/float64(b.N), "nodes/op")
+	})
+}
+
 // ---- the object table's text --------------------------------------------------------------------
 
 // A frame in which nothing changed formats no text of the table's rows (the
