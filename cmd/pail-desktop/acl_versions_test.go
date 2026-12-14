@@ -219,6 +219,41 @@ func TestVersionsMultiSelectDeleteAndDownload(t *testing.T) {
 	}
 }
 
+// Deleting one version must not clear unrelated selected versions; the
+// refreshed list already prunes version IDs that no longer exist.
+func TestVersionsDeletePreservesOtherSelectedVersions(t *testing.T) {
+	t.Parallel()
+	h := newRawHarness(t, "light", true)
+	h.openVersioned()
+	h.mustClick("notes.txt")
+	h.mustClick("Versions")
+	h.waitFor("versions loaded", func() bool { return h.a.mg.vers.data().phase == loadReady })
+	vs := h.env.Srv.Versions(demoVersioned, "notes.txt")
+	if len(vs) < 3 {
+		t.Fatalf("seed has %d versions of notes.txt", len(vs))
+	}
+
+	h.a.mg.vers.setSel(map[string]bool{vs[2].VersionID: true})
+	h.tt.Frame()
+
+	h.a.askDeleteVersions(h.a.scopeSig.Peek(), []core.ObjectRef{{Key: "notes.txt", VersionID: vs[0].VersionID}})
+	h.settle()
+	h.mustClick("Delete version")
+	h.waitToast("Deleted 1 version")
+	h.waitFor("versions refreshed", func() bool {
+		d := h.a.mg.vers.data()
+		return d.phase == loadReady && len(d.rows) == len(vs)-1
+	})
+
+	sel := h.a.mg.vers.data().sel
+	if !sel[vs[2].VersionID] {
+		t.Fatalf("deleting %s cleared unrelated selection %s: sel=%v", vs[0].VersionID, vs[2].VersionID, sel)
+	}
+	if sel[vs[0].VersionID] {
+		t.Fatalf("deleted version %s remained selected: sel=%v", vs[0].VersionID, sel)
+	}
+}
+
 func TestVersionsTabShowsDeleteMarkers(t *testing.T) {
 	t.Parallel()
 	h := newRawHarness(t, "light", true)
