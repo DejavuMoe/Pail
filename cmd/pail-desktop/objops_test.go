@@ -584,6 +584,8 @@ func TestSignedURLCustomExpiryIsChecked(t *testing.T) {
 	check("8", 2, 0, "At most 7 days")
 	check("169", 1, 0, "At most 7 days")
 	check("10081", 0, 0, "At most 7 days")
+	check("150000", 2, 0, "At most 7 days")
+	check("213504", 2, 0, "At most 7 days")
 	check("99999999999", 0, 0, "At most 7 days")
 	check("7", 2, 7*24*time.Hour, "")
 	check("10080", 0, 7*24*time.Hour, "")
