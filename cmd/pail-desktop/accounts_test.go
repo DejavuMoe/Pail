@@ -295,7 +295,7 @@ func TestSettingsApplyAsTheyChange(t *testing.T) {
 	// the field goes back to the saved value and nothing is written.
 	h.editSetting("Part size", "1")
 	h.mustHave("Enter a whole number from 5 to 5120 MiB")
-	if h.a.sf.now().part != "16" || h.env.Svc.Settings().PartSizeMiB != 16 {
+	if h.a.sf.now().part != "8" || h.env.Svc.Settings().PartSizeMiB != 8 {
 		t.Fatalf("an invalid part size stuck: field %q, saved %d", h.a.sf.now().part, h.env.Svc.Settings().PartSizeMiB)
 	}
 	h.editSetting("Concurrent uploads", "abc")
@@ -358,7 +358,7 @@ func TestSettingsSaveFailureIsShownInline(t *testing.T) {
 	}
 	h.editSetting("Part size", "64")
 	h.waitFor("failure", func() bool { return strings.Contains(strings.Join(h.tt.Texts(), "\n"), "Could not save") })
-	if h.a.sf.now().part != "16" {
+	if h.a.sf.now().part != "8" {
 		t.Errorf("the field kept %q after the save failed", h.a.sf.now().part)
 	}
 }
@@ -388,7 +388,7 @@ func TestSettingsLatestIntentSurvivesPendingSave(t *testing.T) {
 	h.a.commitConflict()
 	h.a.sf.update(func(f *settingsState) { f.part = "32" })
 	h.a.commitNumber(numSettings[4])
-	h.a.sf.update(func(f *settingsState) { f.part = "16" })
+	h.a.sf.update(func(f *settingsState) { f.part = "8" })
 	h.a.commitNumber(numSettings[4])
 	h.a.sf.update(func(f *settingsState) { f.dir = t.TempDir() })
 	h.a.commitDir()

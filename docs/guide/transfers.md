@@ -140,7 +140,7 @@ While the tray icon is shown, closing the window keeps Pail running so that tran
 
 ## Large files and checksums
 
-Large files are uploaded and downloaded in parts. **Settings › Transfers › Part size** sets the size of each part, from 5 to 5120 MiB. Larger parts mean fewer requests per file.
+Large files are uploaded and downloaded in parts. **Settings › Transfers › Part size** sets the size of each part, from 5 to 5120 MiB (default 8 MiB). Larger parts mean fewer requests per file.
 
 Each account has a **Checksum mode** under **Advanced** in its account dialog. It controls the checksums added to uploads and checked on downloads:
 

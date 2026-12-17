@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
 
@@ -202,6 +203,14 @@ func TestConfigValidation(t *testing.T) {
 }
 
 func TestHTTPClientTimeouts(t *testing.T) {
+	for _, h1 := range []bool{false, true} {
+		tt := newHTTPClient(false, "", h1).Transport.(throttledTransport)
+		req := httptest.NewRequest("PUT", "/", strings.NewReader("x"))
+		part := req.WithContext(awsmiddleware.SetOperationName(req.Context(), "UploadPart"))
+		if tt.uploads.takes(req) || !tt.uploads.takes(part) || tt.uploads.h1.(*http.Transport).ResponseHeaderTimeout != 3*time.Minute {
+			t.Fatalf("wrong short part route or timeout, http1Only=%v", h1)
+		}
+	}
 	hc := newHTTPClient(false, "", false)
 	tr := hc.Transport.(throttledTransport).base.(*http.Transport)
 	if hc.Timeout != 0 {

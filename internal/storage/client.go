@@ -153,10 +153,10 @@ func newHTTPClient(insecureSkipVerify bool, proxyURL string, http1Only bool) *ht
 		}
 		return t
 	}
-	if http1Only {
-		return &http.Client{Transport: throttledTransport{base: transport(false)}, CheckRedirect: checkRedirect}
-	}
-	return &http.Client{Transport: throttledTransport{base: transport(true), uploads: &uploadRoute{h1: transport(false)}}, CheckRedirect: checkRedirect}
+	// A buffering proxy may still be forwarding the part after our last write.
+	upload := transport(false)
+	upload.ResponseHeaderTimeout = 3 * time.Minute
+	return &http.Client{Transport: throttledTransport{base: transport(!http1Only), uploads: &uploadRoute{h1: upload}}, CheckRedirect: checkRedirect}
 }
 
 // checkRedirect is the client's redirect policy: the default one (ten hops),

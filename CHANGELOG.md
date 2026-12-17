@@ -4,6 +4,16 @@ English | [简体中文](CHANGELOG.zh-CN.md)
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The default **Part size** for new installs is now 8 MiB instead of 16 MiB. A part size you have already saved is kept.
+
+### Fixed
+
+- Large uploads through a proxy or gateway that buffers each part could fail with a timeout while the service was still receiving the part. Pail now waits up to 3 minutes for the reply to each part.
+
 ## [0.9.6] - 2026-12-14
 
 ### Changed
