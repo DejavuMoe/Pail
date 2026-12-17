@@ -24,7 +24,7 @@ const (
 	maxPartMiB    = 5120
 	defaultLimit  = 8
 	defaultWorker = 8
-	defaultPart   = 16
+	defaultPart   = 8
 )
 
 // The length of the desktop app's list of recent operations. The upper bound

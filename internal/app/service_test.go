@@ -57,7 +57,7 @@ func TestNewCreatesDefaults(t *testing.T) {
 	if !reflect.DeepEqual(st, DefaultSettings()) {
 		t.Fatalf("settings = %+v", st)
 	}
-	if st.Limits != (Limits{8, 8, 8}) || st.BulkWorkers != 8 || st.PartSizeMiB != 16 || st.Theme != "system" || st.Conflict != ConflictRename {
+	if st.Limits != (Limits{8, 8, 8}) || st.BulkWorkers != 8 || st.PartSizeMiB != 8 || st.Theme != "system" || st.Conflict != ConflictRename {
 		t.Fatalf("unexpected defaults %+v", st)
 	}
 	if len(s.Accounts()) != 0 || len(s.Tasks()) != 0 || len(s.SecretRefs()) != 0 {

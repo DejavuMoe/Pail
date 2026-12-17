@@ -1,10 +1,16 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/aws/smithy-go"
+
+	"github.com/DejavuMoe/Pail/internal/storage"
 )
 
 func lgErrorField(t *testing.T, kv []any) string {
@@ -53,5 +59,22 @@ func TestLogTruncationKeepsValidUTF8(t *testing.T) {
 	}
 	if short := lgErrorField(t, lgErrFields(errors.New("short"))); short != "short" {
 		t.Fatalf("short message changed: %q", short)
+	}
+}
+
+func TestUploadTimeoutLog(t *testing.T) {
+	s := lgLogOn(t)
+	for _, cause := range []error{
+		fmt.Errorf("private-url: net/http: timeout awaiting response headers: %w", context.DeadlineExceeded),
+		&storage.StallError{},
+		context.DeadlineExceeded,
+	} {
+		classify("Upload", &storage.UploadPartError{Number: 7, Size: 123, Err: &smithy.OperationError{OperationName: "UploadPart", Err: cause}})
+	}
+	log := lgOff(t, s)
+	for _, want := range []string{"sdk_operation=UploadPart", "part_number=7", "part_bytes=123", "timeout_stage=response_headers", "timeout_stage=body_stall", "timeout_stage=deadline"} {
+		if !strings.Contains(log, want) || strings.Contains(log, "private-url") {
+			t.Fatalf("missing %s or leaked URL: %s", want, log)
+		}
 	}
 }

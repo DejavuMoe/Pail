@@ -36,6 +36,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/DejavuMoe/Pail/internal/storage"
 	"github.com/aws/smithy-go"
 )
 
@@ -638,9 +639,30 @@ func lgOpError(oe *OpError, status int) {
 	lgActive.Lock()
 	hs := append([]*lgHolder(nil), lgActive.list...)
 	lgActive.Unlock()
+	fields := []any{"op", oe.Op, "error_kind", oe.Kind.String(),
+		"http_status", status, "error_code", oe.Code, "request_id", oe.RequestID, "error", msg}
+	var op *smithy.OperationError
+	if errors.As(oe, &op) {
+		fields = append(fields, "sdk_operation", op.OperationName)
+	}
+	var part *storage.UploadPartError
+	if errors.As(oe, &part) {
+		fields = append(fields, "part_number", part.Number, "part_bytes", part.Size)
+	}
+	var stall *storage.StallError
+	switch {
+	case errors.As(oe, &stall):
+		fields = append(fields, "timeout_stage", "body_stall")
+	case errors.Is(oe, context.DeadlineExceeded):
+		stage := "deadline"
+		// net/http has no exported error type for its response header timeout.
+		if strings.Contains(oe.err.Error(), "timeout awaiting response headers") {
+			stage = "response_headers"
+		}
+		fields = append(fields, "timeout_stage", stage)
+	}
 	for _, h := range hs {
-		h.emit(slog.LevelWarn, "operation failed", []any{"op", oe.Op, "error_kind", oe.Kind.String(),
-			"http_status", status, "error_code", oe.Code, "request_id", oe.RequestID, "error", msg})
+		h.emit(slog.LevelWarn, "operation failed", fields)
 	}
 }
 

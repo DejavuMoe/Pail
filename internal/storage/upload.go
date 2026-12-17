@@ -400,6 +400,16 @@ produce:
 	}, nil
 }
 
+// UploadPartError identifies a failed part without exposing its URL or upload ID.
+type UploadPartError struct {
+	Number int32
+	Size   int64
+	Err    error
+}
+
+func (e *UploadPartError) Error() string { return e.Err.Error() }
+func (e *UploadPartError) Unwrap() error { return e.Err }
+
 // sendPart uploads one part. SSE-C keys must accompany every part; the part
 // checksums S3 returns go back in the CompleteMultipartUpload request, as the
 // transfer manager sends them, when the upload asked for an algorithm.
@@ -414,7 +424,7 @@ func (u *uploader) sendPart(ctx context.Context, uploadID *string, algo types.Ch
 	}, u.options(pp)...)
 	pp.finish(err == nil)
 	if err != nil {
-		return types.CompletedPart{}, err
+		return types.CompletedPart{}, &UploadPartError{Number: p.num, Size: p.size, Err: err}
 	}
 	cp := types.CompletedPart{PartNumber: aws.Int32(p.num), ETag: out.ETag}
 	// Without an algorithm on the upload, a checksum the service volunteers
