@@ -1,9 +1,7 @@
 #!/bin/sh
-# Enforces the repository's required Co-Authored-By commit trailer.
+# Rejects AI/agent Co-Authored-By trailers while allowing normal human collaborators.
 # Enable with: git config core.hooksPath .githooks
 set -eu
-
-REQUIRED_TRAILER='Co-Authored-By: Codex with DeepSeek v4.1 Flash (1M context) <noreply@openai.com>'
 
 msg_file="${1:-}"
 if [ -z "$msg_file" ] || [ ! -r "$msg_file" ]; then
@@ -11,89 +9,37 @@ if [ -z "$msg_file" ] || [ ! -r "$msg_file" ]; then
   exit 1
 fi
 
-# Skip merge commits in progress.
-if git rev-parse --verify -q MERGE_HEAD >/dev/null 2>&1; then
-  exit 0
-fi
-
-status=$(awk -v req="$REQUIRED_TRAILER" '
+bad_line=$(awk '
   {
     sub(/\r$/, "")
     if ($0 ~ /^# -+ >8 -+$/) exit
     if ($0 ~ /^#/) next
-    if ($0 ~ /^[[:space:]]*$/) {
-      in_para = 0
-      next
-    }
-    if (!first_set) {
-      first = $0
-      first_set = 1
-    }
-    if (!in_para) {
-      para_count++
-      in_para = 1
-      last_co = 0
-      last_exact = 0
-    }
-    if (tolower($0) ~ /^co-authored-by:/) {
-      total_co++
-      last_co++
-      if ($0 == req) last_exact++
-    }
-  }
-  END {
-    if (!first_set) {
-      print "empty"
+    low = tolower($0)
+    if (low !~ /^[[:space:]]*co-authored-by[[:space:]]*:/) next
+
+    if (low ~ /@(anthropic|openai|deepseek|cursor|codeium)\.(com|sh)>/ ||
+        low ~ /@windsurf\.ai>/ ||
+        low ~ /noreply@google\.com>/ ||
+        low ~ /gemini@google\.com>/ ||
+        low ~ /copilot@github\.com>/ ||
+        low ~ /noreply@github\.com>/ ||
+        low ~ /\[bot\]@/ ||
+        low ~ /(^|[^a-z0-9])(claude|codex|deepseek|chatgpt|openai|anthropic|gemini|antigravity|copilot|cursor|windsurf|devin|aider|opencode|orca|t3code)([^a-z0-9]|$)/) {
+      print $0
       exit
-    }
-    if (first ~ /^(Merge |fixup! |squash! |amend! )/) {
-      print "skip"
-      exit
-    }
-    if (para_count >= 2 && total_co == 1 && last_co == 1 && last_exact == 1) {
-      print "ok"
-    } else if (total_co > 1) {
-      print "multiple"
-    } else if (total_co == 1 && last_co == 0) {
-      print "not_at_end"
-    } else if (total_co == 1 && para_count < 2) {
-      print "no_blank_line"
-    } else {
-      print "missing_or_mismatch"
     }
   }
 ' "$msg_file")
 
-case "$status" in
-  ok|skip)
-    exit 0
-    ;;
-  multiple)
-    reason='Commit message must contain exactly one Co-Authored-By trailer (found multiple).'
-    ;;
-  not_at_end)
-    reason='Co-Authored-By trailer must be in the final trailer block at the end of the commit message.'
-    ;;
-  no_blank_line)
-    reason='Co-Authored-By trailer must be separated from the commit subject by a blank line.'
-    ;;
-  empty)
-    reason='Commit message is empty.'
-    ;;
-  *)
-    reason='Commit message is missing the required Co-Authored-By trailer (or it does not match verbatim).'
-    ;;
-esac
+if [ -n "$bad_line" ]; then
+  cat >&2 <<EOF
+commit-msg: AI/agent Co-Authored-By trailers are not allowed in this repository:
 
-cat >&2 <<EOF
-commit-msg: $reason
+  $bad_line
 
-Every commit in this repository must end with a trailer block containing exactly one Co-Authored-By line:
-
-  $REQUIRED_TRAILER
-
-To fix:
-  - Add a blank line followed by the exact trailer above at the end of your commit message, or
-  - Pass it directly: git commit --trailer "$REQUIRED_TRAILER"
+Remove the AI/agent trailer and keep only human collaborator attribution (if any).
 EOF
-exit 1
+  exit 1
+fi
+
+exit 0
